@@ -1,10 +1,12 @@
 # NAGAR One — Product Contract
 
-Status: **living view** (updated in place; last re-anchored 2026-11-19 to `main` @
-`d6876ab378b88b2ccca1187b1f3c51be5bf52657`, v3.13.0). Authority: the repository
-owner's mission brief `NAGAR-ONE` (Stage 0). This document is the single product frame
-the engineering stages build against; when code and this page disagree, the code
-wins and this page is corrected in the same PR.
+Status: **living view** (updated in place; last re-anchored 2026-11-28 to `main` @
+`b20d3972789ea1996c7b373ececc027ba0c6e27d`, v3.13.0, after PR #370 wired the
+Studio Waves 4-6 runtime and this PR closed the documentation debt it opened).
+Authority: the repository owner's mission brief `NAGAR-ONE` (Stage 0). This
+document is the single product frame the engineering stages build against; when
+code and this page disagree, the code wins and this page is corrected in the
+same PR.
 
 ## 1. What the product is
 
@@ -36,14 +38,34 @@ self-contradictory — so the split is now explicit:
 * **The PWA is the next interface layer on top of that same API.** The shell at
   `GET /studio/` is real and tested (session cookie, CSP, no secrets in the
   client) but it is read-only, and it is a *consumer*: it adds no authority, no
-  durability and no delivery guarantee of its own. A full PWA — write paths,
-  per-user identity, approvals, artifact download — is the next step, not the
-  current contract, and every one of those items is gated on a Stage 3
-  capability (durable session/approval) that does not exist yet.
-* **Named gap, stated rather than hidden:** an authorized artifact-download
-  route is currently DEFERRED (`src/nexus_ai_agent/web/README.md`, "What is
-  deliberately not built"). Until it exists, "delivery" means the read API and
-  the CLI — not a download link.
+  durability and no delivery guarantee of its own.
+* **A second, authenticated surface already exists:** `GET /studio/app`
+  (`src/nexus_ai_agent/api/studio_surface.py`) signs a principal in, opens an
+  IBPC session, submits a turn, approves it and executes it — the four
+  capabilities Stage 3 names. Its identity is a *principal token* exchanged for
+  an opaque server-side handle, not a deployment-wide operator credential, and
+  it holds at most 512 sessions (8 per principal) **in one process**: the
+  registry is in memory, so sessions do not survive a restart or cross a worker
+  boundary.
+* **The backend download route is implemented and verified.** `GET
+  /api/studio/projects/{project_id}/jobs/{job_id}/artifact`
+  (`src/nexus_ai_agent/api/studio.py::download_studio_artifact` →
+  `creative/artifact_download.py::authorize_artifact_download`) streams the
+  artifact only when the job is `COMPLETED`, an independent verifier returned
+  `PASS`, the passport and its cryptographic seal validate, and the on-disk
+  `SHA-256` matches the passport; the file is opened once and that same
+  descriptor is the stream. Cross-project jobs answer 404, traversal 403,
+  malformed paths 422, passport or byte mismatch 409, and an unconfigured
+  Studio 503. Evidence:
+  `tests/integration/test_studio_artifact_download.py` (17 cases) and
+  `tests/unit/test_artifact_download_gates.py`; the capability matrix row
+  `artifact_download` in `src/nexus_ai_agent/api/studio_web.py` is `VERIFIED`.
+* **Named gap, stated rather than hidden:** what does *not* exist is the
+  end-user download **UX**. The legacy PWA shell (`src/nexus_ai_agent/web/`) has
+  no download button and no artifact panel, so a person using `/studio/` cannot
+  fetch the bytes through the interface yet — they can through the route. The
+  distinction matters: "the backend route is verified" is not "the product has a
+  download flow", and neither one is "the PWA is the delivery contract".
 
 Consequence for reviewers: a change that adds PWA screens is welcome, but it
 cannot be cited as evidence that a Stage 0–3 capability shipped. The evidence for
@@ -92,10 +114,14 @@ unbroken; "implemented" without a test and evidence is not done.
 - **Stage 3** — production-grade Live Editing (durable session/approval/privacy).
 
 Explicitly out of scope for Stages 0–3: a full `/v1` API, a new Principal
-system, a **complete** PWA (write paths, per-user identity, approvals,
-authorized artifact download — §1.1), native mobile, and any new provider. These
-are later roadmap items; the existing read-only Studio shell (§1) is not one of
-them and is not a delivery path either.
+system, a **complete** PWA (write-path UI, per-user membership bindings, an
+approval screen, a download affordance — §1.1), native mobile, and any new
+provider. These are later roadmap items; the existing read-only Studio shell
+(§1) is not one of them and is not a delivery path either. Note the precise
+boundary: the Stage 3 **backend** capabilities (durable session/approval/privacy,
+revision pinning, execution outbox, preview readback, DR manager, authenticated
+`/studio/app` surface, authorized artifact-download route) exist and are
+verified; the **client** work on top of them does not.
 
 ## 7. Honesty rule
 
