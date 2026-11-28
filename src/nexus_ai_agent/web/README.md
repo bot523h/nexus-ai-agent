@@ -32,13 +32,13 @@ If this table and the code disagree, the code wins and this table is corrected i
 | Session | VERIFIED | Cookie session derived from the deployment token. |
 | Job state | VERIFIED | Read-only state of one job by id. |
 | Project scope | VERIFIED_WITH_LIMITATIONS | Projects are a deployment policy (`NEXUS_STUDIO_PROJECT_IDS`), not per-user membership. |
-| Per-user identity | BLOCKED | No HTTP login binds to `AppPrincipal`; every browser session is the single operator credential. |
+| Per-user identity | BLOCKED **in this shell** | No HTTP login here binds to `AppPrincipal`; every `/studio/` browser session is the single operator credential. The per-principal surface exists elsewhere (`/studio/app`, `api/studio_surface.py`), one cookie handle per principal. |
 | Job listing | DEFERRED | `JobRegistry` only exposes `get_job(job_id)`. |
-| Intent submit | VERIFIED_WITH_LIMITATIONS | `POST /api/studio/projects/{id}/renders` admits one HMAC-signed intent into the queue and answers 202. No preview or approval session; IBPC approval stays in-process. |
-| Approvals | DEFERRED | Approval persistence and cross-process single use are not durable yet. |
+| Intent submit | VERIFIED_WITH_LIMITATIONS | `POST /api/studio/projects/{id}/renders` admits one HMAC-signed intent into the queue and answers 202. This shell opens no interactive session. |
+| Approvals | DEFERRED **in this shell** | No approval route and no approval screen here. Approval *persistence* is durable on this base (`nagar/ibpc/approval.py::DurableApprovalLedger`); the interactive approval flow is served by `/studio/app` (`POST .../turns/{turn_id}/approve`). |
 | Asset library | DEFERRED | No HTTP surface. |
 | Resource packs | VERIFIED_WITH_LIMITATIONS | `GET /api/studio/resource-packs` re-verifies installed packs read-only; it cannot install, repair or activate one. |
-| Artifact download | VERIFIED | `GET /api/studio/projects/{project_id}/jobs/{job_id}/artifact` streams the MP4 (64 KiB chunks) only after `authorize_artifact_download` passes: passport seal, PASS verdict and on-disk digest. Cross-project jobs return 404; traversal 403; malformed path 422; passport or byte mismatch 409; unconfigured studio 503. Evidence: `tests/integration/test_studio_artifact_download.py`. |
+| Artifact download | VERIFIED (backend route, no UI here) | `GET /api/studio/projects/{project_id}/jobs/{job_id}/artifact` streams the MP4 (64 KiB chunks) only after `authorize_artifact_download` passes: completed job, verifier `PASS`, passport seal and on-disk digest. Cross-project jobs return 404; traversal 403; malformed path 422; passport or byte mismatch 409; unconfigured studio 503. Evidence: `tests/integration/test_studio_artifact_download.py`. This shell renders no download button, so "verified route" is not "download flow". |
 
 ## Security properties (each has a test)
 
@@ -122,8 +122,44 @@ have no backend contract.
   binding. Until then the app is an operator console, not a multi-user product.
 - Throttle on failed logins is process-local and global (proxy-safe, DoS-able only
   for *new* logins). A multi-process deployment needs a shared limiter.
-- Job listing, intent submission, approvals, asset browsing and artifact download
-  have no backend contract and are **DEFERRED**, never faked.
+- Job listing, asset browsing and an approval *screen* in this shell have no
+  backend contract and are **DEFERRED**, never faked. The statuses that are
+  durable-or-verified elsewhere are named as such above rather than folded into
+  this list: approval persistence (`DurableApprovalLedger`), the per-principal
+  surface (`/studio/app`) and the authorized artifact-download route all exist on
+  the backend and are tested; what this shell lacks is the *client* for them.
 - The Vazirmatn font is served from the caption pack path (one binary in the repo).
 - `artifact_path` is part of the existing read contract but host-internal; the UI
   never renders it. Consider removing it from the public view in a follow-up.
+
+## Correction (2026-11-28, `main` @ `b20d3972`)
+
+The decision record above is kept as written on 2026-11-10 — it explains why this
+shell exists and what it deliberately is not. Three of its statements have since
+been overtaken by later work, and pretending otherwise is exactly the failure this
+repository's honesty rule forbids, so they are corrected here rather than silently
+rewritten:
+
+1. "Approval persistence and cross-process single use are not durable yet" — no
+   longer true. `nagar/ibpc/approval.py::DurableApprovalLedger` keeps a single-use
+   CAS in SQLite WAL (`BEGIN IMMEDIATE`, `synchronous=FULL`) that survives a
+   process restart; `tests/unit/test_wave3_ibpc_durability.py` proves the restart
+   and replay-refusal path.
+2. "Session, approval and privacy are in-process only" — no longer true.
+   `DurableLiveSessionStore` (`queue/ibpc_sessions.sqlite3`) and
+   `DurablePrivacyConsentStore` (`queue/privacy_consents.sqlite3`, append-only
+   audit enforced by triggers) are the durable stores, wired through the single
+   runtime root `api/studio_ibpc.py` (`durable=True`).
+3. "Artifact download has no backend contract" — no longer true. The authorized
+   streaming route exists (see the capability table above) with 17 integration
+   cases. What this shell still has no affordance for is the *button*.
+
+One part of the ADR is now narrower than it reads: "server session table —
+rejected" applies to **this** shell, which stays a stateless MAC cookie. A second
+surface, `/studio/app` (`api/studio_surface.py`), deliberately does keep a
+server-side `PrincipalSessionRegistry` — bounded at 512 sessions (8 per
+principal), in one process, with old sessions evicted oldest-first. That is a
+different surface with a different trade-off, not a reversal of this decision.
+
+The live account of what exists is `docs/engineering/NAGAR_ONE_TRUTH_MATRIX.md`;
+this page stays the record of *why* the shell looks the way it does.
