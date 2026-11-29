@@ -59,6 +59,7 @@ def test_exhaustion_and_exhaustive_impossibility() -> None:
 
 
 def test_differential_all_four_node_ordered_dags() -> None:
+    """Enumerate all 64 DAGs compatible with the fixed order A, B, C, D."""
     nodes = ("A", "B", "C", "D")
     possible = list(combinations(nodes, 2))
     for mask in range(1 << len(possible)):
@@ -174,6 +175,7 @@ def _path_oracle(graph: CausalGraph, x: str, y: str, observed: set[str]) -> bool
 
 
 def test_independent_active_path_oracle() -> None:
+    """Compare all 64 DAGs compatible with fixed topological order A, B, C, D."""
     nodes = ("A", "B", "C", "D")
     possible = list(combinations(nodes, 2))
     for mask in range(1 << len(possible)):
@@ -185,3 +187,57 @@ def test_independent_active_path_oracle() -> None:
             for size in range(len(others) + 1):
                 for z in combinations(others, size):
                     assert is_d_separated(graph, {x}, {y}, z) == _path_oracle(graph, x, y, set(z))
+
+
+@pytest.mark.parametrize("count", [1999, 2000, 2001])
+def test_node_count_boundary_for_both_queries(count: int) -> None:
+    graph = CausalGraph(tuple(f"N{i}" for i in range(count)), ())
+    if count > 2000:
+        with pytest.raises(CausalEffectError, match="size limit"):
+            is_d_separated(graph, {"N0"}, {"N1"})
+        with pytest.raises(CausalEffectError, match="size limit"):
+            minimum_backdoor_adjustment_set(graph, "N0", "N1", max_evaluations=0)
+    else:
+        assert is_d_separated(graph, {"N0"}, {"N1"})
+        assert minimum_backdoor_adjustment_set(graph, "N0", "N1", max_evaluations=0).status == (
+            SearchStatus.SEARCH_BUDGET_EXHAUSTED
+        )
+
+
+@pytest.mark.parametrize("count", [9999, 10000, 10001])
+def test_edge_count_boundary_for_both_queries(count: int) -> None:
+    nodes = tuple(f"N{i:03}" for i in range(143))
+    graph = CausalGraph(nodes, tuple(combinations(nodes, 2))[:count])
+    assert len(graph.nodes) <= 2000 and len(graph.edges) == count
+    if count > 10000:
+        with pytest.raises(CausalEffectError, match="size limit"):
+            is_d_separated(graph, {nodes[0]}, {nodes[1]})
+        with pytest.raises(CausalEffectError, match="size limit"):
+            minimum_backdoor_adjustment_set(graph, nodes[0], nodes[1], max_evaluations=0)
+    else:
+        assert not is_d_separated(graph, {nodes[0]}, {nodes[1]})
+        assert minimum_backdoor_adjustment_set(
+            graph, nodes[0], nodes[1], max_evaluations=0
+        ).status == (SearchStatus.SEARCH_BUDGET_EXHAUSTED)
+
+
+def test_evaluation_budget_boundaries_and_bool() -> None:
+    graph = CausalGraph(("X", "Y"), ())
+    for invalid in (-1, 10001):
+        with pytest.raises(ValueError):
+            minimum_backdoor_adjustment_set(graph, "X", "Y", max_evaluations=invalid)
+    for invalid_bool in (False, True):
+        with pytest.raises(TypeError):
+            minimum_backdoor_adjustment_set(graph, "X", "Y", max_evaluations=invalid_bool)
+    assert minimum_backdoor_adjustment_set(graph, "X", "Y", max_evaluations=0).status == (
+        SearchStatus.SEARCH_BUDGET_EXHAUSTED
+    )
+    for budget in (1, 9999, 10000):
+        assert minimum_backdoor_adjustment_set(graph, "X", "Y", max_evaluations=budget).status == (
+            SearchStatus.SUCCESS
+        )
+
+
+def test_lexical_tie_breaking() -> None:
+    graph = CausalGraph(("X", "Y", "A", "B"), (("B", "A"), ("A", "X"), ("B", "Y")))
+    assert minimum_backdoor_adjustment_set(graph, "X", "Y").adjustment == frozenset({"A"})
