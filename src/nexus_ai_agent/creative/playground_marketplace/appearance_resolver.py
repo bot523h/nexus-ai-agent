@@ -32,7 +32,7 @@ import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Final, cast
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -1021,4 +1021,4 @@ class MorpheusPortraitAppearanceSynthesizer:
             saturation=1.0,
             lut=cube_lut,
         )
-        return cast(FloatArray, np.clip(graded, 0.0, 1.0))
+        return np.clip(graded, 0.0, 1.0)
