@@ -229,7 +229,6 @@ def test_m005_kill_descriptor_zero_size_boundary() -> None:
     """M005: allowing size_bytes == 0 overflows downstream byte accounting."""
 
     def oracle(mod: Any) -> None:
-        from dataclasses import replace
 
         from nexus_ai_agent.creative.playground_marketplace import AppearanceCatalogError
 
@@ -291,9 +290,7 @@ def test_m008_kill_merkle_proof_error_swallow() -> None:
     """M008: returning True on leaf-construction failure forges inclusions."""
 
     def oracle(mod: Any) -> None:
-        assert (
-            mod.verify_merkle_inclusion_proof("bad id", "0" * 64, "0" * 64, ()) is False
-        )
+        assert mod.verify_merkle_inclusion_proof("bad id", "0" * 64, "0" * 64, ()) is False
 
     run_mutation_kill_probe(
         "appearance_catalog.py",
@@ -308,7 +305,6 @@ def test_m009_kill_mandatory_type_guard_flip() -> None:
     """M009: flipped mandatory bool guard lets a non-bool core bundle through."""
 
     def oracle(mod: Any) -> None:
-        from dataclasses import replace
 
         from nexus_ai_agent.creative.playground_marketplace import AppearanceCatalogError
 
@@ -336,11 +332,11 @@ def test_m010_kill_core_tier_mandatory_enforcement() -> None:
 
     def oracle(mod: Any) -> None:
         from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
-            build_appearance_asset_descriptor,
             AppearanceCategory,
             AppearanceSubcategory,
             PackKind,
             RenderProfileKind,
+            build_appearance_asset_descriptor,
         )
 
         asset = build_appearance_asset_descriptor(
@@ -609,7 +605,9 @@ def test_m020_kill_kubelka_munk_scattering_floor() -> None:
             np.array([0.0, 0.0, 0.0]),
             0.5,
         )
-        assert np.all(np.isfinite(r_km)) and np.all(np.isfinite(t_km)) and np.all(np.isfinite(r_comp))
+        assert (
+            np.all(np.isfinite(r_km)) and np.all(np.isfinite(t_km)) and np.all(np.isfinite(r_comp))
+        )
         assert np.allclose(t_km, (0.95122895, 0.90483697, 0.86070755), atol=1e-9)
 
     run_mutation_kill_probe(
@@ -642,7 +640,6 @@ def test_m022_kill_handoff_required_status_forgery() -> None:
     """M022: forging the refusal as RESOLVED would seal unauthorized renders."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
         from nexus_ai_agent.creative.playground_marketplace import DevicePwaPackInstaller
 
         with tempfile.TemporaryDirectory() as td:
@@ -681,7 +678,6 @@ def test_m023_kill_light_direction_validation() -> None:
 
     def oracle(mod: Any) -> None:
         from nexus_ai_agent.creative.playground_marketplace import AppearanceSynthesisError
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             device, intent, token = _install_intent(Path(td))
@@ -692,7 +688,9 @@ def test_m023_kill_light_direction_validation() -> None:
                 frame = np.full((8, 8, 3), 0.5)
                 mask = np.ones((8, 8))
                 with pytest.raises(AppearanceSynthesisError):
-                    synth.synthesize(frame, mask, mask, resolved.resolved_refs, light_dir=(0.0, 0.0, 0.0))
+                    synth.synthesize(
+                        frame, mask, mask, resolved.resolved_refs, light_dir=(0.0, 0.0, 0.0)
+                    )
             finally:
                 device.close()
 
@@ -701,7 +699,7 @@ def test_m023_kill_light_direction_validation() -> None:
     run_mutation_kill_probe(
         "appearance_resolver.py",
         'raise AppearanceSynthesisError("light_dir must be a non-zero finite 3-vector")',
-        'light_dir = (0.35, 0.45, 0.82)',
+        "light_dir = (0.35, 0.45, 0.82)",
         "M023",
         oracle,
     )
@@ -711,7 +709,6 @@ def test_m024_kill_handoff_residency_inversion() -> None:
     """M024: inverted residency set demands handoff for SERVER_CAS (legitimate)."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             device = _install_device(Path(td))
@@ -761,7 +758,6 @@ def test_m026_kill_part_resume_truncation_inversion() -> None:
     """M026: inverted tail truncation keeps stale bytes after resume."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             part = Path(td) / "asset.part"
@@ -782,7 +778,6 @@ def test_m027_kill_symlink_write_refusal_removed() -> None:
     """M027: removing the symlink refusal lets a symlink redirect O_TRUNC."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         from nexus_ai_agent.creative.playground_marketplace.device_pwa_installer import (
             DeviceInstallerError,
@@ -799,8 +794,9 @@ def test_m027_kill_symlink_write_refusal_removed() -> None:
 
     run_mutation_kill_probe(
         "device_pwa_installer.py",
-        '    if path.is_symlink():\n        raise DeviceInstallerError(f"Refusing symlink target write: {path}")',
-        '    pass',
+        "    if path.is_symlink():\n"
+        '        raise DeviceInstallerError(f"Refusing symlink target write: {path}")',
+        "    pass",
         "M027",
         oracle,
     )
@@ -810,9 +806,11 @@ def test_m028_kill_innerhtml_sink_allowlist() -> None:
     """M028: dropping innerHTML from the deny-list seals an XSS vector as valid."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
-        js = "export class PubgResourceGateController {}\n" + "const x = '<div>';\nel.innerHTML = x;\n"
+        js = (
+            "export class PubgResourceGateController {}\n"
+            + "const x = '<div>';\nel.innerHTML = x;\n"
+        )
         with tempfile.TemporaryDirectory() as td:
             js_path = Path(td) / "client.js"
             js_path.write_text(js, encoding="utf-8")
@@ -833,7 +831,6 @@ def test_m029_kill_zero_quota_acceptance() -> None:
     """M029: accepting quota_limit_bytes=0 disables the quota fail-closed gate."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         from nexus_ai_agent.creative.playground_marketplace.device_pwa_installer import (
             DeviceInstallerError,
@@ -849,8 +846,10 @@ def test_m029_kill_zero_quota_acceptance() -> None:
 
     run_mutation_kill_probe(
         "device_pwa_installer.py",
-        'if isinstance(quota_limit_bytes, bool) or quota_limit_bytes <= 0:\n            raise DeviceInstallerError("quota_limit_bytes must be a positive int")',
-        'if isinstance(quota_limit_bytes, bool):\n            raise DeviceInstallerError("quota_limit_bytes must be a positive int")',
+        "if isinstance(quota_limit_bytes, bool) or quota_limit_bytes <= 0:\n"
+        '            raise DeviceInstallerError("quota_limit_bytes must be a positive int")',
+        "if isinstance(quota_limit_bytes, bool):\n"
+        '            raise DeviceInstallerError("quota_limit_bytes must be a positive int")',
         "M029",
         oracle,
     )
@@ -860,7 +859,6 @@ def test_m030_kill_lease_expiry_zeroing() -> None:
     """M030: zero-length leases expire instantly and cannot pin an in-flight render."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             device = mod.DevicePwaPackInstaller(
@@ -891,7 +889,6 @@ def test_m031_kill_core_uninstall_refusal_flip() -> None:
     """M031: flipped core guard lets the mandatory core pack be uninstalled."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         from nexus_ai_agent.creative.playground_marketplace.device_pwa_installer import (
             DeviceInstallerError,
@@ -922,7 +919,6 @@ def test_m032_kill_cas_gc_pin_inversion() -> None:
     """M032: inverted pin check garbage-collects CAS blobs pinned by ACTIVE packs."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             device = mod.DevicePwaPackInstaller(
@@ -932,7 +928,7 @@ def test_m032_kill_cas_gc_pin_inversion() -> None:
             )
             try:
                 device.download_pack_chunked("core_appearance_essential_v1", chunk_size_bytes=512)
-                bundle = device.catalog.get_pack("core_appearance_essential_v1")
+                _bundle = device.catalog.get_pack("core_appearance_essential_v1")
                 cas_before = {p.name for p in device.cas_dir.iterdir()}
                 report = device.garbage_collect_cas()
                 cas_after = {p.name for p in device.cas_dir.iterdir()}
@@ -954,7 +950,6 @@ def test_m033_kill_http206_enforcement() -> None:
     """M033: status-check inversion lets HTTP 200 be treated as a range slice."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             device = mod.DevicePwaPackInstaller(
@@ -963,6 +958,7 @@ def test_m033_kill_http206_enforcement() -> None:
                 quota_limit_bytes=64 * 1024 * 1024,
             )
             try:
+
                 class _FakeChunk:
                     status_code = 200
                     payload = b"x" * 32
@@ -970,7 +966,9 @@ def test_m033_kill_http206_enforcement() -> None:
 
                 device._streamer.stream_range = lambda *a, **k: _FakeChunk()
                 with pytest.raises(mod.DeviceInstallerError, match="Expected HTTP 206"):
-                    device.download_pack_chunked("core_appearance_essential_v1", chunk_size_bytes=512)
+                    device.download_pack_chunked(
+                        "core_appearance_essential_v1", chunk_size_bytes=512
+                    )
             finally:
                 device.close()
 
@@ -1004,7 +1002,6 @@ def test_m035_kill_gate_boundary_ne() -> None:
     """M035: `<` -> `<=` marks an exactly-current core pack as needing update."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             device = mod.DevicePwaPackInstaller(
@@ -1037,7 +1034,6 @@ def test_m036_kill_lease_liveness_sql_flip() -> None:
     """M036: `>` -> `<` in the lease liveness query honours expired leases."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             device = mod.DevicePwaPackInstaller(
@@ -1121,7 +1117,9 @@ def test_m040_kill_spd_distance_sqrt_elision() -> None:
         rng = np.random.default_rng(7)
         a = rng.normal(size=(4, 6))
         b = rng.normal(size=(4, 6))
-        assert mod.compute_spd_riemannian_distance(a, b) == pytest.approx(28.525963473259193, rel=1e-9)
+        assert mod.compute_spd_riemannian_distance(a, b) == pytest.approx(
+            28.525963473259193, rel=1e-9
+        )
 
     run_mutation_kill_probe(
         "prometheus_studio_bridge.py",
@@ -1192,7 +1190,6 @@ def test_m044_kill_signing_key_length_boundary() -> None:
     """M044: `<` -> `<=` rejects an exactly-32-byte (legal) signing key."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             with mod.PrometheusStudioProductBridge(
@@ -1213,7 +1210,6 @@ def test_m045_kill_quarantine_mp4_elision() -> None:
     """M045: moving only the passport leaves the tampered MP4 in place."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "out"
@@ -1251,7 +1247,6 @@ def test_m046_kill_o_nofollow_elision() -> None:
     """M046: dropping O_NOFOLLOW lets a symlink redirect sealed artifact writes."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             victim = Path(td) / "victim.png"
@@ -1275,7 +1270,6 @@ def test_m047_kill_duplicate_intervention_guard() -> None:
     """M047: inverted uniqueness guard rejects every legal multi-spec run."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             with mod.PrometheusStudioProductBridge(
@@ -1305,7 +1299,6 @@ def test_m048_kill_side_lower_bound_inversion() -> None:
     """M048: `16 <= side` -> `16 < side` rejects the legal minimal side=16."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             with mod.PrometheusStudioProductBridge(
@@ -1344,7 +1337,6 @@ def test_m049_kill_artifact_404_demotion() -> None:
     """M049: `or` -> `and` serves 200 for artifacts that do not exist."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         from fastapi import HTTPException
 
@@ -1368,7 +1360,6 @@ def test_m050_kill_artifact_root_containment_weakening() -> None:
     """M050: `and` -> `or` rejects every direct child of the output root."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "out"
@@ -1411,7 +1402,6 @@ def test_m052_kill_quarantine_verdict_forgery() -> None:
     """M052: reporting VERIFIED after a tamper quarantine seals forged evidence."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         from nexus_ai_agent.creative.playground_marketplace.prometheus_studio_bridge import (
             PrometheusStudioProductBridge,
@@ -1425,7 +1415,7 @@ def test_m052_kill_quarantine_verdict_forgery() -> None:
                 base = bridge.create_base_universe()
                 from fractions import Fraction
 
-                spec = bridge_mod_spec = None  # placeholder silenced below
+                spec = None
                 from nexus_ai_agent.creative.playground_marketplace import (
                     CounterfactualInterventionSpec,
                 )
@@ -1465,8 +1455,8 @@ def test_m053_kill_attempt_fail_open() -> None:
 
     run_mutation_kill_probe(
         "studio_api_and_l4_verifier.py",
-        "            status=L4_VIOLATED,\n            note=f\"{type(exc).__name__}: {exc}\"[:400],",
-        "            status=L4_PASS,\n            note=f\"{type(exc).__name__}: {exc}\"[:400],",
+        '            status=L4_VIOLATED,\n            note=f"{type(exc).__name__}: {exc}"[:400],',
+        '            status=L4_PASS,\n            note=f"{type(exc).__name__}: {exc}"[:400],',
         "M053",
         oracle,
     )
@@ -1513,7 +1503,6 @@ def test_m056_kill_cli_exit_code_swap() -> None:
     """M056: swapping 0/1 hides a failing L4 report behind a success exit code."""
 
     def oracle(mod: Any) -> None:
-        import os
 
         os.environ[mod.ENV_SIGNING_KEY] = "k" * 32
         report = mod.MarketplaceL4VerificationReport(
@@ -1544,7 +1533,6 @@ def test_m057_kill_cli_short_key_exit() -> None:
     """M057: `>` instead of `<` turns a missing signing key into exit 1/0."""
 
     def oracle(mod: Any) -> None:
-        import os
 
         os.environ.pop(mod.ENV_SIGNING_KEY, None)
         original = mod.verify_playground_marketplace_l4
@@ -1588,7 +1576,6 @@ def test_m059_kill_quarantine_mp4_skip() -> None:
     """M059: quarantining only the passport leaves the tampered MP4 on disk."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         mp4 = Path(tempfile.mkdtemp()) / "movie.mp4"
         mp4.write_bytes(b"mp4")
@@ -1615,7 +1602,6 @@ def test_m060_kill_quarantine_symlink_move() -> None:
     """M060: `and` -> `or` moves a symlink artifact into quarantine."""
 
     def oracle(mod: Any) -> None:
-        import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

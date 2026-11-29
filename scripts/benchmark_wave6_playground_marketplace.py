@@ -332,7 +332,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "## Per-trial samples (ms)",
         "",
     ]
-    for name, samples in sorted(report["summary"].items()):
+    for name in sorted(report["summary"]):
         detail = ", ".join(
             f"trial{t['trial']}: {t['metrics_ms'].get(name, float('nan')):.3f}"
             for t in report["per_trial"]

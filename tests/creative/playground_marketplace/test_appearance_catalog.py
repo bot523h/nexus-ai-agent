@@ -116,7 +116,9 @@ def test_merkle_inclusion_proof_rejects_wrong_hash(catalog) -> None:
     proof = bundle.build_merkle_inclusion_proof(asset.asset_id)
     assert not ac.verify_merkle_inclusion_proof(asset.asset_id, "0" * 64, bundle.merkle_root, proof)
     assert not ac.verify_merkle_inclusion_proof(asset.asset_id, asset.content_hash, "0" * 64, proof)
-    assert not ac.verify_merkle_inclusion_proof(asset.asset_id, asset.content_hash, bundle.merkle_root, ())
+    assert not ac.verify_merkle_inclusion_proof(
+        asset.asset_id, asset.content_hash, bundle.merkle_root, ()
+    )
 
 
 def test_merkle_proof_unknown_asset_raises(catalog) -> None:
@@ -132,7 +134,7 @@ def test_compute_merkle_root_single_leaf() -> None:
 
 
 def test_compute_merkle_root_empty_raises() -> None:
-    with pytest.raises(Exception):
+    with pytest.raises(ac.AppearanceCatalogError):
         ac.compute_rfc6962_merkle_root([])
 
 
@@ -172,9 +174,7 @@ def test_boundary_rejects_forbidden_metadata() -> None:
 
 def test_boundary_rejects_executable_suffix() -> None:
     with pytest.raises(ac.ResourcePackBoundaryError):
-        ac.assert_resource_pack_boundary(
-            ac.PackKind.RESOURCE_PACK, filenames=["evil.exe"]
-        )
+        ac.assert_resource_pack_boundary(ac.PackKind.RESOURCE_PACK, filenames=["evil.exe"])
 
 
 def test_boundary_rejects_non_packkind() -> None:
@@ -281,7 +281,9 @@ def test_streamer_rejects_non_string_range(catalog) -> None:
 def test_range_not_satisfiable_carries_total_size(catalog) -> None:
     streamer = ac.HttpRangeSliceStreamer(catalog)
     try:
-        streamer.stream_range("core_appearance_essential_v1", "hair.bob.essential.001", "bytes=999999-")
+        streamer.stream_range(
+            "core_appearance_essential_v1", "hair.bob.essential.001", "bytes=999999-"
+        )
     except ac.RangeNotSatisfiableError as exc:
         assert exc.total_size > 0
     else:  # pragma: no cover - defensive

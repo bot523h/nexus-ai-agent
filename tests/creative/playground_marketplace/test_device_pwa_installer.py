@@ -159,13 +159,9 @@ def test_gate_rejects_bad_quota(tmp_path, catalog) -> None:
 
 def test_installer_rejects_bad_quota_and_margin(tmp_path, catalog) -> None:
     with pytest.raises(DeviceInstallerError):
-        DevicePwaPackInstaller(
-            device_root=tmp_path / "a", catalog=catalog, quota_limit_bytes=0
-        )
+        DevicePwaPackInstaller(device_root=tmp_path / "a", catalog=catalog, quota_limit_bytes=0)
     with pytest.raises(DeviceInstallerError):
-        DevicePwaPackInstaller(
-            device_root=tmp_path / "b", catalog=catalog, safety_margin_bytes=-1
-        )
+        DevicePwaPackInstaller(device_root=tmp_path / "b", catalog=catalog, safety_margin_bytes=-1)
 
 
 # --- download / resume / activate --------------------------------------------------
@@ -288,7 +284,7 @@ def test_expired_lease_does_not_block_uninstall(device, catalog) -> None:
     device.download_pack_chunked(optional, chunk_size_bytes=512)
     rec = device.get_active_pack_record(optional)
     assert rec is not None
-    lease = device.acquire_render_lease(
+    _lease = device.acquire_render_lease(
         optional,
         rec.version,
         lease_owner="intent:test",
@@ -370,9 +366,9 @@ def test_pwa_client_js_contract_rejects_broken_js(tmp_path) -> None:
 
 def test_pwa_client_js_contract_rejects_unsafe_sink(tmp_path) -> None:
     js = tmp_path / "unsafe.js"
-    source = Path(
-        "src/nexus_ai_agent/web/static/js/studio_resource_pack_pwa_client.js"
-    ).read_text(encoding="utf-8")
+    source = Path("src/nexus_ai_agent/web/static/js/studio_resource_pack_pwa_client.js").read_text(
+        encoding="utf-8"
+    )
     js.write_text(source.replace("indexedDB", "indexedDB; el.innerHTML=x", 1), encoding="utf-8")
     report = validate_pwa_client_js_contract(js)
     assert not report.valid

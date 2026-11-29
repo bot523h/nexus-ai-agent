@@ -7,13 +7,13 @@ loosened and no behaviour is mocked away.
 
 from __future__ import annotations
 
-import hmac
 from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from nexus_ai_agent.config.settings import get_settings
 from nexus_ai_agent.creative.playground_marketplace import (
     AppearanceAssetResolver,
     AppearanceCreativeIntent,
@@ -29,8 +29,8 @@ from nexus_ai_agent.creative.playground_marketplace import (
 )
 from nexus_ai_agent.creative.playground_marketplace import appearance_catalog as catalog_mod
 from nexus_ai_agent.creative.playground_marketplace import appearance_resolver as resolver_mod
-from nexus_ai_agent.creative.playground_marketplace import device_pwa_installer as installer_mod
 from nexus_ai_agent.creative.playground_marketplace import prometheus_studio_bridge as bridge_mod
+from nexus_ai_agent.creative.playground_marketplace import studio_api_and_l4_verifier as api_mod
 from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
     AppearanceAssetDescriptor,
     AppearanceCatalogError,
@@ -40,17 +40,15 @@ from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
     AppearanceSubcategory,
     RenderProfileKind,
     ResourcePackBoundaryError,
-    SignedAppearancePackBundle as Bundle,
     assert_resource_pack_boundary,
     compute_rfc6962_merkle_root,
     verify_merkle_inclusion_proof,
 )
-from nexus_ai_agent.creative.playground_marketplace.appearance_resolver import (
-    AppearanceResolutionError,
-    AppearanceResolutionResult,
-)
 from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
-    CANONICAL_PACK_IDS,
+    SignedAppearancePackBundle as Bundle,
+)
+from nexus_ai_agent.creative.playground_marketplace.appearance_resolver import (
+    AppearanceResolutionResult,
 )
 from nexus_ai_agent.creative.playground_marketplace.device_pwa_installer import (
     CorruptPackError,
@@ -63,8 +61,6 @@ from nexus_ai_agent.creative.playground_marketplace.device_pwa_installer import 
     _write_bytes_nofollow,
 )
 from nexus_ai_agent.creative.playground_marketplace.prometheus_studio_bridge import BridgeError
-from nexus_ai_agent.creative.playground_marketplace import studio_api_and_l4_verifier as api_mod
-from nexus_ai_agent.config.settings import get_settings
 
 DASHBOARD_TOKEN = "dash-secret-0123456789abcdef"
 SIGNING_KEY = "studio-signing-key-0123456789abcdef"
@@ -191,7 +187,7 @@ def _unpack_minimal(unpack, magic) -> None:
         magic + b"\xff" * 64,
     ]
     for payload in payloads:
-        with pytest.raises(Exception):
+        with pytest.raises(catalog_mod.AppearanceCatalogError):
             unpack(payload)
 
 
@@ -231,10 +227,16 @@ def test_merkle_inclusion_proof_rejects_malformed_steps() -> None:
     bundle = catalog.get_pack("core_appearance_essential_v1")
     asset = bundle.assets[0]
     proof = bundle.build_merkle_inclusion_proof(asset.asset_id)
-    assert verify_merkle_inclusion_proof(asset.asset_id, asset.content_hash, bundle.merkle_root, proof)
+    assert verify_merkle_inclusion_proof(
+        asset.asset_id, asset.content_hash, bundle.merkle_root, proof
+    )
     assert not verify_merkle_inclusion_proof(asset.asset_id, asset.content_hash, "zz", proof)
-    assert not verify_merkle_inclusion_proof("bad id", asset.content_hash, bundle.merkle_root, proof)
-    assert not verify_merkle_inclusion_proof(asset.asset_id, asset.content_hash, bundle.merkle_root, "junk")  # type: ignore[arg-type]
+    assert not verify_merkle_inclusion_proof(
+        "bad id", asset.content_hash, bundle.merkle_root, proof
+    )
+    assert not verify_merkle_inclusion_proof(
+        asset.asset_id, asset.content_hash, bundle.merkle_root, "junk"
+    )  # type: ignore[arg-type]
     assert not verify_merkle_inclusion_proof(
         asset.asset_id, asset.content_hash, bundle.merkle_root, (("X", "0" * 64),) + proof
     )
@@ -242,7 +244,10 @@ def test_merkle_inclusion_proof_rejects_malformed_steps() -> None:
         asset.asset_id, asset.content_hash, bundle.merkle_root, (("L", "zz"),) + proof
     )
     assert not verify_merkle_inclusion_proof(
-        asset.asset_id, asset.content_hash, bundle.merkle_root, (("L",),) + proof  # type: ignore[arg-type]
+        asset.asset_id,
+        asset.content_hash,
+        bundle.merkle_root,
+        (("L",),) + proof,  # type: ignore[arg-type]
     )
 
 
@@ -458,11 +463,10 @@ def test_resume_requires_downloading_state(device) -> None:
 
 
 def test_range_streamer_out_of_bounds_refused(device) -> None:
+    from nexus_ai_agent.creative.playground_marketplace import HttpRangeSliceStreamer
     from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
         RangeNotSatisfiableError,
     )
-
-    from nexus_ai_agent.creative.playground_marketplace import HttpRangeSliceStreamer
 
     catalog = build_default_marketplace_catalog()
     streamer = HttpRangeSliceStreamer(catalog)
@@ -502,9 +506,7 @@ def test_garbage_collect_preserves_lease_pinned_blobs(device) -> None:
     lease = device.acquire_render_lease(core, core_version, "gc-test", 3600)
     report = device.garbage_collect_cas()
     # every core CAS blob is lease-pinned or referenced; nothing should vanish
-    assert all(
-        (device.cas_dir / asset.content_hash).is_file() for asset in bundle.assets
-    )
+    assert all((device.cas_dir / asset.content_hash).is_file() for asset in bundle.assets)
     assert report.reclaimed_bytes >= 0
     device.release_render_lease(lease.lease_id)
 
@@ -542,7 +544,7 @@ def test_js_delimiter_checker_catches_structural_breaks() -> None:
     assert _check_balanced_js_delimiters("const x = {a: [1, 2] };") == []
     assert _check_balanced_js_delimiters("const x = {") != []
     assert _check_balanced_js_delimiters("const s = 'unterminated") != []
-    assert _check_balanced_js_delimiters("const s = \"ok\"; /* unterminated") != []
+    assert _check_balanced_js_delimiters('const s = "ok"; /* unterminated') != []
     assert _check_balanced_js_delimiters(")(") != []
 
     # block comments and strings must not confuse the checker
@@ -577,13 +579,18 @@ def test_intent_rejects_bad_sequences() -> None:
 def test_handoff_token_rejects_bad_fields() -> None:
     with pytest.raises(AppearanceResolutionError):
         SignedDeviceAssetHandoffToken.issue(
-            token_id="", project_id="p", base_revision_id="r",
-            authorized_hashes=["0" * 64], key_ring=build_default_marketplace_catalog().key_ring,
+            token_id="",
+            project_id="p",
+            base_revision_id="r",
+            authorized_hashes=["0" * 64],
+            key_ring=build_default_marketplace_catalog().key_ring,
             expires_at_epoch_s=2**31 - 1,
         )
     with pytest.raises(AppearanceResolutionError):
         SignedDeviceAssetHandoffToken.issue(
-            token_id="t", project_id="p", base_revision_id="r",
+            token_id="t",
+            project_id="p",
+            base_revision_id="r",
             authorized_hashes=["not-a-hash"],
             key_ring=build_default_marketplace_catalog().key_ring,
             expires_at_epoch_s=2**31 - 1,
@@ -613,7 +620,11 @@ def test_resolver_unknown_asset_id_blocked(device) -> None:
         preferred_asset_ids=("nonexistent.asset.001",),
     )
     result = resolver.resolve(intent)
-    assert result.status == "BLOCKED_UNKNOWN_ASSETS" or "Unknown" in result.detail or result.status.startswith("BLOCKED")
+    assert (
+        result.status == "BLOCKED_UNKNOWN_ASSETS"
+        or "Unknown" in result.detail
+        or result.status.startswith("BLOCKED")
+    )
 
 
 def test_synthesis_rejects_non_unit_frame(device) -> None:
@@ -629,7 +640,8 @@ def test_synthesis_rejects_non_unit_frame(device) -> None:
     core = "core_appearance_essential_v1"
     device.download_pack_chunked(core, chunk_size_bytes=512)
     token = SignedDeviceAssetHandoffToken.issue(
-        token_id="gap-token", project_id=intent.project_id,
+        token_id="gap-token",
+        project_id=intent.project_id,
         base_revision_id=intent.base_revision_id,
         authorized_hashes=[a.content_hash for p in device.catalog.list_packs() for a in p.assets],
         key_ring=device.catalog.key_ring,
@@ -692,7 +704,9 @@ def test_spd_riemannian_distance_symmetric() -> None:
     # affine-invariant distance is symmetric up to eps regularisation of the
     # Gram matrices; both directions must agree closely, never drift apart
     assert d_ab == pytest.approx(d_ba, rel=0.1)
-    assert bridge_mod.wasserstein1_1d(a.mean(axis=1), a.mean(axis=1)) == pytest.approx(0.0, abs=1e-9)
+    assert bridge_mod.wasserstein1_1d(a.mean(axis=1), a.mean(axis=1)) == pytest.approx(
+        0.0, abs=1e-9
+    )
 
 
 def test_bridge_rejects_short_key_and_bad_project(tmp_path) -> None:
@@ -1015,8 +1029,10 @@ def test_installer_properties_and_supersede(tmp_path) -> None:
         from nexus_ai_agent.creative.playground_marketplace import PubgStyleDeviceResourceGate
 
         resource_gate = PubgStyleDeviceResourceGate(
-            device_root=tmp_path / "device-sup", catalog=catalog,
-            quota_limit_bytes=64 * 1024 * 1024, min_core_version="1.0.0",
+            device_root=tmp_path / "device-sup",
+            catalog=catalog,
+            quota_limit_bytes=64 * 1024 * 1024,
+            min_core_version="1.0.0",
         )
         report = resource_gate.inspect_device_gate()
         assert report.optional_pack_states.get("grime_sfx_atelier_v1") == "UPDATE_AVAILABLE"
@@ -1037,8 +1053,10 @@ def test_gate_reports_update_required_for_newer_min_core(tmp_path) -> None:
     finally:
         seed_device.close()
     gate = PubgStyleDeviceResourceGate(
-        device_root=tmp_path / "device-upd", catalog=catalog,
-        quota_limit_bytes=64 * 1024 * 1024, min_core_version="99.0.0",
+        device_root=tmp_path / "device-upd",
+        catalog=catalog,
+        quota_limit_bytes=64 * 1024 * 1024,
+        min_core_version="99.0.0",
     )
     report = gate.inspect_device_gate()
     assert report.gate_status == "UPDATE_REQUIRED"
@@ -1057,8 +1075,10 @@ def test_gate_counts_reusable_cas_bytes(tmp_path) -> None:
         for asset in pack.assets:
             (cas / asset.content_hash).write_bytes(b"")  # presence is enough for the size ledger
     gate = PubgStyleDeviceResourceGate(
-        device_root=tmp_path / "cas-seed", catalog=catalog,
-        quota_limit_bytes=64 * 1024 * 1024, min_core_version="1.0.0",
+        device_root=tmp_path / "cas-seed",
+        catalog=catalog,
+        quota_limit_bytes=64 * 1024 * 1024,
+        min_core_version="1.0.0",
     )
     report = gate.inspect_device_gate()
     assert report.gate_status == "INSTALL_REQUIRED"
@@ -1079,8 +1099,10 @@ def test_gate_cas_iterdir_skips_dirs_and_symlinks(tmp_path) -> None:
     sentinel.write_bytes(b"payload")
     (cas / "link.bin").symlink_to(sentinel)
     gate = PubgStyleDeviceResourceGate(
-        device_root=device_root, catalog=catalog,
-        quota_limit_bytes=64 * 1024 * 1024, min_core_version="1.0.0",
+        device_root=device_root,
+        catalog=catalog,
+        quota_limit_bytes=64 * 1024 * 1024,
+        min_core_version="1.0.0",
     )
     report = gate.inspect_device_gate()  # must not crash on odd entries
     assert report.gate_status == "INSTALL_REQUIRED"
@@ -1091,7 +1113,10 @@ def test_resume_interrupted_via_plain_download_call(device) -> None:
     device.download_pack_chunked(core, chunk_size_bytes=512, interrupt_after_chunks=1)
     # calling download_pack_chunked again on a DOWNLOADING record must resume-in-place
     report = device.download_pack_chunked(core, chunk_size_bytes=512)
-    assert report.state.value in ("ACTIVE", "DOWNLOADING") or report.status in ("ACTIVE", "DOWNLOADING")
+    assert report.state.value in ("ACTIVE", "DOWNLOADING") or report.status in (
+        "ACTIVE",
+        "DOWNLOADING",
+    )
 
 
 def test_pre_seeded_cas_blob_skips_network_transfer(device) -> None:
@@ -1109,7 +1134,6 @@ def test_pre_seeded_cas_blob_skips_network_transfer(device) -> None:
 
 def test_chunk_non_206_and_bad_slice_hash_refused(device, monkeypatch) -> None:
     core = "core_appearance_essential_v1"
-    bundle = device.catalog.get_pack(core)
 
     class FakeChunk:
         def __init__(self, status_code, payload=b"x" * 32, slice_sha256="0" * 64):
@@ -1127,7 +1151,9 @@ def test_chunk_non_206_and_bad_slice_hash_refused(device, monkeypatch) -> None:
         quota_limit_bytes=64 * 1024 * 1024,
     )
     try:
-        monkeypatch.setattr(device2._streamer, "stream_range", lambda *a, **k: FakeChunk(206, b"x" * 32, "f" * 64))
+        monkeypatch.setattr(
+            device2._streamer, "stream_range", lambda *a, **k: FakeChunk(206, b"x" * 32, "f" * 64)
+        )
         with pytest.raises(CorruptPackError):
             device2.download_pack_chunked(core, chunk_size_bytes=512)
     finally:
@@ -1163,7 +1189,7 @@ def test_gc_skips_symlink_entries(device) -> None:
     device.download_pack_chunked(optional, chunk_size_bytes=512)
     sentinel = device.cas_dir / next(iter(device.cas_dir.iterdir()))
     (device.cas_dir / "zzz-link").symlink_to(sentinel)
-    report = device.garbage_collect_cas()
+    device.garbage_collect_cas()
     assert (device.cas_dir / "zzz-link").is_symlink()  # untouched
 
 
@@ -1392,11 +1418,7 @@ def test_category_match_uses_active_packs(device) -> None:
         token_id="cat-token",
         project_id=intent.project_id,
         base_revision_id=intent.base_revision_id,
-        authorized_hashes=[
-            a.content_hash
-            for p in device.catalog.list_packs()
-            for a in p.assets
-        ],
+        authorized_hashes=[a.content_hash for p in device.catalog.list_packs() for a in p.assets],
         key_ring=device.catalog.key_ring,
         expires_at_epoch_s=2**31 - 1,
     )
@@ -1425,9 +1447,7 @@ def test_subcategory_match_path(device) -> None:
         token_id="sub-token",
         project_id=intent.project_id,
         base_revision_id=intent.base_revision_id,
-        authorized_hashes=[
-            a.content_hash for p in device.catalog.list_packs() for a in p.assets
-        ],
+        authorized_hashes=[a.content_hash for p in device.catalog.list_packs() for a in p.assets],
         key_ring=device.catalog.key_ring,
         expires_at_epoch_s=2**31 - 1,
     )
@@ -1506,9 +1526,6 @@ def test_synthesis_refuses_corrupt_cas_blob(device, tmp_path) -> None:
 
 def test_bridge_full_morpheus_path_with_installer(tmp_path) -> None:
     """PrometheusStudioProductBridge(installer=..., synthesizer=...) applies MORPHEUS path."""
-    from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
-        AppearanceCategory,
-    )
 
     catalog = build_default_marketplace_catalog()
     device = DevicePwaPackInstaller(
@@ -1581,9 +1598,7 @@ def test_bridge_morpheus_blocked_resolution_raises(tmp_path) -> None:
 
             spec = CounterfactualInterventionSpec(intervention_id="U1", timestamp_q=_F(1, 2))
             with pytest.raises(BridgeError):
-                bridge.evaluate_counterfactuals(
-                    base.universe_id, (spec,), side=16, frames=2, fps=8
-                )
+                bridge.evaluate_counterfactuals(base.universe_id, (spec,), side=16, frames=2, fps=8)
     finally:
         device.close()
 
@@ -1601,6 +1616,7 @@ def test_bridge_rollback_on_failure(tmp_path, monkeypatch) -> None:
     with PrometheusStudioProductBridge(
         tmp_path / "rb", signing_key="r" * 32, project_id="rollback-project"
     ) as bridge:
+
         def _boom(conn):
             conn.execute("SELECT 1")
             raise RuntimeError("forced rollback")
@@ -1634,8 +1650,6 @@ def test_verify_signatures_merkle_root_forced_mismatch(monkeypatch) -> None:
 
 def test_nofollow_finalizer_on_fdopen_failure(monkeypatch, tmp_path) -> None:
     import os as _os
-
-    real_fdopen = _os.fdopen
 
     def _boom_fdopen(fd, *args, **kwargs):
         raise OSError("fdopen exploded")
@@ -1679,8 +1693,10 @@ def test_gate_state_rows_partial_active(tmp_path) -> None:
     from nexus_ai_agent.creative.playground_marketplace import PubgStyleDeviceResourceGate
 
     gate = PubgStyleDeviceResourceGate(
-        device_root=device_root, catalog=catalog,
-        quota_limit_bytes=64 * 1024 * 1024, min_core_version="1.0.0",
+        device_root=device_root,
+        catalog=catalog,
+        quota_limit_bytes=64 * 1024 * 1024,
+        min_core_version="1.0.0",
     )
     report = gate.inspect_device_gate()
     assert report.gate_status == "READY"
@@ -1700,8 +1716,10 @@ def test_gate_optional_active_not_update(tmp_path) -> None:
     from nexus_ai_agent.creative.playground_marketplace import PubgStyleDeviceResourceGate
 
     gate = PubgStyleDeviceResourceGate(
-        device_root=device_root, catalog=catalog,
-        quota_limit_bytes=64 * 1024 * 1024, min_core_version="1.0.0",
+        device_root=device_root,
+        catalog=catalog,
+        quota_limit_bytes=64 * 1024 * 1024,
+        min_core_version="1.0.0",
     )
     report = gate.inspect_device_gate()
     assert report.optional_pack_states["grime_sfx_atelier_v1"] == "ACTIVE"
@@ -1728,8 +1746,10 @@ def test_gate_optional_falls_back_to_pack_states(tmp_path) -> None:
     from nexus_ai_agent.creative.playground_marketplace import PubgStyleDeviceResourceGate
 
     gate = PubgStyleDeviceResourceGate(
-        device_root=device_root, catalog=catalog,
-        quota_limit_bytes=64 * 1024 * 1024, min_core_version="1.0.0",
+        device_root=device_root,
+        catalog=catalog,
+        quota_limit_bytes=64 * 1024 * 1024,
+        min_core_version="1.0.0",
     )
     report = gate.inspect_device_gate()
     # state from device_pack_versions (ACTIVE) surfaces through the fallback
@@ -1758,16 +1778,26 @@ def test_supersede_when_old_row_missing(tmp_path, monkeypatch) -> None:
     catalog = build_default_marketplace_catalog()
     core = catalog.get_pack("core_appearance_essential_v1")
     v1 = Bundle.sign_and_create(
-        pack_id=core.pack_id, pack_kind=core.pack_kind,
-        title_fa=core.title_fa, title_en=core.title_en,
-        tier=core.tier, version="1.0.0", mandatory=True,
-        assets=core.assets, key_ring=catalog.key_ring,
+        pack_id=core.pack_id,
+        pack_kind=core.pack_kind,
+        title_fa=core.title_fa,
+        title_en=core.title_en,
+        tier=core.tier,
+        version="1.0.0",
+        mandatory=True,
+        assets=core.assets,
+        key_ring=catalog.key_ring,
     )
     v2 = Bundle.sign_and_create(
-        pack_id=core.pack_id, pack_kind=core.pack_kind,
-        title_fa=core.title_fa, title_en=core.title_en,
-        tier=core.tier, version="1.1.0", mandatory=True,
-        assets=core.assets, key_ring=catalog.key_ring,
+        pack_id=core.pack_id,
+        pack_kind=core.pack_kind,
+        title_fa=core.title_fa,
+        title_en=core.title_en,
+        tier=core.tier,
+        version="1.1.0",
+        mandatory=True,
+        assets=core.assets,
+        key_ring=catalog.key_ring,
     )
     device = DevicePwaPackInstaller(
         device_root=tmp_path / "device-sup2", catalog=catalog, quota_limit_bytes=64 * 1024 * 1024
@@ -1862,9 +1892,7 @@ def test_typed_ref_to_dict_direct(device) -> None:
         token_id="ref-dict-token",
         project_id=intent.project_id,
         base_revision_id=intent.base_revision_id,
-        authorized_hashes=[
-            a.content_hash for p in device.catalog.list_packs() for a in p.assets
-        ],
+        authorized_hashes=[a.content_hash for p in device.catalog.list_packs() for a in p.assets],
         key_ring=device.catalog.key_ring,
         expires_at_epoch_s=2**31 - 1,
     )
@@ -1942,9 +1970,7 @@ def test_requested_category_already_selected_and_inactive_first(device) -> None:
         token_id="catseen-token",
         project_id=intent.project_id,
         base_revision_id=intent.base_revision_id,
-        authorized_hashes=[
-            a.content_hash for p in device.catalog.list_packs() for a in p.assets
-        ],
+        authorized_hashes=[a.content_hash for p in device.catalog.list_packs() for a in p.assets],
         key_ring=device.catalog.key_ring,
         expires_at_epoch_s=2**31 - 1,
     )
@@ -1993,9 +2019,7 @@ def test_synthesis_merkle_invalid_raises(device, monkeypatch) -> None:
         token_id="synthfalse-token",
         project_id=intent.project_id,
         base_revision_id=intent.base_revision_id,
-        authorized_hashes=[
-            a.content_hash for p in device.catalog.list_packs() for a in p.assets
-        ],
+        authorized_hashes=[a.content_hash for p in device.catalog.list_packs() for a in p.assets],
         key_ring=device.catalog.key_ring,
         expires_at_epoch_s=2**31 - 1,
     )
@@ -2024,9 +2048,7 @@ def test_synthesis_cas_corrupt_raises(device, monkeypatch) -> None:
         token_id="cascorrupt-token",
         project_id=intent.project_id,
         base_revision_id=intent.base_revision_id,
-        authorized_hashes=[
-            a.content_hash for p in device.catalog.list_packs() for a in p.assets
-        ],
+        authorized_hashes=[a.content_hash for p in device.catalog.list_packs() for a in p.assets],
         key_ring=device.catalog.key_ring,
         expires_at_epoch_s=2**31 - 1,
     )
@@ -2049,8 +2071,6 @@ def test_synthesis_cas_corrupt_raises(device, monkeypatch) -> None:
 def test_marschner_hair_unknown_magic_raises(device) -> None:
     core = "core_appearance_essential_v1"
     device.download_pack_chunked(core, chunk_size_bytes=512)
-    bundle = device.catalog.get_pack(core)
-    asset = next(a for a in bundle.assets if a.asset_id == "hair.bob.essential.001")
     synth = MorpheusPortraitAppearanceSynthesizer(device)
     working = np.full((8, 8, 3), 0.5)
     hair = np.ones((8, 8))
@@ -2059,9 +2079,12 @@ def test_marschner_hair_unknown_magic_raises(device) -> None:
     v_unit = np.array([0.0, 0.0, 1.0])
     with pytest.raises(AppearanceSynthesisError):
         synth._apply_marschner_hair(
-            working, hair_mask=hair, face_mask=face,
+            working,
+            hair_mask=hair,
+            face_mask=face,
             payload=b"ZZZZZZ" + b"\x00" * 64,
-            l_unit=l_unit, v_unit=v_unit,
+            l_unit=l_unit,
+            v_unit=v_unit,
         )
 
 

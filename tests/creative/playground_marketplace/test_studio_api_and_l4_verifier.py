@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -115,9 +114,7 @@ def test_asset_bytes_full_range_and_416(deployed) -> None:
     assert r.status_code == 416 and r.headers["content-range"] == f"bytes */{len(full_bytes)}"
     r = deployed.get(url, headers={**_auth(), "Range": "bogus"})
     assert r.status_code == 416
-    r = deployed.get(
-        "/api/playground-marketplace/packs/nope/assets/nope/bytes", headers=_auth()
-    )
+    r = deployed.get("/api/playground-marketplace/packs/nope/assets/nope/bytes", headers=_auth())
     assert r.status_code == 404
     r = deployed.get(
         "/api/playground-marketplace/packs/core_appearance_essential_v1/assets/nope/bytes",
@@ -186,7 +183,11 @@ def test_evaluate_passport_verify_roundtrip(deployed) -> None:
 
 
 def test_passport_verify_confinement(deployed) -> None:
-    for passport_name, mp4_name in [("../escape", "x/y.mp4"), ("/abs/path", "x/y.mp4"), ("..\\win", "x/y.mp4")]:
+    for passport_name, mp4_name in [
+        ("../escape", "x/y.mp4"),
+        ("/abs/path", "x/y.mp4"),
+        ("..\\win", "x/y.mp4"),
+    ]:
         r = deployed.post(
             "/api/playground-marketplace/passport/verify",
             headers=_auth(),
@@ -242,7 +243,10 @@ def test_unconfigured_deployment_is_503(tmp_path, monkeypatch) -> None:
         r = client.get("/api/playground-marketplace/health", headers=_auth())
         assert r.status_code == 200
         assert r.json()["device_root_configured"] is False
-        assert client.get("/api/playground-marketplace/device/gate", headers=_auth()).status_code == 503
+        assert (
+            client.get("/api/playground-marketplace/device/gate", headers=_auth()).status_code
+            == 503
+        )
         assert (
             client.get(
                 "/api/playground-marketplace/revisions",
@@ -294,11 +298,12 @@ def test_quota_junk_is_503(tmp_path, monkeypatch) -> None:
 
 
 def test_verify_passport_and_quarantine_roundtrip(tmp_path) -> None:
-    from nexus_ai_agent.creative.playground_marketplace.prometheus_studio_bridge import (
-        PrometheusStudioProductBridge,
-        CounterfactualInterventionSpec,
-    )
     from fractions import Fraction
+
+    from nexus_ai_agent.creative.playground_marketplace.prometheus_studio_bridge import (
+        CounterfactualInterventionSpec,
+        PrometheusStudioProductBridge,
+    )
 
     with PrometheusStudioProductBridge(
         tmp_path / "out", signing_key="k" * 32, project_id="tamper-check"
@@ -348,7 +353,10 @@ def test_l4_claim_rejects_bad_status() -> None:
 def test_l4_report_passed_property() -> None:
     claims = (MarketplaceL4Claim(claim="a", status=L4_PASS),)
     ok = MarketplaceL4VerificationReport(
-        workspace="/tmp/x", artifact_dir="/tmp/x/y", claims=claims, created_at_utc="2026-11-29T00:00:00Z"
+        workspace="/tmp/x",
+        artifact_dir="/tmp/x/y",
+        claims=claims,
+        created_at_utc="2026-11-29T00:00:00Z",
     )
     assert ok.passed is True
     bad = MarketplaceL4VerificationReport(

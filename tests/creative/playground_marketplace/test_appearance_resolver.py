@@ -10,7 +10,9 @@ import numpy as np
 import pytest
 
 from nexus_ai_agent.creative.playground_marketplace import appearance_catalog as ac
-from nexus_ai_agent.creative.playground_marketplace import appearance_resolver as ar
+from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
+    CANONICAL_PACK_IDS,
+)
 from nexus_ai_agent.creative.playground_marketplace.appearance_resolver import (
     AppearanceAssetResolver,
     AppearanceCreativeIntent,
@@ -22,9 +24,6 @@ from nexus_ai_agent.creative.playground_marketplace.appearance_resolver import (
 )
 from nexus_ai_agent.creative.playground_marketplace.device_pwa_installer import (
     DevicePwaPackInstaller,
-)
-from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
-    CANONICAL_PACK_IDS,
 )
 
 EXPECTED_REFS = (
@@ -130,7 +129,9 @@ def test_resolve_unknown_preferred_asset_blocks(device, catalog) -> None:
 def test_resolve_no_matches_blocks(device) -> None:
     install_all(device)
     resolver = AppearanceAssetResolver(device)
-    intent = make_intent(preferred_asset_ids=(), requested_categories=(), requested_subcategories=())
+    intent = make_intent(
+        preferred_asset_ids=(), requested_categories=(), requested_subcategories=()
+    )
     result = resolver.resolve(intent)
     assert result.status == "BLOCKED_NO_MATCHING_ASSETS"
 
@@ -207,7 +208,10 @@ def test_resolve_requested_category(device) -> None:
     )
     result = resolver.resolve(intent)
     assert result.status == "RESOLVED"
-    assert any(ref.render_profile is ac.RenderProfileKind.AIRY_CHARLIE_WARDROBE_BRDF for ref in result.resolved_refs)
+    assert any(
+        ref.render_profile is ac.RenderProfileKind.AIRY_CHARLIE_WARDROBE_BRDF
+        for ref in result.resolved_refs
+    )
 
 
 # --- handoff token gate -------------------------------------------------------------
@@ -274,7 +278,11 @@ def test_handoff_token_authorizes_subset_only(device, catalog) -> None:
         preferred_asset_ids=EXPECTED_REFS,
     )
     # Token authorizes only the LUT asset, not everything the resolver picked.
-    lut = next(a for a in catalog.get_pack("core_appearance_essential_v1").assets if a.asset_id == "lut.anamorphic.essential.001")
+    lut = next(
+        a
+        for a in catalog.get_pack("core_appearance_essential_v1").assets
+        if a.asset_id == "lut.anamorphic.essential.001"
+    )
     token = SignedDeviceAssetHandoffToken.issue(
         token_id="tok-4",
         project_id=intent.project_id,
@@ -369,9 +377,7 @@ def test_kubelka_munk_layer_bounded_and_physical() -> None:
 
 def _frame() -> np.ndarray:
     h, w = 24, 24
-    yy, xx = np.meshgrid(
-        np.linspace(0.1, 0.9, h), np.linspace(0.1, 0.9, w), indexing="ij"
-    )
+    yy, xx = np.meshgrid(np.linspace(0.1, 0.9, h), np.linspace(0.1, 0.9, w), indexing="ij")
     return np.stack([yy, xx, (yy + xx) / 2.0], axis=-1).astype(np.float64)
 
 
@@ -454,7 +460,9 @@ def test_synthesizer_refuses_without_lease(device, catalog) -> None:
 def test_synthesizer_refuses_tampered_merkle_proof(device, catalog) -> None:
     refs = _resolved_refs(device, catalog)
     frame, face, hair = _masks()
-    tampered = tuple(dataclasses.replace(refs[0], merkle_proof=()) for _ in refs[:1]) + tuple(refs[1:])
+    tampered = tuple(dataclasses.replace(refs[0], merkle_proof=()) for _ in refs[:1]) + tuple(
+        refs[1:]
+    )
     synth = MorpheusPortraitAppearanceSynthesizer(device)
     with pytest.raises(AppearanceSynthesisError):
         synth.synthesize(frame, face, hair, tampered)

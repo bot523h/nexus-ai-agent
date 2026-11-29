@@ -8,14 +8,15 @@ what the studio app does, and the run is hermetic (tmp_path only).
 from __future__ import annotations
 
 import json
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from nexus_ai_agent.creative.playground_marketplace import (
     AppearanceAssetResolver,
     AppearanceCreativeIntent,
+    CounterfactualInterventionSpec,
     DevicePwaPackInstaller,
     MorpheusPortraitAppearanceSynthesizer,
     PrometheusStudioProductBridge,
@@ -24,9 +25,6 @@ from nexus_ai_agent.creative.playground_marketplace import (
     verify_playground_marketplace_l4,
 )
 from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import CANONICAL_PACK_IDS
-from fractions import Fraction
-
-from nexus_ai_agent.creative.playground_marketplace import CounterfactualInterventionSpec
 
 
 def test_full_marketplace_chain_end_to_end(tmp_path) -> None:

@@ -13,9 +13,9 @@ import pytest
 from nexus_ai_agent.creative.episode_causality_lab import (
     SCHEMA_VERSION,
     Character,
+    Episode,
     Location,
     Prop,
-    Episode,
     Scene,
     StoryDocument,
     TimeOfDay,
@@ -303,7 +303,11 @@ def test_bridge_evaluate_with_story_document_runs_causality(tmp_path) -> None:
             intervention_id="U2", timestamp_q=Fraction(1, 4), rain_intensity=0.4
         )
         report = bridge.evaluate_counterfactuals(
-            base.universe_id, (spec,), side=16, frames=2, fps=8,
+            base.universe_id,
+            (spec,),
+            side=16,
+            frames=2,
+            fps=8,
             story_document=_story_document(),
         )
         assert report.episode_causality_status not in ("", "NOT_RUN")
@@ -345,7 +349,9 @@ def test_bridge_evaluate_rejects_empty_and_duplicate_specs(tmp_path) -> None:
 def test_bridge_evaluate_unknown_universe_raises(tmp_path) -> None:
     with PrometheusStudioProductBridge(tmp_path / "out", signing_key="k" * 32) as bridge:
         spec = CounterfactualInterventionSpec(intervention_id="U1", timestamp_q=Fraction(1))
-        with pytest.raises(Exception):
+        from nexus_ai_agent.creative.atlas.prometheus_studio_playground import PlaygroundError
+
+        with pytest.raises(PlaygroundError):
             bridge.evaluate_counterfactuals("no-such-universe", (spec,), side=16, frames=1)
 
 
