@@ -16,3 +16,13 @@
 # and cp312 wheels, so a single pin covers the whole supported matrix.
 # See docs/audits/NEXUS_OMNI_CI_CD_SUPPLY_CHAIN_AUDIT_2026-11-03.md.
 torch==2.14.1+cpu
+
+# lxml: `duckduckgo-search>=8.0` (core dependency) requires `lxml>=5.3.0`, and
+# pip otherwise resolves the newest release, lxml 6.2.1, which has no prebuilt
+# wheel on the CI runners and falls back to the `lxml-6.2.1.tar.gz` source
+# build. That build needs libxml2-dev / libxslt-dev, which the runners do not
+# ship, so `python-parity (3.12)` failed in CI run 46291312258 with
+# "Failed to build 'lxml'". Capping at <6.0.0 keeps lxml on the 5.x line, which
+# publishes manylinux wheels; scripts/ci_install.sh also passes
+# --only-binary=lxml so a missing wheel fails fast instead of compiling C code.
+lxml>=5.3.0,<6.0.0
