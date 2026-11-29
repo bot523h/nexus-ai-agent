@@ -39,7 +39,11 @@ from nexus_ai_agent.connect.key_provider import StaticKeyRing
 from nexus_ai_agent.creative.packs.runtime import build_runtime_registry
 from nexus_ai_agent.creative.slideshow.ffmpeg import FfmpegUnavailableError, resolve_ffmpeg_bin
 from nexus_ai_agent.nagar.ibpc.approval import ApprovalState
-from nexus_ai_agent.nagar.ibpc.authority import DirectoryAuthority
+from nexus_ai_agent.nagar.ibpc.authority import (
+    DirectoryAuthority,
+    StudioAction,
+    StudioAuthorizationDecision,
+)
 from nexus_ai_agent.nagar.ibpc.execution_outbox import (
     DurableExecutionOutboxStore,
     ExecutionOutboxState,
@@ -93,6 +97,30 @@ def _clip(path: Path) -> None:
         pytest.skip(f"could not synthesize clip: {proc.stderr.decode('utf-8', 'replace')[-200:]}")
 
 
+class _PermissiveAuthorizer:
+    """Test double for ``StudioAuthorizerPort`` that allows every action.
+
+    Wave 3-R7 makes an *unconfigured* role gate refuse approvals and executions,
+    so a service composed for an execution-outbox test must compose an
+    authorizer: without one, ``approve()`` correctly raises before any outbox row
+    can exist.  The role matrix itself is covered where it belongs, in
+    ``tests/unit/test_studio_principal_auth.py`` and the RBAC suites.
+    """
+
+    def authorize_action(
+        self, *, principal_id: str, project_id: str, action: StudioAction, binding_ref: str = ""
+    ) -> StudioAuthorizationDecision:
+        return StudioAuthorizationDecision(
+            allowed=True,
+            principal_id=principal_id,
+            project_id=project_id,
+            role="OWNER",
+            action=getattr(action, "value", str(action)),
+            reason="test_double",
+            binding_ref=binding_ref,
+        )
+
+
 @pytest.fixture()
 def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """A runtime wired the way the composition root wires it, outbox included."""
@@ -122,6 +150,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
                 workspace_root=root,
                 revision_provider=lambda: REVISION,
                 authority=DirectoryAuthority(directory),
+                authorizer=_PermissiveAuthorizer(),
                 channel_binding_ref=channel_binding_id(binding),
                 # The MAC key ring is structurally a KeyProvider; the port is
                 # declared against a narrower protocol, hence the cast.
