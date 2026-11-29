@@ -303,7 +303,9 @@ def install_studio_web(app: FastAPI) -> None:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
-        if request.url.path.startswith(("/api/studio", "/studio/session")):
+        if request.url.path.startswith(
+            ("/api/studio", "/studio/session", "/api/playground-marketplace")
+        ):
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
         return response
