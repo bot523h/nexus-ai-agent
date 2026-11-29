@@ -112,31 +112,62 @@ surface tracked outside the 80-operation Nagar universe above, so this
 section does not alter that distribution. As of Wave 6 the marketplace
 surface is **L4 SURFACE_PROVEN**.
 
-**Surface (user-reachable):**
-`python -m nexus_ai_agent.creative.playground_marketplace.studio_api_and_l4_verifier verify --workspace <dir>`
-(env `NEXUS_STUDIO_SIGNING_KEY`, >= 32 bytes) runs the full acceptance
-chain: 6 canonical signed packs (RFC 6962 / HMAC) → chunked HTTP 206 install
-into a device CAS store → signed device handoff token → resolver
-`RESOLVED` against active packs → MORPHEUS appearance synthesis →
-PROMETHEUS counterfactual branch evaluation → MP4/WAV/PNG/passport
-artifacts sealed with HMAC → quarantine verification. Exit code 0 with
-`"passed": true` means SURFACE_PROVEN. An authenticated HTTP router
-(`/api/playground-marketplace`, `require_studio_caller`-gated) is implemented
-in `studio_api_and_l4_verifier.py` but is **not yet wired into
-`nexus_ai_agent.api.app`**; the CLI and the public package surface are the
-proven entrypoints in this wave, and HTTP wiring is a deliberate follow-up.
+**Surfaces (user-reachable), two distinct entrypoints:**
+
+1. **The L4 Verifier CLI** —
+   `python -m nexus_ai_agent.creative.playground_marketplace.studio_api_and_l4_verifier verify --workspace <dir>`
+   (env `NEXUS_STUDIO_SIGNING_KEY`, >= 32 bytes). An independent
+   verification harness: it runs the full acceptance chain headlessly —
+   6 canonical signed packs (RFC 6962 / HMAC) → chunked HTTP 206 install
+   into a device CAS store → signed device handoff token → resolver
+   `RESOLVED` against active packs → MORPHEUS appearance synthesis →
+   PROMETHEUS counterfactual branch evaluation → MP4/WAV/PNG/passport
+   artifacts sealed with HMAC → quarantine verification. Exit code 0 with
+   `"passed": true` is the seal this document tracks. The CLI does **not**
+   require, and does not exercise, the HTTP deployment — it is a proof
+   oracle, not a service.
+
+2. **The authenticated FastAPI surface** — the marketplace router
+   (`studio_api_and_l4_verifier.py`) and the NEF federation bridge
+   (`federation_bridge.py`) are **mounted in the canonical application**
+   (`nexus_ai_agent.api.app.app`, the object uvicorn serves) under
+   `/api/playground-marketplace`. Like the rest of the Studio API these
+   routes sit behind `require_studio_caller` (bearer dashboard gate):
+   `503` when the deployment has no `NEXUS_DASHBOARD_TOKEN` configured,
+   `401` for missing/wrong credentials before any request validation,
+   and no anonymous path. The surface serves the catalog, the packs and
+   their assets (full `200` / ranged `206` bytes / `416`), the device
+   gate, revisions, the counterfactual `evaluate` lane, the passport
+   verifier, and `/federation/verify` — a deterministic NEF readiness
+   attestation for the marketplace's two dependency lanes
+   (MORPHEUS `nagar.morpheus.identity.v1`, PROMETHEUS
+   `nagar.prometheus.governance.v1`), digested with RFC 8785 canonical
+   JSON. Mounting is pinned in `tests/integration/test_api_gate_inventory.py`
+   (the `playground-marketplace-bearer` surface) and proven end to end in
+   `tests/creative/playground_marketplace/test_api_app_wiring.py`
+   (401 unauthenticated / 503 unconfigured / 200 and 206 authenticated
+   through the mounted application).
+
+The CLI proves the acceptance chain; the HTTP surface exposes it. Neither
+subsumes the other, and both fail closed.
 
 **Evidence (all executable, in-repo):**
 
 - Integration chain through the public package surface:
   `tests/creative/playground_marketplace/test_playground_marketplace_e2e.py`.
-- Package coverage: **>= 99% line and branch** (291 tests pass; package
+- Mounted-application wiring tests (401/503 fail-closed, 200/206 live
+  bytes, NEF `/federation/verify` attestation):
+  `tests/creative/playground_marketplace/test_api_app_wiring.py`.
+- Router-level contract tests (range semantics, evaluation, passport):
+  `tests/creative/playground_marketplace/test_studio_api_and_l4_verifier.py`.
+- Package coverage: **>= 99% line and branch** (356 tests pass; package
   total 2845/2853 lines = 99.72%, 750/754 branches = 99.47%).
 - Mutation campaign:
   `tests/creative/playground_marketplace/test_playground_marketplace_mutation_campaign.py`
   — **60/60 mutants killed** (M001–M060, 12 per module across
   appearance_catalog, appearance_resolver, device_pwa_installer,
-  prometheus_studio_bridge, studio_api_and_l4_verifier).
+  prometheus_studio_bridge, studio_api_and_l4_verifier); runs in the
+  `execution-core-mutations` job, detached in a git worktree.
 - N=3 fresh-directory benchmark:
   `scripts/benchmark_wave6_playground_marketplace.py` with the report
   bound to the commit SHA in `docs/audits/benchmarks/`.
