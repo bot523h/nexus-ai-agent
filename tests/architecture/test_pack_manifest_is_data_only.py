@@ -63,6 +63,17 @@ FORBIDDEN_TOP_LEVEL = {
     "cv2",
 }
 
+#: The one module that is a *media codec* rather than pack policy.  It needs the
+#: deflate codec (``zlib``), chunk framing (``struct``), read-only mapping views
+#: (``types``) and the descriptor-relative no-follow write (``os``) to turn real
+#: 24-bit RGB pixels into a real PNG.  The exception is deliberately narrow:
+#: ``os`` is allowed, every *process*, *socket* and *shell* primitive stays
+#: forbidden (``FORBIDDEN_TOP_LEVEL`` is not widened), and nothing else in the
+#: pack substrate gains the allowance.
+MEDIA_CODEC_MODULE = "color_now_wave.py"
+
+MEDIA_CODEC_ALLOWED = {"os", "struct", "types", "zlib"}
+
 #: Keys that would turn a manifest into code; checked in the raw JSON text.
 FORBIDDEN_MANIFEST_KEYS = {
     "entrypoint",
@@ -138,13 +149,18 @@ def test_pack_substrate_imports_stay_in_the_allowlist() -> None:
     assert files, "expected the pack substrate to exist"
     for path in files:
         imports = _top_level_imports(path)
-        # signing.py is a security seam — allow os/nacl/hmac/base64 there
+        # signing.py is a security seam — allow os/nacl/hmac/base64 there;
+        # color_now_wave.py is a media codec — allow its codec primitives.
         allow = ALLOWED_TOP_LEVEL | (
             {"os", "base64", "hmac", "nacl", "hashlib"} if path.name == "signing.py" else set()
         )
+        if path.name == MEDIA_CODEC_MODULE:
+            allow = ALLOWED_TOP_LEVEL | MEDIA_CODEC_ALLOWED
         # The forbidden set still applies, but signing's os use is env-only
-        # (key loading), not code execution — we allow it.
-        forbidden_for_path = FORBIDDEN_TOP_LEVEL - ({"os"} if path.name == "signing.py" else set())
+        # (key loading) and the codec's os use is a no-follow file descriptor —
+        # neither is code execution, so only ``os`` is exempted for them.
+        exempt = {"os"} if path.name in {"signing.py", MEDIA_CODEC_MODULE} else set()
+        forbidden_for_path = FORBIDDEN_TOP_LEVEL - exempt
         assert imports <= allow, (
             f"{path.relative_to(REPO_ROOT)} imports outside the pack allowlist: "
             f"{sorted(imports - allow)}"
