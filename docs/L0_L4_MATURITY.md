@@ -101,3 +101,42 @@ flowchart LR
 - Durable job queue registration with message-anchored idempotency key.
 - Worker execution lane routing to render lane / ffmpeg executor.
 - User feedback localized through `i18n` catalog (no raw error keys).
+
+---
+
+## 5. Playground Marketplace — L4 SURFACE_PROVEN (Wave 6)
+
+The PUBG-style on-demand appearance marketplace
+(`nexus_ai_agent.creative.playground_marketplace`) is a distinct studio
+surface tracked outside the 80-operation Nagar universe above, so this
+section does not alter that distribution. As of Wave 6 the marketplace
+surface is **L4 SURFACE_PROVEN**.
+
+**Surface (user-reachable):**
+`python -m nexus_ai_agent.creative.playground_marketplace.studio_api_and_l4_verifier verify --workspace <dir>`
+(env `NEXUS_STUDIO_SIGNING_KEY`, >= 32 bytes) runs the full acceptance
+chain: 6 canonical signed packs (RFC 6962 / HMAC) → chunked HTTP 206 install
+into a device CAS store → signed device handoff token → resolver
+`RESOLVED` against active packs → MORPHEUS appearance synthesis →
+PROMETHEUS counterfactual branch evaluation → MP4/WAV/PNG/passport
+artifacts sealed with HMAC → quarantine verification. Exit code 0 with
+`"passed": true` means SURFACE_PROVEN. An authenticated HTTP router
+(`/api/playground-marketplace`, `require_studio_caller`-gated) is implemented
+in `studio_api_and_l4_verifier.py` but is **not yet wired into
+`nexus_ai_agent.api.app`**; the CLI and the public package surface are the
+proven entrypoints in this wave, and HTTP wiring is a deliberate follow-up.
+
+**Evidence (all executable, in-repo):**
+
+- Integration chain through the public package surface:
+  `tests/creative/playground_marketplace/test_playground_marketplace_e2e.py`.
+- Package coverage: **>= 99% line and branch** (291 tests pass; package
+  total 2845/2853 lines = 99.72%, 750/754 branches = 99.47%).
+- Mutation campaign:
+  `tests/creative/playground_marketplace/test_playground_marketplace_mutation_campaign.py`
+  — **60/60 mutants killed** (M001–M060, 12 per module across
+  appearance_catalog, appearance_resolver, device_pwa_installer,
+  prometheus_studio_bridge, studio_api_and_l4_verifier).
+- N=3 fresh-directory benchmark:
+  `scripts/benchmark_wave6_playground_marketplace.py` with the report
+  bound to the commit SHA in `docs/audits/benchmarks/`.
