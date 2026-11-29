@@ -56,9 +56,9 @@ def wired_app(tmp_path, monkeypatch) -> Iterator:
 
     settings_module.get_settings.cache_clear()
 
-    from nexus_ai_agent.api import app as api_app_module
-
     from fastapi.testclient import TestClient
+
+    from nexus_ai_agent.api import app as api_app_module
 
     with TestClient(api_app_module.app) as client:
         yield client
@@ -89,9 +89,9 @@ def wired_app_unconfigured(tmp_path, monkeypatch) -> Iterator:
 
     settings_module.get_settings.cache_clear()
 
-    from nexus_ai_agent.api import app as api_app_module
-
     from fastapi.testclient import TestClient
+
+    from nexus_ai_agent.api import app as api_app_module
 
     with TestClient(api_app_module.app) as client:
         yield client
@@ -130,9 +130,7 @@ def test_missing_and_wrong_credentials_fail_closed_401(wired_app) -> None:
     sliced = wired_app.get(BYTES_URL, headers={"Range": "bytes=0-99"})
     assert sliced.status_code == 401
 
-    posted = wired_app.post(
-        "/api/playground-marketplace/evaluate", json={}
-    )
+    posted = wired_app.post("/api/playground-marketplace/evaluate", json={})
     assert posted.status_code == 401
 
 
