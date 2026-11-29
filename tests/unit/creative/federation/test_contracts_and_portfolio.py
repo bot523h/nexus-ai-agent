@@ -6,8 +6,10 @@ import hashlib
 import math
 import struct
 import zlib
+from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -72,52 +74,126 @@ PROFILE = ColorimetricProfile()
 GB = 1024
 
 
-def _resource(**overrides: object) -> EngineResourceProfile:
-    fields: dict[str, object] = {
-        "cpu_cores": 2,
-        "ram_mb": 512,
-        "vram_mb": 0,
-        "disk_mb": 256,
-        "requires_gpu": False,
-        "requires_network_egress": False,
-        "estimated_latency_ms": 50.0,
-        "estimated_cost_units": 1.0,
-        "base_failure_risk": 0.01,
-        "quality_mean": 0.9,
-        "quality_std": 0.05,
-    }
-    fields.update(overrides)
-    return EngineResourceProfile(**fields)  # type: ignore[arg-type]
+def _resource(
+    *,
+    cpu_cores: int = 2,
+    ram_mb: int = 512,
+    vram_mb: int = 0,
+    disk_mb: int = 256,
+    requires_gpu: bool = False,
+    requires_network_egress: bool = False,
+    estimated_latency_ms: float = 50.0,
+    estimated_cost_units: float = 1.0,
+    base_failure_risk: float = 0.01,
+    quality_mean: float = 0.9,
+    quality_std: float = 0.05,
+) -> EngineResourceProfile:
+    return EngineResourceProfile(
+        cpu_cores=cpu_cores,
+        ram_mb=ram_mb,
+        vram_mb=vram_mb,
+        disk_mb=disk_mb,
+        requires_gpu=requires_gpu,
+        requires_network_egress=requires_network_egress,
+        estimated_latency_ms=estimated_latency_ms,
+        estimated_cost_units=estimated_cost_units,
+        base_failure_risk=base_failure_risk,
+        quality_mean=quality_mean,
+        quality_std=quality_std,
+    )
 
 
-def _manifest(engine_id: str = "test.engine.v1", **overrides: object) -> EngineManifest:
-    fields: dict[str, object] = {
-        "engine_id": engine_id,
-        "family": EngineFamily.OPERATIONAL_PACK,
-        "engine_version": "1.0.0",
-        "abi_version": ENGINE_ABI_VERSION,
-        "supported_operations": ("op.test",),
-        "determinism": DeterminismTier.BIT_EXACT,
-        "supports_preview": True,
-        "supports_master": True,
-        "resource_profile": _resource(),
-        "required_kernels": (),
-    }
-    fields.update(overrides)
-    return EngineManifest(**fields)  # type: ignore[arg-type]
+def _manifest(
+    engine_id: str = "test.engine.v1",
+    *,
+    family: EngineFamily = EngineFamily.OPERATIONAL_PACK,
+    engine_version: str = "1.0.0",
+    abi_version: str = ENGINE_ABI_VERSION,
+    supported_operations: tuple[str, ...] = ("op.test",),
+    determinism: DeterminismTier = DeterminismTier.BIT_EXACT,
+    supports_preview: bool = True,
+    supports_master: bool = True,
+    resource_profile: EngineResourceProfile | None = None,
+    required_kernels: tuple[str, ...] = (),
+    ram_mb: int | None = None,
+    vram_mb: int | None = None,
+    estimated_latency_ms: float | None = None,
+    estimated_cost_units: float | None = None,
+    requires_gpu: bool | None = None,
+    requires_network_egress: bool | None = None,
+) -> EngineManifest:
+    profile = resource_profile if resource_profile is not None else _resource()
+    if any(
+        value is not None
+        for value in (
+            ram_mb,
+            vram_mb,
+            estimated_latency_ms,
+            estimated_cost_units,
+            requires_gpu,
+            requires_network_egress,
+        )
+    ):
+        profile = _resource(
+            ram_mb=profile.ram_mb if ram_mb is None else ram_mb,
+            vram_mb=profile.vram_mb if vram_mb is None else vram_mb,
+            cpu_cores=profile.cpu_cores,
+            disk_mb=profile.disk_mb,
+            estimated_latency_ms=(
+                profile.estimated_latency_ms
+                if estimated_latency_ms is None
+                else estimated_latency_ms
+            ),
+            estimated_cost_units=(
+                profile.estimated_cost_units
+                if estimated_cost_units is None
+                else estimated_cost_units
+            ),
+            requires_gpu=profile.requires_gpu if requires_gpu is None else requires_gpu,
+            requires_network_egress=(
+                profile.requires_network_egress
+                if requires_network_egress is None
+                else requires_network_egress
+            ),
+            base_failure_risk=profile.base_failure_risk,
+            quality_mean=profile.quality_mean,
+            quality_std=profile.quality_std,
+        )
+    return EngineManifest(
+        engine_id=engine_id,
+        family=family,
+        engine_version=engine_version,
+        abi_version=abi_version,
+        supported_operations=supported_operations,
+        determinism=determinism,
+        supports_preview=supports_preview,
+        supports_master=supports_master,
+        resource_profile=profile,
+        required_kernels=required_kernels,
+    )
 
 
-def _hardware(**overrides: object) -> HardwareCapacityEnvelope:
-    fields: dict[str, object] = {
-        "max_ram_mb": 4096,
-        "max_vram_mb": 4096,
-        "max_wavefront_ram_mb": 2048,
-        "gpu_available": True,
-        "allow_network_egress": True,
-        "deadline_ms": 5000,
-    }
-    fields.update(overrides)
-    return HardwareCapacityEnvelope(**fields)  # type: ignore[arg-type]
+def _hardware(
+    *,
+    max_ram_mb: int = 4096,
+    max_vram_mb: int = 4096,
+    max_wavefront_ram_mb: int = 2048,
+    gpu_available: bool = True,
+    allow_network_egress: bool = True,
+    deadline_ms: int = 5000,
+    cpu_cores: int = 8,
+    max_vram_per_wavefront_mb: int | None = None,
+) -> HardwareCapacityEnvelope:
+    return HardwareCapacityEnvelope(
+        max_ram_mb=max_ram_mb,
+        max_vram_mb=max_vram_mb,
+        max_wavefront_ram_mb=max_wavefront_ram_mb,
+        gpu_available=gpu_available,
+        allow_network_egress=allow_network_egress,
+        deadline_ms=deadline_ms,
+        cpu_cores=cpu_cores,
+        max_vram_per_wavefront_mb=max_vram_per_wavefront_mb,
+    )
 
 
 def _weights() -> PortfolioObjectiveWeights:
@@ -151,7 +227,7 @@ def test_timebase_rejects_non_positive_rates() -> None:
     with pytest.raises(ValueError, match="frame_rate_den"):
         RationalMediaTimebase(frame_rate_num=24, frame_rate_den=0)
     with pytest.raises(TypeError, match="frame_rate_num must be an int"):
-        RationalMediaTimebase(frame_rate_num=True)  # type: ignore[arg-type]
+        RationalMediaTimebase(frame_rate_num=True)
     with pytest.raises(TypeError, match="frame_rate_den must be an int"):
         RationalMediaTimebase(frame_rate_num=24, frame_rate_den=1.0)  # type: ignore[arg-type]
 
@@ -188,7 +264,7 @@ def test_audio_sample_lock_refuses_fractional_drift() -> None:
     with pytest.raises(TypeError, match="exact media time"):
         TIMEBASE.exact_audio_sample_count(0.5)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="frame_index must be an int"):
-        TIMEBASE.frame_index_to_seconds(True)  # type: ignore[arg-type]
+        TIMEBASE.frame_index_to_seconds(True)
     assert TIMEBASE.to_jcs_dict()["frame_rate"] == "24000/1001"
 
 
@@ -291,7 +367,7 @@ def test_transform_witness_rejects_singular_and_ill_conditioned() -> None:
         CoordinateTransformWitness(
             source_space=CoordinateSpace.WORLD_SPACE,
             target_space=CoordinateSpace.SCREEN_SPACE,
-            matrix_rows=((1.0, 0.0, 0.0), (0.0, True, 0.0), (0.0, 0.0, 1.0)),  # type: ignore[arg-type]
+            matrix_rows=((1.0, 0.0, 0.0), (0.0, True, 0.0), (0.0, 0.0, 1.0)),
         )
     with pytest.raises(ValueError, match="max_condition_number must be >= 1.0"):
         CoordinateTransformWitness(
@@ -327,9 +403,7 @@ def test_symmetric_eigenvalues_closed_forms() -> None:
     with pytest.raises(ValueError, match="empty matrix"):
         symmetric_eigenvalues([])
     with pytest.raises(TypeError, match="must be a real number"):
-        symmetric_eigenvalues(
-            [[1.0, 2.0, 0.0], [2.0, 1.0, 0.0], [0.0, True, 1.0]]  # type: ignore[list-item]
-        )
+        symmetric_eigenvalues([[1.0, 2.0, 0.0], [2.0, 1.0, 0.0], [0.0, True, 1.0]])
 
 
 def test_symmetric_eigenvectors_reconstruct_a_rotation() -> None:
@@ -386,9 +460,9 @@ def test_resource_profile_bounds() -> None:
     with pytest.raises(ValueError, match="disk_mb must be >= 0"):
         _resource(disk_mb=-1)
     with pytest.raises(TypeError, match="requires_gpu must be a bool"):
-        _resource(requires_gpu="yes")
+        _resource(requires_gpu="yes")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="requires_network_egress must be a bool"):
-        _resource(requires_network_egress=1)
+        _resource(requires_network_egress=1)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="estimated_latency_ms must be >= 0.0"):
         _resource(estimated_latency_ms=-1.0)
     with pytest.raises(ValueError, match="estimated_cost_units must be >= 0.0"):
@@ -408,19 +482,19 @@ def test_manifest_validation() -> None:
     with pytest.raises(ValueError, match="engine_id must be non-empty"):
         _manifest(engine_id="")
     with pytest.raises(TypeError, match="family must be a valid EngineFamily"):
-        _manifest(family="PHYSICAL_VISUAL")
+        _manifest(family="PHYSICAL_VISUAL")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="determinism must be a valid DeterminismTier"):
-        _manifest(determinism="BIT_EXACT")
+        _manifest(determinism="BIT_EXACT")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="supports_preview must be a bool"):
-        _manifest(supports_preview="true")
+        _manifest(supports_preview="true")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="supports_master must be a bool"):
-        _manifest(supports_master=0)
+        _manifest(supports_master=0)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="resource_profile must be an EngineResourceProfile"):
-        _manifest(resource_profile={})
+        _manifest(resource_profile={})  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="supported_operations must be a tuple"):
-        _manifest(supported_operations=["op.test"])
+        _manifest(supported_operations=["op.test"])  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="required_kernels must be a tuple"):
-        _manifest(required_kernels=["kernel"])
+        _manifest(required_kernels=["kernel"])  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="supported_operations contains duplicates"):
         _manifest(supported_operations=("op.test", "op.test"))
     with pytest.raises(ValueError, match="at least one supported operation"):
@@ -461,8 +535,8 @@ def test_preflight_report_invariants() -> None:
         )
 
 
-def _payload() -> dict[str, object]:
-    return {
+def _payload(**overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "execution_id": "exec-1",
         "project_id": "project",
         "tenant_id": "tenant",
@@ -478,62 +552,77 @@ def _payload() -> dict[str, object]:
         "timebase": TIMEBASE,
         "color_profile": PROFILE,
     }
+    payload.update(overrides)
+    return payload
 
 
 def test_execution_request_is_deeply_immutable() -> None:
-    request = EngineExecutionRequest(**_payload())  # type: ignore[arg-type]
+    request = EngineExecutionRequest(**_payload())
     assert request.parameters["alpha"] == 1
     with pytest.raises(TypeError):
         request.parameters["alpha"] = 2  # type: ignore[index]
     assert request.to_jcs_dict()["operation_id"] == "op.test"
     with pytest.raises(TypeError, match="must be a Mapping"):
-        EngineExecutionRequest(**{**_payload(), "parameters": 3})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "parameters": 3})
     with pytest.raises(ValueError, match="input paths"):
-        EngineExecutionRequest(
-            **{**_payload(), "input_asset_paths": ("/tmp/a",)}  # type: ignore[arg-type]
-        )
+        EngineExecutionRequest(**{**_payload(), "input_asset_paths": ("/tmp/a",)})
     with pytest.raises(TypeError, match="input_asset_paths must be a tuple"):
-        EngineExecutionRequest(
-            **{**_payload(), "input_asset_paths": ["/tmp/a"]}  # type: ignore[arg-type]
-        )
+        EngineExecutionRequest(**{**_payload(), "input_asset_paths": ["/tmp/a"]})
     with pytest.raises(TypeError, match="input_asset_digests must be a tuple"):
-        EngineExecutionRequest(
-            **{**_payload(), "input_asset_digests": ["abc"]}  # type: ignore[arg-type]
-        )
+        EngineExecutionRequest(**{**_payload(), "input_asset_digests": ["abc"]})
     with pytest.raises(TypeError, match="timebase must be a RationalMediaTimebase"):
-        EngineExecutionRequest(**{**_payload(), "timebase": 24})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "timebase": 24})
     with pytest.raises(TypeError, match="color_profile must be a ColorimetricProfile"):
-        EngineExecutionRequest(**{**_payload(), "color_profile": {}})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "color_profile": {}})
     with pytest.raises(ValueError, match="fencing_epoch must be >= 0"):
-        EngineExecutionRequest(**{**_payload(), "fencing_epoch": -1})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "fencing_epoch": -1})
     with pytest.raises(ValueError, match="deadline_ms must be >= 1"):
-        EngineExecutionRequest(**{**_payload(), "deadline_ms": 0})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "deadline_ms": 0})
     with pytest.raises(ValueError, match="seed must be >= 0"):
-        EngineExecutionRequest(**{**_payload(), "seed": -1})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "seed": -1})
     with pytest.raises(TypeError, match="output_class must be a valid"):
-        EngineExecutionRequest(**{**_payload(), "output_class": "EXECUTION"})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "output_class": "EXECUTION"})
     with pytest.raises(ValueError, match="execution_id must be non-empty"):
-        EngineExecutionRequest(**{**_payload(), "execution_id": ""})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "execution_id": ""})
 
 
-def _result(**overrides: object) -> EngineExecutionResult:
-    fields: dict[str, object] = {
-        "execution_id": "exec-1",
-        "engine_id": "engine.v1",
-        "engine_version": "1.0.0",
-        "output_class": EngineOutputClass.EXECUTION,
-        "status": ExecutionStatus.SUCCEEDED,
-        "execution_key": "sha256:key",
-        "fencing_epoch": 1,
-        "candidate_artifact_path": "/tmp/artifact.json",
-        "candidate_artifact_digest": "sha256:abc",
-        "candidate_size_bytes": 12,
-        "evidence_payload": {"verified": True},
-        "evidence_digest": "sha256:ev",
-        "epistemic_verdict": VerificationEpistemicState.PASS,
-    }
-    fields.update(overrides)
-    return EngineExecutionResult(**fields)  # type: ignore[arg-type]
+def _result(
+    *,
+    execution_id: str = "exec-1",
+    engine_id: str = "engine.v1",
+    engine_version: str = "1.0.0",
+    output_class: EngineOutputClass = EngineOutputClass.EXECUTION,
+    status: ExecutionStatus = ExecutionStatus.SUCCEEDED,
+    execution_key: str = "sha256:key",
+    fencing_epoch: int = 1,
+    candidate_artifact_path: str | None = "/tmp/artifact.json",
+    candidate_artifact_digest: str | None = "sha256:abc",
+    candidate_size_bytes: int = 12,
+    evidence_payload: Mapping[str, object] | None = None,
+    evidence_digest: str = "sha256:ev",
+    epistemic_verdict: VerificationEpistemicState = VerificationEpistemicState.PASS,
+    quality_score: float = 1.0,
+    quality_uncertainty: float = 0.0,
+    diagnostics: tuple[str, ...] = (),
+) -> EngineExecutionResult:
+    return EngineExecutionResult(
+        execution_id=execution_id,
+        engine_id=engine_id,
+        engine_version=engine_version,
+        output_class=output_class,
+        status=status,
+        execution_key=execution_key,
+        fencing_epoch=fencing_epoch,
+        candidate_artifact_path=candidate_artifact_path,
+        candidate_artifact_digest=candidate_artifact_digest,
+        candidate_size_bytes=candidate_size_bytes,
+        evidence_payload={"verified": True} if evidence_payload is None else evidence_payload,
+        evidence_digest=evidence_digest,
+        epistemic_verdict=epistemic_verdict,
+        quality_score=quality_score,
+        quality_uncertainty=quality_uncertainty,
+        diagnostics=diagnostics,
+    )
 
 
 def test_execution_result_forbids_verified_artifacts() -> None:
@@ -585,13 +674,13 @@ def test_execution_result_envelope_rules() -> None:
     )
     assert not blocked.produced_artifact
     with pytest.raises(TypeError, match="evidence_payload must be a Mapping"):
-        _result(evidence_payload=3)
+        _result(evidence_payload=3)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="quality_score must be <= 1.0"):
         _result(quality_score=1.5)
     with pytest.raises(ValueError, match="quality_uncertainty must be >= 0.0"):
         _result(quality_uncertainty=-0.5)
     with pytest.raises(TypeError, match="diagnostics must be a tuple"):
-        _result(diagnostics=["x"])
+        _result(diagnostics=["x"])  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="diagnostics\\[0\\] must be non-empty"):
         _result(diagnostics=("",))
     with pytest.raises(ValueError, match="evidence_digest must be non-empty"):
@@ -599,7 +688,7 @@ def test_execution_result_envelope_rules() -> None:
     with pytest.raises(ValueError, match="fencing_epoch must be >= 0"):
         _result(fencing_epoch=-1)
     with pytest.raises(TypeError, match="status must be a valid"):
-        _result(status="SUCCEEDED")
+        _result(status="SUCCEEDED")  # type: ignore[arg-type]
     assert _result(diagnostics=("note",)).evidence_payload["verified"] is True
 
 
@@ -876,7 +965,7 @@ def test_hardware_envelope_defaults_and_validation() -> None:
     with pytest.raises(ValueError, match="deadline_ms must be >= 1"):
         _hardware(deadline_ms=0)
     with pytest.raises(TypeError, match="gpu_available must be a bool"):
-        _hardware(gpu_available=1)
+        _hardware(gpu_available=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="max_vram_per_wavefront_mb must be an int"):
         _hardware(max_vram_per_wavefront_mb=True)
     with pytest.raises(ValueError, match="cpu_cores must be >= 1"):
@@ -1196,7 +1285,7 @@ def test_registry_indexes_operations_and_families() -> None:
 def test_preflight_reports_every_blocking_reason() -> None:
     registry = NagarEngineFederationRegistry()
     registry.register(_StubAdapter(_manifest("engine.a")))
-    request = EngineExecutionRequest(**_payload())  # type: ignore[arg-type]
+    request = EngineExecutionRequest(**_payload())
     hardware = {
         "ram_mb": 4096,
         "vram_mb": 4096,
@@ -1261,7 +1350,7 @@ def test_preflight_reports_every_blocking_reason() -> None:
     assert kernel.missing_kernels == ("portrait_neural_kernel",)
     unsupported = registry.preflight_engine(
         "engine.a",
-        EngineExecutionRequest(**{**_payload(), "operation_id": "op.other"}),  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "operation_id": "op.other"}),
         hardware,
         frozenset(),
     )
@@ -1413,7 +1502,7 @@ def test_symmetric_eigenvalues_and_vectors_for_dense_matrices() -> None:
     with pytest.raises(ValueError, match="eigendecomposition of an empty matrix"):
         symmetric_eigenvectors([])
     with pytest.raises(TypeError, match="matrix element must be a real number"):
-        symmetric_eigenvalues([[1.0, 0.0, 0.0], [0.0, "x", 0.0], [0.0, 0.0, 1.0]])
+        symmetric_eigenvalues([[1.0, 0.0, 0.0], [0.0, "x", 0.0], [0.0, 0.0, 1.0]])  # type: ignore[list-item]
 
 
 def test_psd_validation_covers_the_three_by_three_path() -> None:
@@ -1555,21 +1644,19 @@ def test_engine_adapter_base_requires_an_implementation() -> None:
     bare = Bare()
     bare.manifest = _manifest()
     with pytest.raises(NotImplementedError, match="must implement execute"):
-        bare.execute(EngineExecutionRequest(**_payload()))  # type: ignore[arg-type]
+        bare.execute(EngineExecutionRequest(**_payload()))
 
 
 def test_request_optional_digests_and_idempotency_are_validated() -> None:
     request = EngineExecutionRequest(
-        **{**_payload(), "parameters_digest": "", "idempotency_key": ""}  # type: ignore[arg-type]
+        **{**_payload(), "parameters_digest": "", "idempotency_key": ""}
     )
     assert request.parameters_digest == ""
     assert request.idempotency_key == ""
     with pytest.raises(TypeError, match="parameters_digest must be a str"):
-        EngineExecutionRequest(**{**_payload(), "parameters_digest": 5})  # type: ignore[arg-type]
+        EngineExecutionRequest(**{**_payload(), "parameters_digest": 5})
     with pytest.raises(TypeError, match="idempotency_key must be a str"):
-        EngineExecutionRequest(
-            **{**_payload(), "idempotency_key": 5}  # type: ignore[arg-type]
-        )
+        EngineExecutionRequest(**{**_payload(), "idempotency_key": 5})
 
 
 def test_verify_input_binding_rehashes_every_declared_input(tmp_path: Path) -> None:
@@ -1583,7 +1670,7 @@ def test_verify_input_binding_rehashes_every_declared_input(tmp_path: Path) -> N
             "authorized_asset_root": str(root),
             "input_asset_paths": (str(asset),),
             "input_asset_digests": (sha256_hex(b"frame"),),
-        }  # type: ignore[arg-type]
+        }
     )
     assert verify_input_binding(request) == (asset.resolve(),)
     tampered = EngineExecutionRequest(
@@ -1592,7 +1679,7 @@ def test_verify_input_binding_rehashes_every_declared_input(tmp_path: Path) -> N
             "authorized_asset_root": str(root),
             "input_asset_paths": (str(asset),),
             "input_asset_digests": (sha256_hex(b"other"),),
-        }  # type: ignore[arg-type]
+        }
     )
     with pytest.raises(ValueError, match="input digest mismatch for clip.bin"):
         verify_input_binding(tampered)

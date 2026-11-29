@@ -5,14 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from nef_support import Sandbox
 
 from nexus_ai_agent.connect.key_provider import StaticKeyRing
 
 
 @pytest.fixture()
-def sandbox(tmp_path: Path) -> object:
-    from nef_support import Sandbox
-
+def sandbox(tmp_path: Path) -> Sandbox:
     return Sandbox.create(tmp_path)
 
 

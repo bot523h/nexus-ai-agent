@@ -88,7 +88,7 @@ def test_every_engine_satisfies_the_contract() -> None:
         assert 0.0 <= profile.base_failure_risk <= 1.0
         assert 0.0 <= profile.quality_mean <= 1.0
         assert profile.quality_std >= 0.0
-        assert adapter.execute.__func__ is not None
+        assert adapter.execute.__func__ is not None  # type: ignore[attr-defined]
 
 
 def test_engine_ids_and_operations_are_unique() -> None:

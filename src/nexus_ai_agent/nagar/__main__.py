@@ -7,6 +7,11 @@ Commands
 ``--check``    recompute and exit non-zero when the stored JSON or any
                generated page differs from a fresh recomputation (the CI
                shape of the gate; never writes)
+``--verify-federation``
+               run the NAGAR Engine Federation self-check (registry preflight,
+               DAG compilation, three-tier verification and the golden media
+               pipeline) on a throwaway workspace; exit 0 only on a sealed
+               ``VERIFIED_ARTIFACT``. Writes nothing in the repository.
 
 Nothing else can change the projection: there is no edit path, only
 regeneration, which is what makes a hand-written number detectable.
@@ -19,6 +24,23 @@ import sys
 from pathlib import Path
 
 from nexus_ai_agent.nagar import docs_projection, sources, truth
+
+
+def _verify_federation() -> int:
+    """Run the federation self-check and print one evidence line per stage."""
+    from nexus_ai_agent.creative.federation.self_check import run_federation_self_check
+
+    report = run_federation_self_check()
+    for check in report.checks:
+        print(f"FEDERATION: {check}")
+    if report.ok:
+        print(
+            "FEDERATION GATE: GREEN — VERIFIED_ARTIFACT sealed "
+            f"(dag={report.dag_digest[:16]}…, passport={report.passport_digest}…)"
+        )
+        return 0
+    print(f"FEDERATION GATE: RED — verdict {report.verdict}")
+    return 1
 
 
 def _check(root: Path) -> int:
@@ -79,6 +101,13 @@ def main(argv: list[str] | None = None) -> int:
         help="verify stored artifacts against a fresh recomputation (no writes)",
     )
     parser.add_argument(
+        "--federation",
+        "--verify-federation",
+        dest="verify_federation",
+        action="store_true",
+        help="run the NAGAR Engine Federation self-check (no writes)",
+    )
+    parser.add_argument(
         "--root",
         type=Path,
         default=None,
@@ -86,6 +115,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     root = args.root if args.root is not None else sources.REPO_ROOT
+
+    if args.verify_federation:
+        return _verify_federation()
 
     if args.check:
         return _check(root)

@@ -574,8 +574,8 @@ def run_reported_mutation_suite(
     mutation_by_id: dict[str, Mutation] = {}
     for mutation_id in expected_unique:
         matches = definitions.get(mutation_id, [])
-        mutation = matches[0] if len(matches) == 1 else None
-        row = _new_mutation_row(mutation_id, mutation)
+        definition: Mutation | None = matches[0] if len(matches) == 1 else None
+        row = _new_mutation_row(mutation_id, definition)
         if len(matches) == 0:
             _set_mutation_status(
                 row,
