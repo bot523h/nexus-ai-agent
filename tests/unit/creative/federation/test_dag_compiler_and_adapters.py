@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
 
 import pytest
+from nef_support import Sandbox
 
 from nexus_ai_agent.creative.federation import adapters as adapters_module
 from nexus_ai_agent.creative.federation.adapters import (
@@ -65,6 +67,7 @@ from nexus_ai_agent.creative.federation.contracts import (
     decode_rgb_png,
 )
 from nexus_ai_agent.creative.federation.dag_compiler import (
+    CompiledFederationDAG,
     DAGCompilationError,
     TypedCreativeIRNode,
     TypedCreativeIRPlan,
@@ -84,46 +87,69 @@ WEIGHTS = PortfolioObjectiveWeights(
 )
 
 
-def _hardware(**overrides: object) -> HardwareCapacityEnvelope:
-    fields: dict[str, object] = {
-        "max_ram_mb": 16384,
-        "max_vram_mb": 16384,
-        "max_wavefront_ram_mb": 4096,
-        "gpu_available": True,
-        "allow_network_egress": True,
-        "deadline_ms": 60000,
-    }
-    fields.update(overrides)
-    return HardwareCapacityEnvelope(**fields)  # type: ignore[arg-type]
+def _hardware(
+    *,
+    max_ram_mb: int = 16384,
+    max_vram_mb: int = 16384,
+    max_wavefront_ram_mb: int = 4096,
+    gpu_available: bool = True,
+    allow_network_egress: bool = True,
+    deadline_ms: int = 60000,
+    cpu_cores: int = 8,
+    max_vram_per_wavefront_mb: int | None = None,
+) -> HardwareCapacityEnvelope:
+    return HardwareCapacityEnvelope(
+        max_ram_mb=max_ram_mb,
+        max_vram_mb=max_vram_mb,
+        max_wavefront_ram_mb=max_wavefront_ram_mb,
+        gpu_available=gpu_available,
+        allow_network_egress=allow_network_egress,
+        deadline_ms=deadline_ms,
+        cpu_cores=cpu_cores,
+        max_vram_per_wavefront_mb=max_vram_per_wavefront_mb,
+    )
 
 
-def _manifest(engine_id: str, operation: str, **overrides: object) -> EngineManifest:
-    fields: dict[str, object] = {
-        "engine_id": engine_id,
-        "family": EngineFamily.OPERATIONAL_PACK,
-        "engine_version": "1.0.0",
-        "abi_version": "nef-abi-1",
-        "supported_operations": (operation,),
-        "determinism": DeterminismTier.BIT_EXACT,
-        "supports_preview": True,
-        "supports_master": True,
-        "resource_profile": EngineResourceProfile(
+def _manifest(
+    engine_id: str,
+    operation: str,
+    *,
+    family: EngineFamily = EngineFamily.OPERATIONAL_PACK,
+    abi_version: str = "nef-abi-1",
+    determinism: DeterminismTier = DeterminismTier.BIT_EXACT,
+    supports_preview: bool = True,
+    supports_master: bool = True,
+    required_kernels: tuple[str, ...] = (),
+    ram_mb: int = 256,
+    vram_mb: int = 0,
+    latency_ms: float = 10.0,
+    requires_gpu: bool = False,
+    requires_network_egress: bool = False,
+) -> EngineManifest:
+    return EngineManifest(
+        engine_id=engine_id,
+        family=family,
+        engine_version="1.0.0",
+        abi_version=abi_version,
+        supported_operations=(operation,),
+        determinism=determinism,
+        supports_preview=supports_preview,
+        supports_master=supports_master,
+        resource_profile=EngineResourceProfile(
             cpu_cores=1,
-            ram_mb=int(overrides.pop("ram_mb", 256)),
-            vram_mb=int(overrides.pop("vram_mb", 0)),
+            ram_mb=ram_mb,
+            vram_mb=vram_mb,
             disk_mb=64,
-            requires_gpu=False,
-            requires_network_egress=False,
-            estimated_latency_ms=float(overrides.pop("latency_ms", 10.0)),
+            requires_gpu=requires_gpu,
+            requires_network_egress=requires_network_egress,
+            estimated_latency_ms=latency_ms,
             estimated_cost_units=1.0,
             base_failure_risk=0.01,
             quality_mean=0.9,
             quality_std=0.01,
         ),
-        "required_kernels": tuple(overrides.pop("required_kernels", ())),
-    }
-    fields.update(overrides)
-    return EngineManifest(**fields)  # type: ignore[arg-type]
+        required_kernels=required_kernels,
+    )
 
 
 class _ManifestOnlyAdapter:
@@ -148,18 +174,28 @@ def _node(
     operation_id: str,
     *,
     dependencies: tuple[str, ...] = (),
-    **overrides: object,
+    preferred_engine_id: str | None = None,
+    input_media_kind: str = "VIDEO",
+    output_media_kind: str = "VIDEO",
+    timebase: RationalMediaTimebase = TIMEBASE,
+    color_profile: ColorimetricProfile = PROFILE,
+    allow_explicit_tone_map: bool = False,
+    parameters: Mapping[str, object] | None = None,
+    deadline_ms: int = 30000,
 ) -> TypedCreativeIRNode:
-    fields: dict[str, object] = {
-        "node_id": node_id,
-        "operation_id": operation_id,
-        "dependencies": dependencies,
-        "timebase": TIMEBASE,
-        "color_profile": PROFILE,
-        "parameters": {"node": node_id},
-    }
-    fields.update(overrides)
-    return TypedCreativeIRNode(**fields)  # type: ignore[arg-type]
+    return TypedCreativeIRNode(
+        node_id=node_id,
+        operation_id=operation_id,
+        preferred_engine_id=preferred_engine_id,
+        dependencies=dependencies,
+        input_media_kind=input_media_kind,
+        output_media_kind=output_media_kind,
+        timebase=timebase,
+        color_profile=color_profile,
+        allow_explicit_tone_map=allow_explicit_tone_map,
+        parameters={"node": node_id} if parameters is None else parameters,
+        deadline_ms=deadline_ms,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -178,7 +214,7 @@ def test_ir_node_validation() -> None:
     with pytest.raises(ValueError, match="preferred_engine_id must be non-empty"):
         _node("a", "op.a", preferred_engine_id="")
     with pytest.raises(TypeError, match="dependencies must be a tuple"):
-        _node("a", "op.a", dependencies=["b"])
+        _node("a", "op.a", dependencies=["b"])  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="dependencies\\[0\\] must be non-empty"):
         _node("a", "op.a", dependencies=("",))
     with pytest.raises(ValueError, match="duplicate dependency"):
@@ -190,13 +226,13 @@ def test_ir_node_validation() -> None:
     with pytest.raises(ValueError, match="output_media_kind must be one of"):
         _node("a", "op.a", output_media_kind="HOLOGRAM")
     with pytest.raises(TypeError, match="timebase must be a RationalMediaTimebase"):
-        _node("a", "op.a", timebase=24)
+        _node("a", "op.a", timebase=24)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="color_profile must be a ColorimetricProfile"):
-        _node("a", "op.a", color_profile={})
+        _node("a", "op.a", color_profile={})  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="allow_explicit_tone_map must be a bool"):
-        _node("a", "op.a", allow_explicit_tone_map="yes")
+        _node("a", "op.a", allow_explicit_tone_map="yes")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="parameters must be a Mapping"):
-        _node("a", "op.a", parameters=[("x", 1)])
+        _node("a", "op.a", parameters=[("x", 1)])  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="deadline_ms must be >= 1"):
         _node("a", "op.a", deadline_ms=0)
     unprojectable = _node("a", "op.a", parameters={"bad": object()})
@@ -272,7 +308,7 @@ def _compile(
     hardware: HardwareCapacityEnvelope | None = None,
     injected: frozenset[str] = frozenset(),
     base_fencing_epoch: int = 1,
-) -> object:
+) -> CompiledFederationDAG:
     return compile_creative_ir_to_dag(
         plan,
         registry=registry,
@@ -392,7 +428,7 @@ def test_compile_rejects_incompatible_timebases_and_colours() -> None:
             ),
         ),
     )
-    assert _compile(tonemapped, registry).node("second").level == 1  # type: ignore[attr-defined]
+    assert _compile(tonemapped, registry).node("second").level == 1
 
 
 def test_compile_fails_closed_when_no_engine_is_feasible() -> None:
@@ -412,7 +448,7 @@ def test_compile_fails_closed_when_no_engine_is_feasible() -> None:
     chosen = TypedCreativeIRPlan(
         plan_id="plan", nodes=(_node("first", "op.a", preferred_engine_id="engine.a"),)
     )
-    assert _compile(chosen, registry).node("first").engine_id == "engine.a"  # type: ignore[attr-defined]
+    assert _compile(chosen, registry).node("first").engine_id == "engine.a"
 
 
 def test_wavefront_memory_is_partitioned_or_refused() -> None:
@@ -544,7 +580,7 @@ def sandbox(tmp_path: Path) -> object:
 
 
 def _sandbox_request(
-    sandbox: object, operation_id: str, parameters: dict[str, object], **kwargs: object
+    sandbox: Sandbox, operation_id: str, parameters: dict[str, object], **kwargs: object
 ) -> EngineExecutionRequest:
     from nef_support import request
 
@@ -565,9 +601,11 @@ def _assert_violated(result: EngineExecutionResult, fragment: str) -> None:
 
 def _artifact_json(result: EngineExecutionResult) -> dict[str, object]:
     import json
+    from typing import cast
 
     assert result.candidate_artifact_path is not None
-    return json.loads(Path(result.candidate_artifact_path).read_text(encoding="utf-8"))
+    document = json.loads(Path(result.candidate_artifact_path).read_text(encoding="utf-8"))
+    return cast("dict[str, object]", document)
 
 
 def _shot_parameters(**overrides: object) -> dict[str, object]:
@@ -590,7 +628,7 @@ def _shot_parameters(**overrides: object) -> dict[str, object]:
 # --------------------------------------------------------------------------- #
 
 
-def test_aethel_shot_plan_honours_both_axis_laws(sandbox: object) -> None:
+def test_aethel_shot_plan_honours_both_axis_laws(sandbox: Sandbox) -> None:
     adapter = AethelDirectorAdapter()
     request = _sandbox_request(sandbox, OP_SHOT_PLAN, _shot_parameters())
     result = adapter.execute(request)
@@ -600,17 +638,17 @@ def test_aethel_shot_plan_honours_both_axis_laws(sandbox: object) -> None:
     assert plan["scene_id"] == "SC01"
     assert plan["frame_rate"] == "24/1"
     assert plan["total_duration"] == "3/8"
-    assert plan["laws"]["line_of_action_180"] == "PASS"
-    assert plan["laws"]["camera_separation_30"] == "PASS"
-    assert len(plan["shots"]) == 3
-    assert plan["j_cuts"][0]["audio_lead"] == "1/48"
-    assert plan["l_cuts"][0]["audio_lag"] == "1/48"
+    assert plan["laws"]["line_of_action_180"] == "PASS"  # type: ignore[index]
+    assert plan["laws"]["camera_separation_30"] == "PASS"  # type: ignore[index]
+    assert len(plan["shots"]) == 3  # type: ignore[arg-type]
+    assert plan["j_cuts"][0]["audio_lead"] == "1/48"  # type: ignore[index]
+    assert plan["l_cuts"][0]["audio_lag"] == "1/48"  # type: ignore[index]
     assert result.evidence_payload["shot_count"] == 3
     assert result.candidate_artifact_digest is not None
     assert result.execution_key.startswith("sha256:")
 
 
-def test_aethel_preview_and_operation_guards(sandbox: object) -> None:
+def test_aethel_preview_and_operation_guards(sandbox: Sandbox) -> None:
     adapter = AethelDirectorAdapter()
     preview = adapter.execute(
         _sandbox_request(
@@ -640,7 +678,7 @@ def test_aethel_preview_and_operation_guards(sandbox: object) -> None:
     )
 
 
-def test_aethel_law_violations(sandbox: object) -> None:
+def test_aethel_law_violations(sandbox: Sandbox) -> None:
     adapter = AethelDirectorAdapter()
     crossing = _shot_parameters(
         axis_normal=[1.0, 0.0],
@@ -673,7 +711,7 @@ def test_aethel_law_violations(sandbox: object) -> None:
     )
 
 
-def test_aethel_rejects_malformed_parameters(sandbox: object) -> None:
+def test_aethel_rejects_malformed_parameters(sandbox: Sandbox) -> None:
     adapter = AethelDirectorAdapter()
     duplicate = _shot_parameters(
         shots=[
@@ -706,7 +744,7 @@ def test_aethel_rejects_malformed_parameters(sandbox: object) -> None:
     )
 
 
-def test_adapter_guard_branches_for_preview_and_master(sandbox: object) -> None:
+def test_adapter_guard_branches_for_preview_and_master(sandbox: Sandbox) -> None:
     class _NoPreviewAdapter(adapters_module._NefAdapter):
         def __init__(self) -> None:
             self.manifest = EngineManifest(
@@ -777,10 +815,10 @@ def _pass_parameters(frame_digest: str, **overrides: object) -> dict[str, object
     return parameters
 
 
-def test_titan_compiles_revision_bound_passes(sandbox: object) -> None:
+def test_titan_compiles_revision_bound_passes(sandbox: Sandbox) -> None:
     from nef_support import frame
 
-    path, digest = sandbox.ingest("frame.png", frame())  # type: ignore[attr-defined]
+    path, digest = sandbox.ingest("frame.png", frame())
     adapter = TitanPassCompilerAdapter()
     request = _sandbox_request(
         sandbox, OP_PASS_COMPILE, _pass_parameters(digest), inputs=((path, digest),)
@@ -790,15 +828,15 @@ def test_titan_compiles_revision_bound_passes(sandbox: object) -> None:
     specification = _artifact_json(result)
     assert specification["revision_id"] == "rev-1"
     assert specification["compiled_duration"] == "1/2"
-    assert [entry["status"] for entry in specification["passes"]] == ["COMPILED", "COMPILED"]
-    assert specification["passes"][0]["input_asset_digests"] == [digest]
+    assert [entry["status"] for entry in specification["passes"]] == ["COMPILED", "COMPILED"]  # type: ignore[attr-defined]
+    assert specification["passes"][0]["input_asset_digests"] == [digest]  # type: ignore[index]
     assert result.evidence_payload["pass_count"] == 2
 
 
-def test_titan_rejects_unrealisable_passes(sandbox: object) -> None:
+def test_titan_rejects_unrealisable_passes(sandbox: Sandbox) -> None:
     from nef_support import frame
 
-    path, digest = sandbox.ingest("frame.png", frame())  # type: ignore[attr-defined]
+    path, digest = sandbox.ingest("frame.png", frame())
     adapter = TitanPassCompilerAdapter()
     inputs = ((path, digest),)
 
@@ -811,18 +849,18 @@ def test_titan_rejects_unrealisable_passes(sandbox: object) -> None:
 
     _assert_violated(run(_pass_parameters(digest, passes=[]), "no_passes"), "no_passes_declared")
     unknown = _pass_parameters(digest)
-    unknown["passes"] = [{"pass_id": "ghost_pass", "status": "PROPOSED"}]  # type: ignore[index]
+    unknown["passes"] = [{"pass_id": "ghost_pass", "status": "PROPOSED"}]
     _assert_violated(run(unknown, "unknown"), "unknown_pass_id")
     approved = _pass_parameters(digest)
-    approved["passes"] = [{"pass_id": "story_layout", "status": "APPROVED"}]  # type: ignore[index]
+    approved["passes"] = [{"pass_id": "story_layout", "status": "APPROVED"}]
     _assert_violated(run(approved, "approved"), "is_not_PROPOSED")
     negative = _pass_parameters(digest)
-    negative["passes"] = [{"pass_id": "story_layout", "status": "PROPOSED", "duration": "-1/4"}]  # type: ignore[index]
+    negative["passes"] = [{"pass_id": "story_layout", "status": "PROPOSED", "duration": "-1/4"}]
     _assert_violated(run(negative, "negative"), "negative_duration")
     unbound = _pass_parameters(digest)
     unbound["passes"] = [
         {"pass_id": "story_layout", "status": "PROPOSED", "input_asset_digests": ["deadbeef"]}
-    ]  # type: ignore[index]
+    ]
     _assert_violated(run(unbound, "unbound"), "binds_unverified_asset")
     _assert_violated(
         run(_pass_parameters(digest, target_duration="3/4"), "mismatch"), "duration_not_conserved"
@@ -890,7 +928,7 @@ def test_optics_formulas_are_mathematically_exact() -> None:
         )
 
 
-def test_atlas_renders_a_real_volumetric_frame(sandbox: object) -> None:
+def test_atlas_renders_a_real_volumetric_frame(sandbox: Sandbox) -> None:
     adapter = AtlasEnvironmentAdapter()
     result = adapter.execute(
         _sandbox_request(sandbox, OP_ENVIRONMENT_RENDER, _environment_parameters())
@@ -908,7 +946,7 @@ def test_atlas_renders_a_real_volumetric_frame(sandbox: object) -> None:
     )
 
 
-def test_atlas_rejects_unphysical_optics(sandbox: object) -> None:
+def test_atlas_rejects_unphysical_optics(sandbox: Sandbox) -> None:
     adapter = AtlasEnvironmentAdapter()
 
     def run(parameters: dict[str, object], execution_id: str) -> EngineExecutionResult:
@@ -938,7 +976,7 @@ def test_atlas_rejects_unphysical_optics(sandbox: object) -> None:
         )
     )
     assert defaults.status is ExecutionStatus.SUCCEEDED
-    assert defaults.evidence_payload["frame"]["width"] == 32
+    assert defaults.evidence_payload["frame"]["width"] == 32  # type: ignore[index]
 
 
 # --------------------------------------------------------------------------- #
@@ -981,7 +1019,7 @@ def test_procrustes_recovers_a_known_rigid_motion() -> None:
         orthogonal_procrustes_residual(collinear, collinear)
 
 
-def test_morpheus_emits_a_certificate_and_keyframe(sandbox: object) -> None:
+def test_morpheus_emits_a_certificate_and_keyframe(sandbox: Sandbox) -> None:
     adapter = MorpheusIdentityAdapter()
     result = adapter.execute(_sandbox_request(sandbox, OP_IDENTITY_LOCK, _identity_parameters()))
     assert result.status is ExecutionStatus.SUCCEEDED
@@ -989,13 +1027,15 @@ def test_morpheus_emits_a_certificate_and_keyframe(sandbox: object) -> None:
     assert certificate["landmark_count"] == 4
     assert certificate["procrustes_residual"] == pytest.approx(0.0, abs=1e-12)
     assert certificate["bone_count"] == 2
-    keyframe = Path(sandbox.staging) / str(certificate["keyframe"]["file"])  # type: ignore[attr-defined]
+    keyframe_document = certificate["keyframe"]
+    assert isinstance(keyframe_document, dict)
+    keyframe = Path(sandbox.staging) / str(keyframe_document["file"])
     image = decode_rgb_png(keyframe.read_bytes())
     assert (image.width, image.height) == (16, 16)
     assert any(pixel for row in image.rows for pixel in row)
 
 
-def test_morpheus_enforces_identity_laws(sandbox: object) -> None:
+def test_morpheus_enforces_identity_laws(sandbox: Sandbox) -> None:
     adapter = MorpheusIdentityAdapter()
 
     def run(parameters: dict[str, object], execution_id: str) -> EngineExecutionResult:
@@ -1064,14 +1104,14 @@ def test_morpheus_enforces_identity_laws(sandbox: object) -> None:
 
 
 def _continuity_setup(
-    sandbox: object, *, frames: int = 6, samples: int = 12000
+    sandbox: Sandbox, *, frames: int = 6, samples: int = 12000
 ) -> tuple[list[tuple[str, str]], tuple[str, str]]:
     from nef_support import gradient, tone, wav
 
     frame_assets: list[tuple[str, str]] = []
     for index in range(frames):
-        frame_assets.append(sandbox.ingest(f"chronos-frame-{index}.png", gradient(8, 6, index)))  # type: ignore[attr-defined]
-    audio = sandbox.ingest("chronos-dialogue.wav", wav(tone(samples)))  # type: ignore[attr-defined]
+        frame_assets.append(sandbox.ingest(f"chronos-frame-{index}.png", gradient(8, 6, index)))
+    audio = sandbox.ingest("chronos-dialogue.wav", wav(tone(samples)))
     return frame_assets, audio
 
 
@@ -1089,7 +1129,7 @@ def _chronos_parameters(frames: int = 6, **overrides: object) -> dict[str, objec
     return parameters
 
 
-def test_chronos_proves_colour_and_rational_continuity(sandbox: object) -> None:
+def test_chronos_proves_colour_and_rational_continuity(sandbox: Sandbox) -> None:
     frames, audio = _continuity_setup(sandbox)
     result = ChronosContinuityAdapter().execute(
         _sandbox_request(
@@ -1101,11 +1141,11 @@ def test_chronos_proves_colour_and_rational_continuity(sandbox: object) -> None:
     assert report["duration"] == "1/4"
     assert report["audio_frame_count"] == 12000
     assert report["frame_count"] == 6
-    assert len(report["boundary_delta_e00"]) == 1
+    assert len(report["boundary_delta_e00"]) == 1  # type: ignore[arg-type]
     assert result.evidence_payload["rolling_shutter_shear"] == pytest.approx(10.0 * 0.01 / 6)
 
 
-def test_chronos_rejects_broken_continuity(sandbox: object) -> None:
+def test_chronos_rejects_broken_continuity(sandbox: Sandbox) -> None:
     frames, audio = _continuity_setup(sandbox)
     adapter = ChronosContinuityAdapter()
 
@@ -1140,11 +1180,11 @@ def test_chronos_rejects_broken_continuity(sandbox: object) -> None:
     )
     from nef_support import gradient, tone, wav
 
-    mismatched = sandbox.ingest("chronos-short.wav", wav(tone(11000)))  # type: ignore[attr-defined]
+    mismatched = sandbox.ingest("chronos-short.wav", wav(tone(11000)))
     _assert_violated(
         run(_chronos_parameters(), "duration", (*frames, mismatched)), "duration_mismatch"
     )
-    wide = sandbox.ingest("chronos-wide.png", gradient(10, 6, 0))  # type: ignore[attr-defined]
+    wide = sandbox.ingest("chronos-wide.png", gradient(10, 6, 0))
     _assert_violated(
         run(_chronos_parameters(), "dim", (wide, *frames[1:], audio)), "frame_dimension_mismatch"
     )
@@ -1171,7 +1211,7 @@ def test_chronos_rejects_broken_continuity(sandbox: object) -> None:
 
 
 def _audio_setup(
-    sandbox: object,
+    sandbox: Sandbox,
     samples: list[int],
     *,
     rate: int = 48000,
@@ -1180,13 +1220,13 @@ def _audio_setup(
 ) -> tuple[str, str]:
     from nef_support import wav
 
-    return sandbox.ingest(  # type: ignore[attr-defined]
+    return sandbox.ingest(
         f"omega-{label}-{rate}-{channels}.wav",
         wav(samples, sample_rate=rate, channels=channels),
     )
 
 
-def test_omega_masters_to_target_without_clipping(sandbox: object) -> None:
+def test_omega_masters_to_target_without_clipping(sandbox: Sandbox) -> None:
     from nef_support import tone
 
     audio = _audio_setup(sandbox, tone(12000, amplitude=0.1))
@@ -1200,7 +1240,7 @@ def test_omega_masters_to_target_without_clipping(sandbox: object) -> None:
     )
     assert result.status is ExecutionStatus.SUCCEEDED
     assert result.evidence_payload["measured_lufs_after"] == pytest.approx(-16.0, abs=0.1)
-    assert result.evidence_payload["true_peak_dbtp"] <= -1.0
+    assert result.evidence_payload["true_peak_dbtp"] <= -1.0  # type: ignore[operator]
     assert result.evidence_payload["phase_correlation"] == pytest.approx(1.0)
     assert result.evidence_payload["frame_count"] == 12000
     assert result.evidence_payload["duration"] == "1/4"
@@ -1211,7 +1251,7 @@ def test_omega_masters_to_target_without_clipping(sandbox: object) -> None:
     assert decode_pcm_wav(mastered).frame_count == 12000
 
 
-def test_omega_enforces_postconditions(sandbox: object) -> None:
+def test_omega_enforces_postconditions(sandbox: Sandbox) -> None:
     from nef_support import tone
 
     audio = _audio_setup(sandbox, tone(12000, amplitude=0.1))
@@ -1239,12 +1279,10 @@ def test_omega_enforces_postconditions(sandbox: object) -> None:
     )
     from nef_support import wav
 
-    tri = sandbox.ingest(  # type: ignore[attr-defined]
-        "omega-tri.wav", wav(tone(1000) * 3, channels=3)
-    )
+    tri = sandbox.ingest("omega-tri.wav", wav(tone(1000) * 3, channels=3))
     _assert_violated(run({"audio_input_index": 0}, "tri", tri), "unsupported_channel_count:3")
     left = tone(12000, amplitude=0.1)
-    out_of_phase = sandbox.ingest(  # type: ignore[attr-defined]
+    out_of_phase = sandbox.ingest(
         "omega-phase.wav",
         wav(
             [value for pair in zip(left, [-v for v in left], strict=True) for value in pair],
@@ -1430,19 +1468,19 @@ def _laws() -> list[dict[str, object]]:
     ]
 
 
-def test_veritas_passes_every_physical_law(sandbox: object) -> None:
+def test_veritas_passes_every_physical_law(sandbox: Sandbox) -> None:
     result = VeritasPhysicsCourtAdapter().execute(
         _sandbox_request(sandbox, OP_PHYSICS_AUDIT, {"laws": _laws()})
     )
     assert result.status is ExecutionStatus.SUCCEEDED
     assert result.epistemic_verdict is VerificationEpistemicState.PASS
     verdict = _artifact_json(result)
-    assert len(verdict["laws"]) == 4
-    assert verdict["laws"][0]["expanded_uncertainty"] == pytest.approx(0.004)
+    assert len(verdict["laws"]) == 4  # type: ignore[arg-type]
+    assert verdict["laws"][0]["expanded_uncertainty"] == pytest.approx(0.004)  # type: ignore[index]
     assert result.evidence_payload["law_count"] == 4
 
 
-def test_veritas_separates_violation_from_ignorance(sandbox: object) -> None:
+def test_veritas_separates_violation_from_ignorance(sandbox: Sandbox) -> None:
     adapter = VeritasPhysicsCourtAdapter()
 
     def run(parameters: dict[str, object], execution_id: str) -> EngineExecutionResult:
@@ -1481,12 +1519,12 @@ def test_veritas_separates_violation_from_ignorance(sandbox: object) -> None:
     assert single.epistemic_verdict is VerificationEpistemicState.PASS
 
 
-def test_prometheus_seals_a_merkle_tree_and_quarantines(sandbox: object) -> None:
+def test_prometheus_seals_a_merkle_tree_and_quarantines(sandbox: Sandbox) -> None:
     from nef_support import frame, gradient
 
-    first = sandbox.ingest("gov-a.png", gradient(8, 6, 0))  # type: ignore[attr-defined]
-    second = sandbox.ingest("gov-b.png", gradient(8, 6, 1))  # type: ignore[attr-defined]
-    third = sandbox.ingest("gov-c.png", frame())  # type: ignore[attr-defined]
+    first = sandbox.ingest("gov-a.png", gradient(8, 6, 0))
+    second = sandbox.ingest("gov-b.png", gradient(8, 6, 1))
+    third = sandbox.ingest("gov-c.png", frame())
     adapter = PrometheusGovernanceAdapter()
     result = adapter.execute(
         _sandbox_request(
@@ -1501,7 +1539,7 @@ def test_prometheus_seals_a_merkle_tree_and_quarantines(sandbox: object) -> None
     assert len(str(result.evidence_payload["merkle_root"])) == 64
     report = _artifact_json(result)
     assert report["quarantined_indices"] == []
-    assert report["pairs"][0]["psnr_db"] is None
+    assert report["pairs"][0]["psnr_db"] is None  # type: ignore[index]
     drifted = adapter.execute(
         _sandbox_request(
             sandbox,
@@ -1537,7 +1575,7 @@ def test_prometheus_seals_a_merkle_tree_and_quarantines(sandbox: object) -> None
         ),
         "index_out_of_range",
     )
-    small = sandbox.ingest("gov-small.png", frame(width=6, height=4))  # type: ignore[attr-defined]
+    small = sandbox.ingest("gov-small.png", frame(width=6, height=4))
     _assert_blocked(
         run(
             {"pairs": [{"reference_index": 0, "candidate_index": 1, "min_psnr_db": 1.0}]},
@@ -1548,10 +1586,10 @@ def test_prometheus_seals_a_merkle_tree_and_quarantines(sandbox: object) -> None
     )
 
 
-def test_edit_pack_builds_an_edit_decision_list(sandbox: object) -> None:
+def test_edit_pack_builds_an_edit_decision_list(sandbox: Sandbox) -> None:
     from nef_support import frame
 
-    path, digest = sandbox.ingest("edit-clip.png", frame())  # type: ignore[attr-defined]
+    path, digest = sandbox.ingest("edit-clip.png", frame())
     adapter = OperationalPackFederationAdapter("EDIT")
     result = adapter.execute(
         _sandbox_request(
@@ -1564,7 +1602,7 @@ def test_edit_pack_builds_an_edit_decision_list(sandbox: object) -> None:
     assert result.status is ExecutionStatus.SUCCEEDED
     edit_list = _artifact_json(result)
     assert edit_list["total_duration"] == "1/24"
-    assert edit_list["clips"][0]["duration"] == "1/24"
+    assert edit_list["clips"][0]["duration"] == "1/24"  # type: ignore[index]
     assert result.evidence_payload["clip_count"] == 1
 
     def run(parameters: dict[str, object], execution_id: str) -> EngineExecutionResult:
@@ -1596,7 +1634,7 @@ def test_edit_pack_builds_an_edit_decision_list(sandbox: object) -> None:
     _assert_blocked(run({"clips": 3}, "shape"), "invalid_request:")
 
 
-def test_caption_pack_writes_persian_sidecars(sandbox: object) -> None:
+def test_caption_pack_writes_persian_sidecars(sandbox: Sandbox) -> None:
     cues = [
         {"start": "0/1", "end": "1/8", "text": "بازگشت آغاز می‌شود."},
         {"start": "1/8", "end": "1/4", "text": "پروتکل فعال است."},
@@ -1646,10 +1684,10 @@ def test_caption_pack_writes_persian_sidecars(sandbox: object) -> None:
     _assert_blocked(run({"format": "srt", "cues": "nope"}, "shape"), "invalid_request:")
 
 
-def test_delivery_pack_packages_master_and_otio(sandbox: object) -> None:
+def test_delivery_pack_packages_master_and_otio(sandbox: Sandbox) -> None:
     from nef_support import tone, wav
 
-    master = sandbox.ingest("delivery-master.wav", wav(tone(12000)))  # type: ignore[attr-defined]
+    master = sandbox.ingest("delivery-master.wav", wav(tone(12000)))
     adapter = OperationalPackFederationAdapter("DELIVERY")
     result = adapter.execute(
         _sandbox_request(
@@ -1663,7 +1701,7 @@ def test_delivery_pack_packages_master_and_otio(sandbox: object) -> None:
     otio = _artifact_json(result)
     assert otio["OTIO_SCHEMA"] == "Timeline.1"
     assert otio["duration"] == "1/4"
-    assert otio["tracks"]["children"][0]["kind"] == "Video"
+    assert otio["tracks"]["children"][0]["kind"] == "Video"  # type: ignore[index]
     assert result.evidence_payload["master_digest"] == master[1]
     no_duration = adapter.execute(
         _sandbox_request(
@@ -1701,7 +1739,7 @@ def test_delivery_pack_packages_master_and_otio(sandbox: object) -> None:
     )
 
 
-def test_motion_pack_interpolates_keyframes(sandbox: object) -> None:
+def test_motion_pack_interpolates_keyframes(sandbox: Sandbox) -> None:
     adapter = OperationalPackFederationAdapter("MOTION")
     parameters = {
         "keyframes": [
@@ -1714,10 +1752,10 @@ def test_motion_pack_interpolates_keyframes(sandbox: object) -> None:
     motion = adapter.execute(_sandbox_request(sandbox, OP_PACK_MOTION, parameters))
     assert motion.status is ExecutionStatus.SUCCEEDED
     samples = _artifact_json(motion)["samples"]
-    assert len(samples) == 9
-    assert samples[0]["value"] == pytest.approx(0.0)
-    assert samples[4]["value"] == pytest.approx(1.0)
-    assert samples[-1]["value"] == pytest.approx(0.5)
+    assert len(samples) == 9  # type: ignore[arg-type]
+    assert samples[0]["value"] == pytest.approx(0.0)  # type: ignore[index]
+    assert samples[4]["value"] == pytest.approx(1.0)  # type: ignore[index]
+    assert samples[-1]["value"] == pytest.approx(0.5)  # type: ignore[index]
     assert motion.evidence_payload["sample_count"] == 9
     _assert_violated(
         adapter.execute(
@@ -1754,13 +1792,11 @@ def test_motion_pack_interpolates_keyframes(sandbox: object) -> None:
     )
 
 
-def test_slideshow_pack_stitches_a_timeline(sandbox: object) -> None:
+def test_slideshow_pack_stitches_a_timeline(sandbox: Sandbox) -> None:
     from nef_support import frame
 
-    first = sandbox.ingest("slide-a.png", frame())  # type: ignore[attr-defined]
-    second = sandbox.ingest(  # type: ignore[attr-defined]
-        "slide-b.png", frame(colour=(90, 10, 10))
-    )
+    first = sandbox.ingest("slide-a.png", frame())
+    second = sandbox.ingest("slide-b.png", frame(colour=(90, 10, 10)))
     adapter = OperationalPackFederationAdapter("SLIDESHOW")
     result = adapter.execute(
         _sandbox_request(
@@ -1778,7 +1814,7 @@ def test_slideshow_pack_stitches_a_timeline(sandbox: object) -> None:
     assert result.status is ExecutionStatus.SUCCEEDED
     timeline = _artifact_json(result)
     assert timeline["total"] == "1/1"
-    assert len(timeline["slides"]) == 2
+    assert len(timeline["slides"]) == 2  # type: ignore[arg-type]
     _assert_violated(
         adapter.execute(
             _sandbox_request(
@@ -1817,7 +1853,7 @@ def test_slideshow_pack_stitches_a_timeline(sandbox: object) -> None:
     )
 
 
-def test_scene_and_portrait_packs_fail_closed_without_kernels(sandbox: object) -> None:
+def test_scene_and_portrait_packs_fail_closed_without_kernels(sandbox: Sandbox) -> None:
     for pack, kernel in (
         ("SCENE", "scene_neural_kernel"),
         ("PORTRAIT", "portrait_neural_kernel"),
@@ -1842,7 +1878,7 @@ def test_scene_and_portrait_packs_fail_closed_without_kernels(sandbox: object) -
         assert injected.diagnostics[0] == f"pack_kernel_not_enabled:{pack}"
 
 
-def test_pack_kernel_requirement_is_visible_to_the_registry(sandbox: object) -> None:
+def test_pack_kernel_requirement_is_visible_to_the_registry(sandbox: Sandbox) -> None:
     adapter = OperationalPackFederationAdapter("SCENE")
     registry = NagarEngineFederationRegistry()
     registry.register(adapter)

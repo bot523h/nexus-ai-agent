@@ -31,6 +31,7 @@ Dependencies point **downward**. A lower layer may never import a higher one, an
 | `domain/` | L1 | vocabulary, retention/reconciler policies — pure functions and enums | `EntityType`, `SOURCE_OF_TRUTH`, `purge_allowed`, `health_gate_ok` |
 | `application/ports/` | L1 | the seven hexagonal contracts (`LLMPort`, `JobQueuePort`, `ObjectStoragePort`, `ConversationStorePort`, `CheckpointLifecyclePort`, `CaptionEnginePort`, `OutboxPort`) | see [`PORTS.md`](PORTS.md) |
 | `creative/studio/` | L1 | Nagar core: typed `Project`, `CommandBus`, `CapabilityRegistry`, `PermissionLevel`, reference resolver, discovery surface + preview/master stamps | `build_wave1_registry`, `CommandBus.dispatch`, `build_capability_surface`, `error_code_of`, `is_master_evidence` |
+| `creative/federation/` | L4 | Nagar Engine Federation: engine contracts, portfolio optimizer, deterministic DAG compiler, real-compute adapters, three-tier master verifier, sealed passports and the two golden pipelines (see [ENGINE_FEDERATION.md](ENGINE_FEDERATION.md), laws R32–R35) | `default_registry`, `compile_creative_ir_to_dag`, `IndependentMasterVerifier.verify_and_seal`, `run_golden_media_pipeline_v1`, `run_federation_self_check` |
 | `creative/packs/` | L2 | seven data-only packs + manifest schema, verifier, registry | `register_*_operations`, `PackRegistry.register_builtin` |
 | `i18n/` | L1 | 15 locales × 63 keys, key-parity guarded | `I18n`, `i18n` |
 | `core/` | L3 | SSRF guard, resilient HTTP client, instrumentation decorator | `SafeAsyncTransport`, `ResilientHttpClient`, `instrumented` |

@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.responses import RedirectResponse
 
 from nexus_ai_agent import web as web_package
-from nexus_ai_agent.api import studio_session
+from nexus_ai_agent.api import studio_federation, studio_session
 from nexus_ai_agent.api.studio_packs import resource_pack_report
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
@@ -295,6 +295,7 @@ def install_studio_web(app: FastAPI) -> None:
     """Mount the session routes, overview route, static app and API cache policy."""
     app.include_router(studio_session.router)
     app.include_router(api_router)
+    app.include_router(studio_federation.router)
     app.include_router(web_router)
 
     @app.middleware("http")

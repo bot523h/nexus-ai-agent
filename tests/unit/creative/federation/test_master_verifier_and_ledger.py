@@ -9,6 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import pytest
+from nef_support import Sandbox
 
 from nexus_ai_agent.connect.key_provider import StaticKeyRing
 from nexus_ai_agent.creative.federation.adapters import (
@@ -62,20 +63,20 @@ def sandbox(tmp_path: Path) -> object:
 
 
 @pytest.fixture()
-def omega_run(sandbox: object) -> tuple[object, object, object]:
+def omega_run(sandbox: Sandbox) -> tuple[object, object, object]:
     from nef_support import tone, wav
 
-    audio = sandbox.ingest("verifier-master.wav", wav(tone(12000, amplitude=0.1)))  # type: ignore[attr-defined]
+    audio = sandbox.ingest("verifier-master.wav", wav(tone(12000, amplitude=0.1)))
     request = _request(
         sandbox, OP_AUDIO_MASTER, {"audio_input_index": 0, "target_lufs": -16.0}, (audio,)
     )
-    result = OmegaAcousticsAdapter().execute(request)
+    result = OmegaAcousticsAdapter().execute(request)  # type: ignore[arg-type]
     assert result.status is ExecutionStatus.SUCCEEDED
     return request, result, sandbox
 
 
 def _request(
-    sandbox: object,
+    sandbox: Sandbox,
     operation_id: str,
     parameters: dict[str, object],
     inputs: tuple[tuple[str, str], ...] = (),
@@ -90,7 +91,7 @@ def _verifier(keyring: StaticKeyRing) -> IndependentMasterVerifier:
     return IndependentMasterVerifier(keyring)
 
 
-def _ok_context(sandbox: object) -> MasterVerificationContext:
+def _ok_context(sandbox: Sandbox) -> MasterVerificationContext:
     from nexus_ai_agent.creative.federation.adapters import (
         OP_PHYSICS_AUDIT,
         VeritasPhysicsCourtAdapter,
@@ -157,7 +158,7 @@ def test_verifier_promotes_a_real_master(
     assert passport.release["algorithm"] == "HMAC-SHA256"
     assert passport.provenance["jcs"] == "RFC8785"
     assert passport.passport_digest.startswith("sha256:")
-    assert passport.to_jcs_dict()["release"]["signature"] == passport.release["signature"]
+    assert passport.to_jcs_dict()["release"]["signature"] == passport.release["signature"]  # type: ignore[index]
     assert bundle.to_jcs_dict()["output_class"] == "VERIFIED_ARTIFACT"
 
 
@@ -179,7 +180,7 @@ def test_tier_one_detects_tampering(
     assert broken.tier(TIER_INTEGRITY).state is VerificationEpistemicState.VIOLATED
     assert "Integrity:sha256_mismatch" in broken.reasons
     artifact.write_bytes(original)
-    declared = replace(result, candidate_size_bytes=len(original) + 1)
+    declared = replace(result, candidate_size_bytes=len(original) + 1)  # type: ignore[type-var]
     oversize = verifier.verify(request, declared, _ok_context(_sandbox))  # type: ignore[arg-type]
     assert oversize.tier(TIER_INTEGRITY).state is VerificationEpistemicState.VIOLATED
     assert any("size_mismatch" in reason for reason in oversize.reasons)
@@ -191,24 +192,22 @@ def test_tier_two_proves_semantic_postconditions(
     request, result, _sandbox = omega_run
     verifier = _verifier(keyring)
     off_duration = verifier.verify(
-        request,
-        result,
-        MasterVerificationContext(expected_duration=Fraction(1, 3)),  # type: ignore[arg-type]
+        request,  # type: ignore[arg-type]
+        result,  # type: ignore[arg-type]
+        MasterVerificationContext(expected_duration=Fraction(1, 3)),
     )
     assert off_duration.tier(TIER_SEMANTIC).state is VerificationEpistemicState.VIOLATED
     assert any("duration_not_conserved" in reason for reason in off_duration.reasons)
     off_samples = verifier.verify(
-        request,
-        result,
-        MasterVerificationContext(expected_audio_samples=11000),  # type: ignore[arg-type]
+        request,  # type: ignore[arg-type]
+        result,  # type: ignore[arg-type]
+        MasterVerificationContext(expected_audio_samples=11000),
     )
     assert any("sample_lock_violated" in reason for reason in off_samples.reasons)
     off_loudness = verifier.verify(
-        request,
-        result,
-        MasterVerificationContext(  # type: ignore[arg-type]
-            expected_loudness_lufs=-8.0, loudness_tolerance_lu=0.1
-        ),
+        request,  # type: ignore[arg-type]
+        result,  # type: ignore[arg-type]
+        MasterVerificationContext(expected_loudness_lufs=-8.0, loudness_tolerance_lu=0.1),
     )
     assert any("loudness_out_of_tolerance" in reason for reason in off_loudness.reasons)
     unobserved = verifier.verify(request, result, MasterVerificationContext())  # type: ignore[arg-type]
@@ -218,7 +217,7 @@ def test_tier_two_proves_semantic_postconditions(
         verifier.promote_to_verified_artifact(request, result, unobserved)  # type: ignore[arg-type]
 
 
-def test_tier_two_checks_caption_cues(sandbox: object, keyring: StaticKeyRing) -> None:
+def test_tier_two_checks_caption_cues(sandbox: Sandbox, keyring: StaticKeyRing) -> None:
     from nef_support import wav
 
     cues = [
@@ -239,15 +238,15 @@ def test_tier_two_checks_caption_cues(sandbox: object, keyring: StaticKeyRing) -
     assert report.tier(TIER_SEMANTIC).state is VerificationEpistemicState.PASS
     assert "caption_cues_non_overlapping" in report.tier(TIER_SEMANTIC).checks
     wrong_count = verifier.verify(
-        request,
+        request,  # type: ignore[arg-type]
         result,
-        MasterVerificationContext(expected_caption_cues=3),  # type: ignore[arg-type]
+        MasterVerificationContext(expected_caption_cues=3),
     )
     assert any("caption_cue_count" in reason for reason in wrong_count.reasons)
     overlapping = verifier.verify(
-        request,
+        request,  # type: ignore[arg-type]
         result,
-        MasterVerificationContext(  # type: ignore[arg-type]
+        MasterVerificationContext(
             caption_cues=((Fraction(0), Fraction(1, 4), "a"), (Fraction(1, 8), Fraction(1, 2), "b"))
         ),
     )
@@ -286,8 +285,9 @@ def test_report_and_context_validation() -> None:
         report.tier(TIER_PHYSICAL)
     with pytest.raises(TypeError, match="verdict must be a VerificationEpistemicState"):
         MasterVerificationReport(
-            verdict="PASS", tiers=(_tier(TIER_INTEGRITY, VerificationEpistemicState.PASS),)
-        )  # type: ignore[arg-type]
+            verdict="PASS",  # type: ignore[arg-type]
+            tiers=(_tier(TIER_INTEGRITY, VerificationEpistemicState.PASS),),
+        )
     with pytest.raises(ValueError, match="at least one tier"):
         MasterVerificationReport(verdict=VerificationEpistemicState.PASS, tiers=())
     with pytest.raises(ValueError, match="unknown verification tier"):
@@ -303,7 +303,7 @@ def test_report_and_context_validation() -> None:
     with pytest.raises(TypeError, match="expected_caption_cues must be an int"):
         MasterVerificationContext(expected_caption_cues=1.0)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="loudness_tolerance_lu must be a float"):
-        MasterVerificationContext(loudness_tolerance_lu=1)  # type: ignore[arg-type]
+        MasterVerificationContext(loudness_tolerance_lu=1)
     with pytest.raises(ValueError, match="caption cues are"):
         MasterVerificationContext(caption_cues=((Fraction(0), Fraction(1)),))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="tier-3 check needs a name"):
@@ -398,14 +398,14 @@ def test_passport_signature_is_tamper_evident(
     assert not verify_passport_signature(unknown_key, keyring)
     with pytest.raises(TypeError, match="passport identity must be a mapping"):
         FederationArtifactPassport(
-            identity=[],
+            identity=[],  # type: ignore[arg-type]
             inputs={},
             plan={},
             execution={},
             verification={},
             provenance={},
             release={},
-        )  # type: ignore[arg-type]
+        )
 
 
 def test_verifier_type_and_key_guards(
@@ -473,13 +473,13 @@ def test_failed_candidates_are_never_promoted(
 
 
 def test_tier_one_rejects_unreadable_and_unknown_containers(
-    sandbox: object, keyring: StaticKeyRing
+    sandbox: Sandbox, keyring: StaticKeyRing
 ) -> None:
     from nef_support import wav
 
-    asset = sandbox.ingest("tier1.bin", wav([0, 1], sample_rate=48000))  # type: ignore[attr-defined]
+    asset = sandbox.ingest("tier1.bin", wav([0, 1], sample_rate=48000))
     request = _request(sandbox, OP_AUDIO_MASTER, {"audio_input_index": 0}, (asset,))
-    staged = Path(sandbox.staging) / "candidate.bin"  # type: ignore[attr-defined]
+    staged = Path(sandbox.staging) / "candidate.bin"
     staged.write_bytes(b"plain text")
     result = EngineExecutionResult(
         execution_id="tier1",
@@ -499,7 +499,7 @@ def test_tier_one_rejects_unreadable_and_unknown_containers(
     report = _verifier(keyring).verify(request, result, MasterVerificationContext())  # type: ignore[arg-type]
     assert "Integrity:unrecognised_container" in report.reasons
 
-    symlink = Path(sandbox.staging) / "link.bin"  # type: ignore[attr-defined]
+    symlink = Path(sandbox.staging) / "link.bin"
     symlink.symlink_to(staged)
     linked = EngineExecutionResult(
         execution_id="tier1",
@@ -519,7 +519,7 @@ def test_tier_one_rejects_unreadable_and_unknown_containers(
     linked_report = _verifier(keyring).verify(request, linked, MasterVerificationContext())  # type: ignore[arg-type]
     assert any("unreadable_candidate" in reason for reason in linked_report.reasons)
 
-    messy = Path(sandbox.staging) / "messy.json"  # type: ignore[attr-defined]
+    messy = Path(sandbox.staging) / "messy.json"
     messy.write_text("{not json", encoding="utf-8")
     messy_result = EngineExecutionResult(
         execution_id="tier1",
@@ -687,13 +687,13 @@ def test_ledger_cancelled_attempt_cannot_commit(tmp_path: Path) -> None:
 
 
 def test_json_artifact_duration_and_caption_observation(
-    sandbox: object, keyring: StaticKeyRing
+    sandbox: Sandbox, keyring: StaticKeyRing
 ) -> None:
     from nef_support import wav
 
     from nexus_ai_agent.creative.federation.adapters import OP_PACK_DELIVERY
 
-    master = sandbox.ingest("verifier-master-2.wav", wav([0] * 12000, sample_rate=48000))  # type: ignore[attr-defined]
+    master = sandbox.ingest("verifier-master-2.wav", wav([0] * 12000, sample_rate=48000))
     request = _request(
         sandbox,
         OP_PACK_DELIVERY,
@@ -703,9 +703,9 @@ def test_json_artifact_duration_and_caption_observation(
     result = OperationalPackFederationAdapter("DELIVERY").execute(request)  # type: ignore[arg-type]
     assert result.status is ExecutionStatus.SUCCEEDED
     report = _verifier(keyring).verify(
-        request,
+        request,  # type: ignore[arg-type]
         result,
-        MasterVerificationContext(expected_duration=Fraction(1, 4)),  # type: ignore[arg-type]
+        MasterVerificationContext(expected_duration=Fraction(1, 4)),
     )
     assert report.tier(TIER_INTEGRITY).state is VerificationEpistemicState.PASS
     assert "rate" not in json.dumps(report.to_jcs_dict(), ensure_ascii=False)

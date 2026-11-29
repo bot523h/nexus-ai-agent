@@ -238,9 +238,9 @@ def _workload_golden_v1(root: Path) -> dict[str, object]:
     keyring = _keyring()
     result = run_golden_media_pipeline_v1(
         workspace_root=root / "v1",
-        keyring=keyring,
+        keyring=keyring,  # type: ignore[arg-type]
         approver=lambda dag: mint_approval_token(
-            keyring,
+            keyring,  # type: ignore[arg-type]
             project_id="project-return-protocol",
             base_revision_id="rev-0001",
             dag_digest=dag.dag_digest,
@@ -258,9 +258,9 @@ def _workload_cinematic_v2(root: Path) -> dict[str, object]:
     keyring = _keyring()
     result = run_cinematic_production_pipeline_v2(
         workspace_root=root / "v2",
-        keyring=keyring,
+        keyring=keyring,  # type: ignore[arg-type]
         approver=lambda dag: mint_approval_token(
-            keyring,
+            keyring,  # type: ignore[arg-type]
             project_id="project-return-protocol",
             base_revision_id="rev-0002",
             dag_digest=dag.dag_digest,
