@@ -111,6 +111,33 @@ def test_cli_verify_federation_exits_non_zero_on_a_red_report(
     assert "FEDERATION GATE: RED" in capsys.readouterr().out
 
 
+def test_the_api_pipeline_name_matches_the_pipeline_constant() -> None:
+    from nexus_ai_agent.api import studio_federation
+    from nexus_ai_agent.creative.federation.golden_pipelines import GOLDEN_MEDIA_PIPELINE_V1
+
+    assert studio_federation.SUPPORTED_PIPELINES == (GOLDEN_MEDIA_PIPELINE_V1,)
+
+
+def test_the_studio_router_does_not_import_the_federation_at_module_scope() -> None:
+    """``studio_web`` is imported by every API test; its dependency set must stay small."""
+    import ast
+    import inspect
+
+    from nexus_ai_agent.api import studio_federation
+
+    tree = ast.parse(inspect.getsource(studio_federation))
+    module_level = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+    names = {
+        alias.name
+        for node in module_level
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    } | {
+        alias.name for node in module_level if isinstance(node, ast.Import) for alias in node.names
+    }
+    assert not any("creative.federation" in name for name in names)
+
+
 def test_studio_federation_status_requires_authentication(client: TestClient) -> None:
     response = client.get("/api/studio/v2/federation/status")
     assert response.status_code == 401

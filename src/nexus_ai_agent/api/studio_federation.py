@@ -10,6 +10,12 @@ code the CLI runs.
 
 Every response is JSON-projectable and cache-hostile (the router is mounted
 under ``/api/studio`` so the existing ``no-store`` middleware applies).
+
+The federation itself is imported inside the handlers, never at module scope:
+``studio_web`` is imported by every API test, and the Studio surface's dependency
+set must not grow into the federation's (the CI Studio-auth job installs a pinned
+minimal closure). Importing here would make an unrelated Studio test fail on a
+missing federation dependency.
 """
 
 from __future__ import annotations
@@ -23,22 +29,9 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
 
 from nexus_ai_agent.api.studio_session import require_studio_caller
-from nexus_ai_agent.connect.key_provider import KeyProvider
-from nexus_ai_agent.creative.federation.contracts import jsonable_value
-from nexus_ai_agent.creative.federation.golden_pipelines import (
-    GOLDEN_MEDIA_PIPELINE_V1,
-    GoldenPipelineError,
-    mint_approval_token,
-    run_golden_media_pipeline_v1,
-)
-from nexus_ai_agent.creative.federation.self_check import (
-    SELF_CHECK_KEY_ID,
-    run_federation_self_check,
-    self_check_keyring,
-)
 
 #: The exact operation set the endpoint exposes; anything else is a 400.
-SUPPORTED_PIPELINES: tuple[str, ...] = (GOLDEN_MEDIA_PIPELINE_V1,)
+SUPPORTED_PIPELINES: tuple[str, ...] = ("NAGAR-GOLDEN-MEDIA-PIPELINE-V1",)
 
 router = APIRouter(prefix="/api/studio/v2/federation", tags=["studio-federation"])
 
@@ -62,7 +55,7 @@ def _identifier(value: object, name: str) -> str:
 
 
 def _parse_body(payload: Mapping[str, object]) -> GoldenPipelineRequestBody:
-    pipeline = payload.get("pipeline", GOLDEN_MEDIA_PIPELINE_V1)
+    pipeline = payload.get("pipeline", SUPPORTED_PIPELINES[0])
     if not isinstance(pipeline, str) or pipeline not in SUPPORTED_PIPELINES:
         raise HTTPException(status_code=400, detail="unsupported_pipeline")
     raw_project = payload.get("project_id", "project-return-protocol")
@@ -105,8 +98,10 @@ def _require_tenant_scope(request: Request, tenant_id: str) -> None:
 @router.get("/status", dependencies=[Depends(require_studio_caller)])
 async def federation_status() -> dict[str, object]:
     """Run the federation self-check and report the sealed verdict."""
+    from nexus_ai_agent.creative.federation.self_check import run_federation_self_check
+
     report = run_federation_self_check()
-    return {"pipeline": GOLDEN_MEDIA_PIPELINE_V1, **report.to_jcs_dict()}
+    return {"pipeline": SUPPORTED_PIPELINES[0], **report.to_jcs_dict()}
 
 
 @router.post("/execute-golden-pipeline", dependencies=[Depends(require_studio_caller)])
@@ -114,6 +109,18 @@ async def execute_golden_pipeline(
     request: Request, payload: Mapping[str, object] = Body(default_factory=dict)
 ) -> dict[str, object]:
     """Execute ``NAGAR-GOLDEN-MEDIA-PIPELINE-V1`` on a throwaway workspace."""
+    from nexus_ai_agent.connect.key_provider import KeyProvider
+    from nexus_ai_agent.creative.federation.contracts import jsonable_value
+    from nexus_ai_agent.creative.federation.golden_pipelines import (
+        GoldenPipelineError,
+        mint_approval_token,
+        run_golden_media_pipeline_v1,
+    )
+    from nexus_ai_agent.creative.federation.self_check import (
+        SELF_CHECK_KEY_ID,
+        self_check_keyring,
+    )
+
     body = _parse_body(payload)
     _require_tenant_scope(request, body.tenant_id)
     workspace = Path(tempfile.mkdtemp(prefix="nef-studio-golden-"))
