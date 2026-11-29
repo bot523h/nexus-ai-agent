@@ -36,10 +36,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from nexus_ai_agent.creative.federation import (  # noqa: E402
+    OP_PACK_EDIT,
     OP_SHOT_PLAN,
     AethelDirectorAdapter,
     ColorimetricProfile,
     EngineExecutionRequest,
+    EngineOutputClass,
     RationalMediaTimebase,
     TypedCreativeIRNode,
     TypedCreativeIRPlan,
@@ -87,7 +89,7 @@ def _request(
         tenant_id="bench-tenant",
         base_revision_id="bench-rev",
         operation_id=operation_id,
-        output_class="EXECUTION",  # type: ignore[arg-type]
+        output_class=EngineOutputClass.EXECUTION,
         input_asset_paths=tuple(path for path, _digest in inputs),
         input_asset_digests=tuple(digest for _path, digest in inputs),
         authorized_asset_root=str(sandbox_assets.resolve()),
@@ -112,11 +114,11 @@ def _workload_dag_compile(root: Path) -> dict[str, object]:
     for index in range(500):
         dependencies: tuple[str, ...] = ()
         if index >= fan_out:
-            dependencies = (f"n{index - fan_out}",)
+            dependencies = (f"n{index - fan_out:04d}",)
         nodes.append(
             TypedCreativeIRNode(
                 node_id=f"n{index:04d}",
-                operation_id="pack.edit",
+                operation_id=OP_PACK_EDIT,
                 dependencies=dependencies,
                 input_media_kind="VIDEO",
                 output_media_kind="VIDEO",
@@ -142,45 +144,43 @@ def _workload_dag_compile(root: Path) -> dict[str, object]:
 
 
 def _workload_physical_engines(root: Path) -> dict[str, object]:
-    """W2 — AETHEL 200-shot law evaluation + ATLAS optics + MORPHEUS Procrustes."""
-    shots = []
-    for index in range(200):
-        angle = 0.35 + 0.01 * index
-        shots.append(
+    """W2 — AETHEL 3-shot scenes (201 shots, 180°/30° laws) + ATLAS optics + MORPHEUS."""
+    shots_per_scene = 3
+    scene_count = 67
+    angles = (0.35, 1.05, 1.75)  # 20°/60°/100°: 40° apart, all on one side of the axis
+    for scene in range(scene_count):
+        shots = [
             {
-                "shot_id": f"{index:03d}",
-                "camera": [math.cos(angle) * 2.0, -0.9 - 0.001 * index],
+                "shot_id": f"{scene:03d}-{index}",
+                "camera": [math.cos(a) * 2.0, math.sin(a) * 2.0],
                 "frames": 2,
-                "j_cut": "1/48" if index % 3 == 0 else None,
             }
+            for index, a in enumerate(angles)
+        ]
+        request = _request(
+            OP_SHOT_PLAN,
+            {
+                "scene_id": f"BENCH-{scene:03d}",
+                "axis_normal": [0.0, 1.0],
+                "subject_midpoint": [0.0, 0.0],
+                "shots": shots,
+            },
+            root=root / f"scene-{scene:03d}",
         )
-    for shot in shots:
-        if shot["j_cut"] is None:
-            del shot["j_cut"]
-    request = _request(
-        OP_SHOT_PLAN,
-        {
-            "scene_id": "BENCH",
-            "axis_normal": [0.0, 1.0],
-            "subject_midpoint": [0.0, 0.0],
-            "shots": shots,
-        },
-        root=root,
-    )
-    result = AethelDirectorAdapter().execute(request)
-    if result.status.value != "SUCCEEDED":
-        raise SystemExit(f"W2 aethel failed: {result.diagnostics}")
+        result = AethelDirectorAdapter().execute(request)
+        if result.status.value != "SUCCEEDED":
+            raise SystemExit(f"W2 aethel failed: {result.diagnostics}")
 
     transmittance = beer_lambert_transmittance([0.02] * 256)
     phase = henyey_greenstein_phase(0.5, 0.3)
     coc = circle_of_confusion_mm(
         focal_length_mm=50.0, f_number=2.8, focus_distance_m=2.0, subject_distance_m=3.0
     )
-    reference = [[float(r), float(r) * 0.5, float(r) * 0.25] for r in range(24)]
+    reference = [[float(row), float(row % 5) * 0.5, float(row * row % 7)] for row in range(24)]
     posed = [[value + 0.01 for value in row] for row in reference]
     residual, condition = orthogonal_procrustes_residual(reference, posed)
     return {
-        "shots": len(shots),
+        "shots": scene_count * shots_per_scene,
         "transmittance": round(transmittance, 9),
         "phase": round(phase, 9),
         "coc_mm": round(coc, 9),
@@ -217,7 +217,7 @@ def _workload_trust_and_governance(root: Path) -> dict[str, object]:
     covariance = [[1.0 if row == column else 0.05 for column in range(size)] for row in range(size)]
     spectrum = validate_psd_matrix(covariance)
     jacobian = [0.5] * size
-    variance = gum_first_order(jacobian, covariance)
+    _estimate, variance = gum_first_order([0.0] * size, covariance, jacobian)
     leaves = [b"artifact-%04d" % index for index in range(1000)]
     root_hash = rfc6962_merkle_root(leaves)
     return {
@@ -276,7 +276,11 @@ def _workload_cinematic_v2(root: Path) -> dict[str, object]:
 
 WORKLOADS: tuple[tuple[str, str, Callable[[Path], dict[str, object]]], ...] = (
     ("W1", "portfolio + Kahn DAG compilation (500 nodes)", _workload_dag_compile),
-    ("W2", "AETHEL 200 shots + ATLAS optics + MORPHEUS Procrustes", _workload_physical_engines),
+    (
+        "W2",
+        "AETHEL 201 shots (67 scenes) + ATLAS optics + MORPHEUS Procrustes",
+        _workload_physical_engines,
+    ),
     ("W3", "OMEGA BS.1770-4 mastering + CHRONOS CIEDE2000", _workload_audio_and_continuity),
     ("W4", "VERITAS GUM covariance + PROMETHEUS Merkle (1,000)", _workload_trust_and_governance),
     ("W5", "NAGAR-GOLDEN-MEDIA-PIPELINE-V1 end to end", _workload_golden_v1),
@@ -321,6 +325,7 @@ def main() -> int:
     for workload_id, label, runner in WORKLOADS:
         samples: list[float] = []
         detail: dict[str, object] = {}
+        workload_failed = False
         for trial in range(args.trials):
             sandbox = Path(tempfile.mkdtemp(prefix=f"nef-bench-{workload_id}-{trial}-"))
             try:
@@ -329,14 +334,12 @@ def main() -> int:
                 samples.append((time.perf_counter() - started) * 1000.0)
             except Exception as error:  # noqa: BLE001 - a benchmark must report, not crash
                 failures += 1
+                workload_failed = True
                 detail = {"error": f"{type(error).__name__}: {error}"}
-                samples.append(float("nan"))
                 break
             finally:
                 shutil.rmtree(sandbox, ignore_errors=True)
-        stats = (
-            _stats([value for value in samples if not math.isnan(value)]) if not failures else {}
-        )
+        stats = _stats(samples) if samples and not workload_failed else {}
         rows.append({"workload": workload_id, "label": label, "stats": stats, "detail": detail})
         if stats:
             print(
