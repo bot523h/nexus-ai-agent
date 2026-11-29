@@ -768,6 +768,13 @@ jobs:
       # The focused suites import the package's settings, storage and FastAPI
       # surface — not the whole dev closure. Same disk discipline as the other
       # campaigns: install the exact set, then the package without deps.
+      # The Studio-surface security suite imports the canonical application,
+      # which now mounts the playground marketplace and its NEF bridge. That
+      # import chain pulls `cryptography`/`rfc8785` (RFC 6962 / canonical JSON)
+      # and `av` (the MORPHEUS spine imports PyAV at module import). Proven in
+      # a scratch venv: without them the collection error makes pytest exit 2
+      # and the job fails before any mutant runs (run 46309682309, red at
+      # 16s). Same rule as the trust-mutations job above.
       - name: disk before install
         run: df -h /
       - run: >-
@@ -778,6 +785,7 @@ jobs:
           numpy pillow
           "sqlalchemy==2.0.54" "sqlmodel==0.0.42" "aiosqlite==0.22.1"
           "imageio-ffmpeg>=0.5"
+          "cryptography>=43,<51" "rfc8785==0.1.4" "av>=14,<19"
       - run: pip install --no-cache-dir --no-deps -e .
       - name: disk after install
         run: df -h /
