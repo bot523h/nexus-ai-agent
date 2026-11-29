@@ -108,9 +108,20 @@ def _proof(**overrides: Any) -> L4OperationProofRecord:
 # Numeric helpers
 # --------------------------------------------------------------------------- #
 def test_neumaier_sum_is_exact_where_naive_summation_is_not() -> None:
+    """A small term between two huge ones is lost by left-to-right addition.
+
+    The comparison is written out rather than delegated to builtin ``sum``:
+    CPython 3.12 gave ``sum`` Neumaier compensation itself (gh-100425), so
+    ``sum(values)`` proves nothing about the *naive* algorithm on 3.12+ and
+    everything about it on earlier versions. Pinning the naive loop keeps this
+    test measuring the same property on every interpreter.
+    """
     values = [1e16, 1.0, -1e16]
+    naive = 0.0
+    for value in values:
+        naive += value
+    assert naive == 0.0
     assert neumaier_sum(values) == 1.0
-    assert sum(values) == 0.0
 
 
 def test_neumaier_sum_handles_both_compensation_branches() -> None:
