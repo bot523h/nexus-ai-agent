@@ -10,10 +10,12 @@ registration, the typed contract and the deterministic derived-asset record.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from nexus_ai_agent.creative.packs.delivery.models import (
     DELIVERY_PACKAGE_ID,
@@ -28,7 +30,11 @@ from nexus_ai_agent.creative.packs.delivery.operations import (
     register_delivery_operations,
 )
 from nexus_ai_agent.creative.packs.runtime import build_runtime_registry
-from nexus_ai_agent.creative.studio.capabilities import CapabilityRegistry, OperationContext
+from nexus_ai_agent.creative.studio.capabilities import (
+    CapabilityRegistry,
+    OperationContext,
+    OperationOutcome,
+)
 from nexus_ai_agent.creative.studio.models import (
     AssetRecord,
     CommandValidationError,
@@ -40,6 +46,10 @@ from nexus_ai_agent.creative.studio.models import (
 )
 
 COLOR_WAVE_OPERATIONS = ("color.white_balance", "color.hdr_tonemap", "color.deband_denoise")
+
+MediaKind = Literal["video", "audio", "image", "caption"]
+Handler = Callable[[Project, OperationContext], "OperationOutcome"]
+ContractModel = type[BaseModel]
 
 MANIFEST_PATH = (
     Path(__file__).resolve().parents[4]
@@ -53,7 +63,7 @@ def _project(*assets: AssetRecord) -> Project:
     return project.model_copy(update={"assets": list(assets)})
 
 
-def _clip(asset_id: str = "frame_01", media_kind: str = "image") -> AssetRecord:
+def _clip(asset_id: str = "frame_01", media_kind: MediaKind = "image") -> AssetRecord:
     return AssetRecord(
         asset_id=asset_id,
         media_kind=media_kind,
@@ -118,7 +128,10 @@ def test_the_registry_refuses_a_second_registration() -> None:
     ],
 )
 def test_handlers_derive_a_deterministic_child_asset(
-    handler, payload: dict[str, object], operation_id: str, suffix: str
+    handler: Handler,
+    payload: dict[str, object],
+    operation_id: str,
+    suffix: str,
 ) -> None:
     project = _project(_clip())
 
@@ -184,7 +197,9 @@ def test_output_asset_id_is_honoured() -> None:
         (DebandDenoiseInput, {"clip_asset_id": "frame_01", "range_sigma": 0.9}),
     ],
 )
-def test_contract_bounds_mirror_the_executor_guards(model, payload: dict[str, object]) -> None:
+def test_contract_bounds_mirror_the_executor_guards(
+    model: ContractModel, payload: dict[str, object]
+) -> None:
     with pytest.raises(ValidationError):
         model.model_validate(payload)
 
