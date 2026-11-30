@@ -293,8 +293,11 @@ PUBLIC_SHELL_PATHS: tuple[str, ...] = (
 
 def install_studio_web(app: FastAPI) -> None:
     """Mount the session routes, overview route, static app and API cache policy."""
+    from nexus_ai_agent.api.studio_workbench_api import router as workbench_router
+
     app.include_router(studio_session.router)
     app.include_router(api_router)
+    app.include_router(workbench_router)
     app.include_router(web_router)
 
     @app.middleware("http")

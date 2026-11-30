@@ -594,6 +594,15 @@ jobs:
           NEXUS_RUN_MUTATION_CAMPAIGN: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: pytest -q tests/unit/creative/studio/test_wave6b_studio_mutation_campaign.py
+      - name: Stage 5 Workbench + Memory Mutation Campaign (75/75 must be killed)
+        # Waves 1-5 ship 75 mutants (40 across creative/studio_workbench, 35
+        # across the Stage 5 memory suite).  The harness pins PYTHONPATH to the
+        # worktree it mutates and restores every file byte-for-byte, so the
+        # cleanliness step below is the proof that nothing leaked.
+        working-directory: ${{ runner.temp }}/mutation-worktree
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/run_stage5_workbench_memory_mutations.py
       - name: the worktree and the checkout must be unchanged after mutation testing
         run: |
           git -C "$RUNNER_TEMP/mutation-worktree" diff --exit-code
