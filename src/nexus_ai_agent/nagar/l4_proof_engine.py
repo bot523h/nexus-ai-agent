@@ -46,8 +46,8 @@ import hashlib
 import hmac
 import sqlite3
 import time
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -63,6 +63,7 @@ __all__ = [
     "DOMAIN",
     "EPISTEMIC_STATES",
     "GATE_ORDER",
+    "REGISTRY_KINDS",
     "L4AcceptanceGateId",
     "L4EvidenceError",
     "L4GateEvaluation",
@@ -85,6 +86,13 @@ DOMAIN: Final[bytes] = b"NAGAR/L4/PROOF/v1\x00"
 
 #: The closed epistemic vocabulary.  ``PASS`` is the only promotable state.
 EPISTEMIC_STATES: Final[tuple[str, ...]] = ("PASS", "VIOLATED", "UNOBSERVED", "BLOCKED")
+
+#: The registry evidence kinds a recorded proof may be filed under.
+REGISTRY_KINDS: Final[tuple[str, ...]] = (
+    "runtime_execution",
+    "artifact_evidence",
+    "production_like",
+)
 
 #: The declared artifact kinds an L4 proof may bind.
 ARTIFACT_KINDS: Final[tuple[str, ...]] = (
@@ -535,15 +543,73 @@ class L4OperationProofRecord:
     def signed(self) -> bool:
         return bool(self.hmac_signature)
 
+    @classmethod
+    def from_registry_entry(cls, entry: Mapping[str, Any]) -> L4OperationProofRecord:
+        """Rebuild a sealed proof from one registry entry (inverse of ``to_registry_entry``).
+
+        This is what makes a committed registry *verifiable* rather than merely
+        readable: rebuild the record, then :func:`verify_l4_claim` it against the
+        key ring the entry names. A missing or malformed block raises rather than
+        producing a half-proof.
+        """
+        if not isinstance(entry, Mapping):
+            raise L4EvidenceError("a registry entry must be a mapping")
+        telemetry_raw = entry.get("telemetry")
+        if not isinstance(telemetry_raw, Mapping):
+            raise L4EvidenceError("registry entry lacks a telemetry object")
+        gates_raw = entry.get("gates_g1_g10")
+        if not isinstance(gates_raw, Mapping):
+            raise L4EvidenceError("registry entry lacks gates_g1_g10")
+        telemetry_fields = {item.name for item in fields(L4ProductionTelemetryRecord)}
+        telemetry = L4ProductionTelemetryRecord(
+            **{name: telemetry_raw[name] for name in telemetry_fields if name in telemetry_raw}
+        )
+        gates = tuple(
+            L4GateEvaluation(
+                gate_id=L4AcceptanceGateId(str(row["gate_id"])),
+                passed=bool(row["passed"]),
+                epistemic_state=str(row["epistemic_state"]),
+                evidence_digest=str(row["evidence_digest"]),
+                notes=str(row.get("notes", "")),
+            )
+            for row in gates_raw.values()
+        )
+        return cls(
+            operation_id=str(entry["operation_id"]),
+            recorded_at=str(entry["recorded_at"]),
+            telemetry=telemetry,
+            gates=gates,
+            passport_digest=str(entry["passport_digest"]),
+            provenance_node_id=str(entry["provenance_node_id"]),
+            runtime_execution=MappingProxyType(dict(entry.get("runtime_execution") or {})),
+            artifact_evidence=MappingProxyType(dict(entry.get("artifact_evidence") or {})),
+            production_like=MappingProxyType(dict(entry.get("production_like") or {})),
+            key_id=str(entry.get("key_id", "")),
+            hmac_signature=str(entry.get("hmac_signature", "")),
+            source_revision=str(entry.get("source_revision", "")),
+            extra=MappingProxyType(dict(entry.get("extra") or {})),
+        )
+
     @property
     def all_gates_pass(self) -> bool:
         return all(gate.promotable for gate in self.gates)
 
-    def to_registry_entry(self) -> dict[str, Any]:
-        """Export exactly the ``OPERATION_PROOF_REGISTRY.json`` record shape."""
-        return {
+    def to_registry_entry(
+        self, *, kind: str = "production_like", method: str | None = None
+    ) -> dict[str, Any]:
+        """Export exactly the ``OPERATION_PROOF_REGISTRY.json`` record shape.
+
+        One sealed proof carries three evidence blocks, so a recording harness
+        may export one entry per block it actually observed: ``kind`` names the
+        block, and ``method`` names the harness that observed it (the registry
+        policy requires both). The default reproduces the historical single
+        ``production_like`` entry, which is what the recorder stores.
+        """
+        if kind not in REGISTRY_KINDS:
+            raise L4EvidenceError(f"unknown proof kind {kind!r}; expected one of {REGISTRY_KINDS}")
+        entry: dict[str, Any] = {
             "operation_id": self.operation_id,
-            "kind": "production_like",
+            "kind": kind,
             "recorded_at": self.recorded_at,
             "source_revision": self.source_revision,
             "runtime_execution": dict(self.runtime_execution),
@@ -558,6 +624,9 @@ class L4OperationProofRecord:
             "hmac_signature": self.hmac_signature,
             "proof_digest": self.proof_digest(),
         }
+        if method is not None:
+            entry["method"] = method
+        return entry
 
 
 def _hmac_signature(payload: dict[str, Any], *, key_material: bytes) -> str:
