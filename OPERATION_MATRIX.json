@@ -1,14 +1,14 @@
 {
   "schema_version": "nagar.operation_matrix.v1",
-  "generated_at": "2026-09-24T16:35:00Z",
+  "generated_at": "2026-11-30T00:00:00Z",
   "author": "Agent B — Operation Truth & Wave Planning Mission",
   "summary": {
     "catalog_total": 70,
-    "runtime_registry_total": 88,
-    "reconciled_overlap": 47,
-    "missing_gaps": 23,
-    "runtime_extras": 41,
-    "universe_total": 111
+    "runtime_registry_total": 94,
+    "reconciled_overlap": 50,
+    "missing_gaps": 20,
+    "runtime_extras": 44,
+    "universe_total": 114
   },
   "operations": [
     {
@@ -534,40 +534,46 @@
       "category": "color",
       "description": "Temporal video debanding and denoising",
       "product_defined": true,
-      "registered": false,
-      "domain_ready": false,
-      "executor_ready": false,
+      "registered": true,
+      "domain_ready": true,
+      "executor_ready": true,
       "surface_mapped": false,
       "surface_entrypoint": null,
-      "command_contracted": false,
-      "tested": false,
-      "test_references": [],
+      "command_contracted": true,
+      "tested": true,
+      "test_references": [
+        "tests/unit/creative/packs/test_color_now_wave.py",
+        "tests/unit/creative/packs/test_delivery_color_wave_operations.py"
+      ],
       "runtime_proven": false,
-      "evidence_class": "EvidenceClass.MISSING",
-      "maturity_level": "L0",
-      "status_flag": "NOT_IMPLEMENTED",
+      "evidence_class": "EvidenceClass.EXECUTED",
+      "maturity_level": "L1",
+      "status_flag": "REGISTERED",
       "owner": "Agent 1 (Runtime)",
-      "next_action": "Implement models + reducer in pack"
+      "next_action": "Map a user-facing surface entrypoint to earn L2/L3"
     },
     {
       "operation_id": "color.hdr_tonemap",
       "category": "color",
       "description": "High dynamic range tonemapping curve",
       "product_defined": true,
-      "registered": false,
-      "domain_ready": false,
-      "executor_ready": false,
+      "registered": true,
+      "domain_ready": true,
+      "executor_ready": true,
       "surface_mapped": false,
       "surface_entrypoint": null,
-      "command_contracted": false,
-      "tested": false,
-      "test_references": [],
+      "command_contracted": true,
+      "tested": true,
+      "test_references": [
+        "tests/unit/creative/packs/test_color_now_wave.py",
+        "tests/unit/creative/packs/test_delivery_color_wave_operations.py"
+      ],
       "runtime_proven": false,
-      "evidence_class": "EvidenceClass.MISSING",
-      "maturity_level": "L0",
-      "status_flag": "NOT_IMPLEMENTED",
+      "evidence_class": "EvidenceClass.EXECUTED",
+      "maturity_level": "L1",
+      "status_flag": "REGISTERED",
       "owner": "Agent 1 (Runtime)",
-      "next_action": "Implement models + reducer in pack"
+      "next_action": "Map a user-facing surface entrypoint to earn L2/L3"
     },
     {
       "operation_id": "color.match_shot",
@@ -597,20 +603,23 @@
       "category": "color",
       "description": "Kelvin temperature and tint chromatic balancing",
       "product_defined": true,
-      "registered": false,
-      "domain_ready": false,
-      "executor_ready": false,
+      "registered": true,
+      "domain_ready": true,
+      "executor_ready": true,
       "surface_mapped": false,
       "surface_entrypoint": null,
-      "command_contracted": false,
-      "tested": false,
-      "test_references": [],
+      "command_contracted": true,
+      "tested": true,
+      "test_references": [
+        "tests/unit/creative/packs/test_color_now_wave.py",
+        "tests/unit/creative/packs/test_delivery_color_wave_operations.py"
+      ],
       "runtime_proven": false,
-      "evidence_class": "EvidenceClass.MISSING",
-      "maturity_level": "L0",
-      "status_flag": "NOT_IMPLEMENTED",
+      "evidence_class": "EvidenceClass.EXECUTED",
+      "maturity_level": "L1",
+      "status_flag": "REGISTERED",
       "owner": "Agent 1 (Runtime)",
-      "next_action": "Implement models + reducer in pack"
+      "next_action": "Map a user-facing surface entrypoint to earn L2/L3"
     },
     {
       "operation_id": "delivery.export_otio",
@@ -1777,6 +1786,14 @@
       "status_flag": "SURFACE_PROVEN",
       "owner": "Agent B (Creative)",
       "next_action": "Production monitoring & regression guard"
+    }
+  ],
+  "amendments": [
+    {
+      "amended_at": "2026-11-30",
+      "change": "color.white_balance / color.hdr_tonemap / color.deband_denoise registered in nexus.color.delivery (runtime 91 -> 94)",
+      "reason": "the NOW-wave pack implements them over real PNG bytes and the catalogue assigns them to nexus.color.delivery; the registry was the only missing layer",
+      "live_source": "OPERATION_TRUTH.json (python -m nexus_ai_agent.nagar)"
     }
   ]
 }

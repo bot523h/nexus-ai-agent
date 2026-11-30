@@ -96,7 +96,7 @@ placeholder text.
 | [../AGENTS.md](../AGENTS.md) | Multi-agent coordination contract + current board summary. |
 | [NAGAR_70_OPERATIONS_TDD.md](NAGAR_70_OPERATIONS_TDD.md) | Phase 6 (Nagar creative studio) technical design baseline — 71 operation ids. |
 | [OPERATION_CONTRACT_MATRIX.md](OPERATION_CONTRACT_MATRIX.md) | Living operation contract matrix & truth table across all 80 universe operations. |
-| [RECONCILIATION.md](RECONCILIATION.md) | Reconciling Product Catalog (70) vs Runtime Registry (57) vs Executable Surface (9) and preserving 23 gaps. |
+| [RECONCILIATION.md](RECONCILIATION.md) | Dated 2026-09-24 snapshot: Product Catalog (70) vs Runtime Registry (57) vs Executable Surface (9). Live view: [`../RECONCILIATION.md`](../RECONCILIATION.md). |
 | [L0_L4_MATURITY.md](L0_L4_MATURITY.md) | Nagar operation capability maturity model (L0 Not Implemented to L4 Surface Proven). |
 | [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) | End-user guide: bring any NEXUS database to the Alembic head. |
 | [MISSION1_EFFECT_FENNING_ARCHITECTURE.md](MISSION1_EFFECT_FENNING_ARCHITECTURE.md) | MISSION 1: External side-effect fencing (P0) — attempt identity, artifact collision sidecars, safe retry boundary. |
