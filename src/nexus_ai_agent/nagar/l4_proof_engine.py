@@ -486,13 +486,13 @@ class L4OperationProofRecord:
     gates: tuple[L4GateEvaluation, ...]
     passport_digest: str
     provenance_node_id: str
-    runtime_execution: MappingProxyType
-    artifact_evidence: MappingProxyType
-    production_like: MappingProxyType
+    runtime_execution: MappingProxyType[str, object]
+    artifact_evidence: MappingProxyType[str, object]
+    production_like: MappingProxyType[str, object]
     key_id: str
     hmac_signature: str = ""
     source_revision: str = ""
-    extra: MappingProxyType = field(default_factory=lambda: MappingProxyType({}))
+    extra: MappingProxyType[str, object] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
         if not self.operation_id:
