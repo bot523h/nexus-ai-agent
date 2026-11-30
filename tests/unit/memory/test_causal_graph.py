@@ -241,3 +241,27 @@ def test_evaluation_budget_boundaries_and_bool() -> None:
 def test_lexical_tie_breaking() -> None:
     graph = CausalGraph(("X", "Y", "A", "B"), (("B", "A"), ("A", "X"), ("B", "Y")))
     assert minimum_backdoor_adjustment_set(graph, "X", "Y").adjustment == frozenset({"A"})
+
+
+def test_the_memory_package_is_the_public_analysis_surface() -> None:
+    """The bounded search must be importable from the package, not only the module.
+
+    ``nagar.causal_memory.do_calculus`` validates a candidate adjustment set; it
+    never *finds* one. This analysis layer is the only search in the tree, so if
+    the package stopped re-exporting it, no production caller could reach it.
+    """
+    import nexus_ai_agent.memory as memory
+
+    assert memory.__all__ == [
+        "BackdoorSearchResult",
+        "SearchStatus",
+        "is_d_separated",
+        "minimum_backdoor_adjustment_set",
+    ]
+    for name in memory.__all__:
+        assert getattr(memory, name) is not None, name
+    graph = CausalGraph(("Z", "X", "Y"), (("Z", "X"), ("Z", "Y"), ("X", "Y")))
+    result = memory.minimum_backdoor_adjustment_set(graph, "X", "Y")
+    assert result.status is memory.SearchStatus.SUCCESS
+    assert result.adjustment == frozenset({"Z"})
+    assert is_valid_backdoor_set(graph, "X", "Y", {"Z"})
