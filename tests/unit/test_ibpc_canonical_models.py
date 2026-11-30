@@ -68,7 +68,9 @@ class TestCanonical:
 
     def test_sha256_bytes_spelling(self) -> None:
         assert sha256_bytes(b"abc") == "sha256:" + sha256_hex(b"abc").split(":")[1]
-        assert sha256_bytes(b"abc") == digest_of("abc") or True  # distinct inputs, same spelling
+        # Same prefix, different inputs: the spellings never collide.
+        assert digest_of("abc").startswith("sha256:")
+        assert sha256_bytes(b"abc") != digest_of("abc")
         assert sha256_bytes(b"abc").startswith("sha256:")
 
 

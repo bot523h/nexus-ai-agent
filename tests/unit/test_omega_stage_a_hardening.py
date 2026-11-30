@@ -1456,14 +1456,15 @@ def test_application_layer_cannot_mint_a_passport() -> None:
     failure the doctrine forbids (production verifies, never mints).
     """
     import nexus_ai_agent.creative.packs.audio.operations as operations
-    from nexus_ai_agent.creative.audio_engine import verify
 
     forbidden = {"build_passport", "verify_passport", "ArtifactPassport"}
     exposed = forbidden & set(dir(operations))
     assert not exposed, f"the audio pack exposes passport minting: {sorted(exposed)}"
     # And the signer itself is engine-internal: importing it from a pack would
     # let the pack sign its own claims.
-    assert not hasattr(verify, "sign_with_key") or True  # presence is fine; use is gated
+    # The signer may exist engine-side; the *pack* must not re-export it.
+    assert not hasattr(operations, "sign_with_key")
+    assert not hasattr(operations, "ed25519_sign")
     source = Path(operations.__file__).read_text(encoding="utf-8")
     assert "build_passport" not in source, "a pack builds its own passport"
     assert "ed25519_sign" not in source, "a pack reaches for the signer"
