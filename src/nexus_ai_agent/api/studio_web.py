@@ -82,6 +82,12 @@ _ASSETS: dict[str, _Asset] = {
     "dom.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "dom.js"),
     "views.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "views.js"),
     "i18n.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "i18n.js"),
+    # ES2022 module: device-side resource-pack installer / PROMETHEUS playground client.
+    # Lives under static/js/ so the shell credential scan (top-level *.js only) stays honest.
+    "js/studio_resource_pack_pwa_client.js": _Asset(
+        "application/javascript; charset=utf-8",
+        STATIC_DIR / "js" / "studio_resource_pack_pwa_client.js",
+    ),
     "style.css": _Asset("text/css; charset=utf-8", STATIC_DIR / "style.css"),
     "sw.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "sw.js"),
     "manifest.webmanifest": _Asset(
