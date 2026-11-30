@@ -79,6 +79,7 @@ from uuid import uuid4
 
 import structlog
 
+from nexus_ai_agent.adapters.queue_reliability_seams import QueueReliabilitySeams, seams_for_queue
 from nexus_ai_agent.application.execution_context import _current_claim
 from nexus_ai_agent.application.execution_context import (
     current_execution_claim as current_execution_claim,
@@ -490,7 +491,10 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
       /grade);
     * ``slideshow_render`` — the Wave 2.5 render lane (GAP-A);
     * ``story`` — the locally rendered PNG story image (GAP-C);
-    * ``pdf_extract`` — the persisted extracted-text artifact (GAP-B).
+    * ``pdf_extract`` — the persisted extracted-text artifact (GAP-B);
+    * ``creative.federation.golden_pipeline`` — the sealed NEF verdict, whose
+      digests and inventory are re-validated structurally (the job publishes no
+      file: the signed report *is* the artifact).
 
     A lying, stale, truncated or zero-byte artifact can never complete a
     job. The registry stays additive: ``tests/architecture/
@@ -498,6 +502,9 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
     registered without a verifier, so no job type can silently regress to
     the historical unverified semantics.
     """
+    from nexus_ai_agent.creative.federation.worker_adapter import (
+        federation_golden_pipeline_verifier,
+    )
     from nexus_ai_agent.creative.storyboard_jobs import storyboard_render_verifier
     from nexus_ai_agent.jobs.creative_verification import (
         creative_render_verifier,
@@ -511,6 +518,7 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
         "slideshow_render": slideshow_render_verifier,
         "story": story_verifier,
         "pdf_extract": pdf_extract_verifier,
+        "creative.federation.golden_pipeline": federation_golden_pipeline_verifier,
     }
 
 
@@ -738,6 +746,33 @@ class InProcessJobQueue:
                 (job_id,),
             ).fetchone()
             return row is not None and row["unknown_outcome"] == "unknown"
+
+    # -- opt-in reliability seams (W1) ------------------------------------- #
+    def reliability_seams(self) -> QueueReliabilitySeams:
+        """The reliability stack that belongs to this queue's sidecar.
+
+        Opt-in by construction: the sidecar (``<queue>.reliability.sqlite3``) is
+        created on first use and no table the queue owns is touched, so a queue
+        that never asks for a seam behaves exactly as it did before.
+        """
+        return seams_for_queue(self.db_path)
+
+    def reliability_snapshot(self, job_id: str) -> dict[str, Any]:
+        """Liveness and cancellation evidence for one job (read-only, JSON-able)."""
+        with self.reliability_seams() as seams:
+            return seams.snapshot(job_id)
+
+    def request_fenced_cancellation(self, job_id: str) -> dict[str, Any]:
+        """Apply the two-stage cancellation contract to the reliability state."""
+        with self.reliability_seams() as seams:
+            outcome = seams.request_cancellation(job_id)
+        return {
+            "job_id": outcome.job_id,
+            "stage": outcome.stage,
+            "status": outcome.status,
+            "fencing_epoch": outcome.fencing_epoch,
+            "receipt_id": None if outcome.receipt is None else outcome.receipt.receipt_id,
+        }
 
     def reconcile(
         self, job_id: str, outcome: str, evidence: dict[str, object] | None = None
