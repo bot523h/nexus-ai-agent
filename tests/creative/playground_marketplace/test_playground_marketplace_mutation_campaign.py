@@ -17,7 +17,7 @@ import importlib.util
 import os
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,36 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MP_SRC = REPO_ROOT / "src" / "nexus_ai_agent" / "creative" / "playground_marketplace"
 MP_PKG = "nexus_ai_agent.creative.playground_marketplace"
+
+
+#: Every mutant module is written beside its source module (the modules resolve
+#: sibling assets through ``Path(__file__).parents[2]``, so a ``/tmp`` copy would
+#: break import-time path math) and carries this prefix so residue is greppable.
+_MUTANT_PREFIX = ".marketplace_mutant_"
+
+
+def _unlink_mutants() -> list[Path]:
+    """Delete mutant modules; return what was found (empty means the package is clean)."""
+    found = sorted(MP_SRC.glob(f"{_MUTANT_PREFIX}*"))
+    for path in found:
+        path.unlink(missing_ok=True)
+    return found
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _mutant_hygiene() -> Iterator[None]:
+    """The campaign may not leave a single mutant module inside the package.
+
+    ``load_mutated_module`` already unlinks in a ``finally``, which covers an
+    assertion or an oracle failure. It cannot cover a killed interpreter, so the
+    campaign also clears residue on entry and fails loudly on residue at exit —
+    a leftover ``.marketplace_mutant_*`` file inside ``src/`` would otherwise be
+    collected as production code by every later run.
+    """
+    _unlink_mutants()
+    yield
+    residue = _unlink_mutants()
+    assert residue == [], f"mutation campaign left mutant modules in the package: {residue}"
 
 
 def load_mutated_module(
@@ -64,8 +94,7 @@ def load_mutated_module(
         spec.loader.exec_module(mod)
         return mod
     finally:
-        if tmp_path.exists():
-            tmp_path.unlink()
+        tmp_path.unlink(missing_ok=True)
 
 
 def run_mutation_kill_probe(

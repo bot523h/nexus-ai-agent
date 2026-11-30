@@ -604,6 +604,22 @@ jobs:
           NEXUS_RUN_MUTATION_CAMPAIGN: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: pytest -q tests/creative/playground_marketplace/test_playground_marketplace_mutation_campaign.py
+      - name: NEF Federation mutation campaign (60/60 must be killed)
+        # Both harnesses existed with green local records but nothing invoked
+        # them, so the evidence they back (W0 proof plane, W1 queue, W2
+        # provenance, W5 colour ops, and the whole NEF federation) was never
+        # reproduced by the pipeline. They share the isolated worktree with the
+        # other campaigns: each mutates source bytes and restores them, and the
+        # final step re-asserts both trees are byte-identical.
+        working-directory: ${{ runner.temp }}/mutation-worktree
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/run_nef_federation_mutations.py
+      - name: W0-W3 L4 closure mutation campaign (60/60 must be killed)
+        working-directory: ${{ runner.temp }}/mutation-worktree
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/run_w0_w3_l4_closure_mutations.py
       - name: the worktree and the checkout must be unchanged after mutation testing
         run: |
           git -C "$RUNNER_TEMP/mutation-worktree" diff --exit-code
