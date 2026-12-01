@@ -1,7 +1,7 @@
 {
-  "git_head": "f2a515cb7234c5fdf0077db1976435e2130609ad",
+  "git_head": "6515f0348bd8bd330a74465c6175b3cdf67265a3",
   "git_worktree_clean": true,
-  "measured_at": "2026-12-01T00:23:34.632177+00:00",
+  "measured_at": "2026-12-01T04:48:06.739897+00:00",
   "numpy": "2.4.6",
   "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
   "python": "3.11.2",
@@ -12,13 +12,13 @@
         "clips": 1000,
         "digest": "24ebda0183c2ffaabf660dc136f38a3f8eab7df6cd00e0d2643952a8f93a719a"
       },
-      "max_ms": 150.585,
-      "median_ms": 148.254,
-      "min_ms": 135.123,
+      "max_ms": 173.926,
+      "median_ms": 171.093,
+      "min_ms": 167.794,
       "trials_ms": [
-        148.254,
-        150.585,
-        135.123
+        171.093,
+        173.926,
+        167.794
       ],
       "workload": "timeline_1000_clip_nle"
     },
@@ -30,13 +30,13 @@
         "grid": 128,
         "mean_luma": 0.500019
       },
-      "max_ms": 378.385,
-      "median_ms": 336.619,
-      "min_ms": 317.834,
+      "max_ms": 440.623,
+      "median_ms": 425.629,
+      "min_ms": 414.743,
       "trials_ms": [
-        378.385,
-        317.834,
-        336.619
+        440.623,
+        425.629,
+        414.743
       ],
       "workload": "viewer_bt2020_scopes_gamut"
     },
@@ -46,13 +46,13 @@
         "ops": 501,
         "psnr": 13.9945
       },
-      "max_ms": 22.249,
-      "median_ms": 19.086,
-      "min_ms": 18.452,
+      "max_ms": 30.196,
+      "median_ms": 26.913,
+      "min_ms": 26.309,
       "trials_ms": [
-        22.249,
-        18.452,
-        19.086
+        30.196,
+        26.913,
+        26.309
       ],
       "workload": "myers_revision_comparator"
     },
@@ -62,13 +62,13 @@
         "decision": "accept",
         "digest": "ee3a53b4343e7110"
       },
-      "max_ms": 18.116,
-      "median_ms": 5.588,
-      "min_ms": 5.551,
+      "max_ms": 62.979,
+      "median_ms": 52.364,
+      "min_ms": 50.161,
       "trials_ms": [
-        18.116,
-        5.551,
-        5.588
+        62.979,
+        50.161,
+        52.364
       ],
       "workload": "workbench_vertical_slice_e2e"
     },
@@ -78,13 +78,13 @@
         "mu_y": 2.0,
         "verdict": "estimated"
       },
-      "max_ms": 18.626,
-      "median_ms": 17.935,
-      "min_ms": 16.504,
+      "max_ms": 35.815,
+      "median_ms": 29.015,
+      "min_ms": 28.812,
       "trials_ms": [
-        18.626,
-        16.504,
-        17.935
+        35.815,
+        28.812,
+        29.015
       ],
       "workload": "pearl_counterfactual_joseph"
     },
@@ -94,13 +94,13 @@
         "nodes": 1000,
         "signature": "9674cf658e93796c"
       },
-      "max_ms": 8.578,
-      "median_ms": 7.678,
-      "min_ms": 7.436,
+      "max_ms": 14.661,
+      "median_ms": 11.124,
+      "min_ms": 10.956,
       "trials_ms": [
-        8.578,
-        7.678,
-        7.436
+        14.661,
+        11.124,
+        10.956
       ],
       "workload": "lineage_reconciler_1000_nodes"
     }
