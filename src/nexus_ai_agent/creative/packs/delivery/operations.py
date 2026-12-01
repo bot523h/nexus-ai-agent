@@ -69,12 +69,6 @@ from nexus_ai_agent.creative.temporal import (
 )
 
 
-def _gcd(a: int, b: int) -> int:
-    while b:
-        a, b = b, a % b
-    return abs(a)
-
-
 def _asset_index(project: Project) -> dict[str, AssetRecord]:
     return {a.asset_id: a for a in project.assets}
 
