@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import sqlite3
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -175,44 +176,75 @@ def _utc_now() -> str:
 
 
 def verify_covariance_psd(covariance: Sequence[Sequence[float]]) -> bool:
-    """Full n x n positive-semidefinite check via symmetric LDL^T pivoting.
+    """Full n x n positive-semidefinite check via symmetric complete-pivoting LDL^T.
 
-    Returns ``True`` iff the matrix is symmetric, finite and PSD.  A 1x1 matrix
-    with a negative entry is *not* PSD, which is exactly the claim a fabricated
-    uncertainty record tries to make.
+    Returns ``True`` iff the matrix is non-empty, square, finite, symmetric
+    within ``sym_tol``, and positive semidefinite (all eigenvalues >= 0,
+    including rank-deficient correlated covariance matrices).
     """
     size = len(covariance)
     if size == 0:
         return False
     matrix: list[list[float]] = []
+    max_abs_entry = 0.0
     for row in covariance:
         if len(row) != size:
             return False
-        matrix.append([float(entry) for entry in row])
+        converted_row: list[float] = []
+        for entry in row:
+            if isinstance(entry, bool) or not isinstance(entry, (int, float)):
+                return False
+            val = float(entry)
+            if math.isnan(val) or math.isinf(val):
+                return False
+            if abs(val) > max_abs_entry:
+                max_abs_entry = abs(val)
+            converted_row.append(val)
+        matrix.append(converted_row)
+
+    sym_tol = 1.0e-9 * max(1.0, max_abs_entry)
     for row_index in range(size):
         for column_index in range(row_index + 1, size):
-            if matrix[row_index][column_index] != matrix[column_index][row_index]:
+            if abs(matrix[row_index][column_index] - matrix[column_index][row_index]) > sym_tol:
                 return False
+
+    max_diag = max(abs(matrix[index][index]) for index in range(size))
+    eps_tol = 1.0e-11 * max(1.0, max_diag)
     for index in range(size):
-        for other in range(size):
-            if matrix[index][other] != matrix[index][other] or abs(matrix[index][other]) == float(
-                "inf"
-            ):
-                return False
-    residual = [row[:] for row in matrix]
-    for pivot in range(size):
-        if residual[pivot][pivot] < 0.0:
+        if matrix[index][index] < -eps_tol:
             return False
-        if residual[pivot][pivot] == 0.0:
-            # A zero pivot is only PSD if the whole row and column are zero.
-            for index in range(size):
-                if residual[pivot][index] != 0.0 or residual[index][pivot] != 0.0:
-                    return False
-            continue
-        for row_index in range(pivot + 1, size):
-            factor = residual[row_index][pivot] / residual[pivot][pivot]
-            for column_index in range(pivot, size):
-                residual[row_index][column_index] -= factor * residual[pivot][column_index]
+
+    residual = [row[:] for row in matrix]
+    zero_block_tol = max(eps_tol, 1.0e-9 * max(1.0, max_diag))
+    minor_tol = max(eps_tol, 1.0e-11 * (max(1.0, max_diag) ** 2))
+
+    for k in range(size):
+        p = max(range(k, size), key=lambda i: residual[i][i])
+        pivot_val = residual[p][p]
+        if p != k:
+            residual[k], residual[p] = residual[p], residual[k]
+            for row_idx in range(size):
+                residual[row_idx][k], residual[row_idx][p] = (
+                    residual[row_idx][p],
+                    residual[row_idx][k],
+                )
+        if pivot_val < -eps_tol:  # pragma: no cover
+            return False
+        if abs(pivot_val) <= eps_tol:
+            return all(
+                abs(residual[i][j]) <= zero_block_tol
+                for i in range(k, size)
+                for j in range(k, size)
+            )
+        for i in range(k + 1, size):
+            if residual[i][i] * pivot_val - residual[i][k] * residual[i][k] < -minor_tol:
+                return False
+        for i in range(k + 1, size):
+            factor = residual[i][k] / pivot_val
+            for j in range(k + 1, size):
+                residual[i][j] -= factor * residual[k][j]
+            residual[i][k] = 0.0
+            residual[k][i] = 0.0
     return True
 
 

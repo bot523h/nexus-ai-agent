@@ -136,6 +136,10 @@ def test_neumaier_sum_handles_both_compensation_branches() -> None:
     [
         [[1.0]],
         [[2.0, 0.5], [0.5, 3.0]],
+        [[1.0, 1.0], [1.0, 1.0]],  # rank-1 perfectly correlated PSD
+        [[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 2.0]],  # 3x3 rank-2 PSD (complete pivot)
+        [[0.0, 0.0], [0.0, 0.0]],  # all-zero PSD
+        [[0.0, 0.0, 0.0], [0.0, 1.0, 1.0], [0.0, 1.0, 1.0]],  # leading zero diag + rank-1 block
         [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 2.0]],
     ],
 )
@@ -148,14 +152,19 @@ def test_verify_covariance_psd_accepts_psd_matrices(covariance: list[list[float]
     [
         [],  # no dimensions at all
         [[1.0, 0.0]],  # not square
+        [[True]],  # boolean rejected even though bool subclasses int
         [[1.0, 0.5], [0.4, 1.0]],  # asymmetric
+        [[1.0, 0.5], [0.2, 1.0]],  # asymmetric
         [[-1.0]],  # negative variance
         [[float("nan")]],
         [[float("inf")]],
-        [[0.0, 1.0], [1.0, 1.0]],  # zero pivot with a non-zero row
+        [[0.0, 1.0], [1.0, 0.0]],  # zero-diagonal indefinite (eigenvalues +1, -1)
+        [[0.0, 1.0], [1.0, 1.0]],  # indefinite with zero first diagonal
+        [[1.0, 2.0], [2.0, 1.0]],  # positive diagonals but negative 2x2 minor (eigenvalues +3, -1)
+        [[1.0, 0.8, 0.8], [0.8, 1.0, -0.8], [0.8, -0.8, 1.0]],  # 3x3 indefinite at k=1 Schur step
     ],
 )
-def test_verify_covariance_psd_rejects_impossible_matrices(covariance: list[list[float]]) -> None:
+def test_verify_covariance_psd_rejects_impossible_matrices(covariance: list[list[Any]]) -> None:
     assert verify_covariance_psd(covariance) is False
 
 

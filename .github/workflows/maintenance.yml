@@ -53,7 +53,11 @@ jobs:
         run: |
           if [ -z "${NEXUS_DATABASE_URL:-}" ]; then
             echo "mode=ci" >> "$GITHUB_OUTPUT"
-            echo "::notice title=maintenance::NEXUS_DATABASE_URL is not configured — running the CI self-test against a real SQLite WAL database (no cloud secrets, no mock)"
+            if [ "${GITHUB_EVENT_NAME:-}" = "schedule" ]; then
+              echo "::warning title=maintenance::Scheduled maintenance triggered without NEXUS_DATABASE_URL configured — running CI local SQLite WAL self-test only (no production PostgreSQL backup executed)"
+            else
+              echo "::notice title=maintenance::NEXUS_DATABASE_URL is not configured — running the CI self-test against a real SQLite WAL database (no cloud secrets, no mock)"
+            fi
           else
             echo "mode=production" >> "$GITHUB_OUTPUT"
           fi
@@ -293,7 +297,11 @@ jobs:
         run: |
           if [ -z "${NEXUS_DATABASE_URL:-}" ]; then
             echo "mode=ci" >> "$GITHUB_OUTPUT"
-            echo "::notice title=reconcile-artifacts::NEXUS_DATABASE_URL is not configured — running the CI self-test reconciliation against a real SQLite WAL database"
+            if [ "${GITHUB_EVENT_NAME:-}" = "schedule" ]; then
+              echo "::warning title=reconcile-artifacts::Scheduled reconciliation triggered without NEXUS_DATABASE_URL configured — running CI local SQLite WAL self-test only (no production PostgreSQL reconciliation executed)"
+            else
+              echo "::notice title=reconcile-artifacts::NEXUS_DATABASE_URL is not configured — running the CI self-test reconciliation against a real SQLite WAL database"
+            fi
           else
             echo "mode=production" >> "$GITHUB_OUTPUT"
           fi

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from nexus_ai_agent.api.studio_web import install_studio_web
+from nexus_ai_agent.config.settings import get_settings
 from nexus_ai_agent.creative.editorial_interval_algebra.allen_interval_algebra import (
     AllenRelation,
     compute_allen_relation,
@@ -38,6 +40,16 @@ from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestra
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FPS_24 = Fraction(1, 24)
+
+
+@pytest.fixture(autouse=True)
+def _reset_studio_settings_cache() -> Iterator[None]:
+    """Ensure @lru_cache on get_settings() never leaks stale token state across tests."""
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
 
 
 def _make_three_contiguous_clips() -> tuple[EditorialClip, EditorialClip, EditorialClip]:
@@ -338,6 +350,7 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
+    get_settings.cache_clear()
     app = FastAPI()
     install_studio_web(app)
 
@@ -869,6 +882,7 @@ def test_trim_and_api_validation_error_branches(
 
     # Temp fallback ledger (when ENV_L4_CERT_LEDGER_DB is unset)
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
+    get_settings.cache_clear()
     monkeypatch.delenv(ENV_L4_CERT_LEDGER_DB, raising=False)
     fallback_app = FastAPI()
     install_l4_certification_routes(fallback_app)
@@ -893,6 +907,7 @@ def test_trim_and_api_validation_error_branches(
 
     # Standalone router mount + env-backed ledger fallback + 400 parser error branches
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
+    get_settings.cache_clear()
     monkeypatch.setenv(ENV_L4_CERT_LEDGER_DB, str(tmp_path / "env_ledger.sqlite3"))
     standalone_app = FastAPI()
     install_l4_certification_routes(standalone_app)
@@ -1219,3 +1234,74 @@ def test_static_ast_reachability_from_studio_web_and_app_to_wave8_and_l4_modules
     }
     missing = required_targets - visited
     assert not missing, f"Unreachable modules from api.app: {sorted(missing)}"
+
+
+def test_studio_l4_certification_api_recovers_from_prepopulated_unset_settings_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prove API tests survive when get_settings() was previously cached with unset token."""
+    monkeypatch.delenv("NEXUS_DASHBOARD_TOKEN", raising=False)
+    get_settings.cache_clear()
+    cached_unset = get_settings()
+    assert not cached_unset.api_dashboard_token
+
+    app = FastAPI()
+    install_studio_web(app)
+    ledger = L4CertificationLedgerStore(tmp_path / "cache_test_ledger.sqlite3")
+    ledger.upsert_actor("cert-alice", role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
+    ledger.upsert_actor("view-bob", role=ActorRole.VIEWER, status=ActorStatus.ACTIVE)
+    app.state.l4_certification_ledger = ledger
+
+    client = TestClient(app)
+    try:
+        # With unset token cached in get_settings(), studio auth fails closed with 503
+        r_503 = client.get("/api/v1/studio/l4-certification/surface-contracts")
+        assert r_503.status_code == 503
+
+        # Now configure NEXUS_DASHBOARD_TOKEN and clear @lru_cache in the same process
+        monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
+        get_settings.cache_clear()
+        headers = {"Authorization": "Bearer wave8-secret-token"}
+
+        assert client.get("/api/v1/studio/l4-certification/surface-contracts").status_code == 401
+        assert (
+            client.post(
+                "/api/v1/studio/l4-certification/canary-evaluate",
+                headers=headers,
+                json=[1, 2],
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/studio/l4-certification/certify-operation",
+                headers=headers,
+                json={
+                    "actor_id": "view-bob",
+                    "operation_id": "media.play",
+                    "canary_observations": 200,
+                    "canary_failures": 0,
+                    "baseline_latencies_ms": [20.0] * 30,
+                    "canary_latencies_ms": [20.1] * 30,
+                },
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/v1/studio/l4-certification/certify-operation",
+                headers=headers,
+                json={"actor_id": "cert-alice"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.get(
+                "/api/v1/studio/l4-certification/surface-contracts",
+                headers=headers,
+            ).status_code
+            == 200
+        )
+    finally:
+        ledger.close()
+

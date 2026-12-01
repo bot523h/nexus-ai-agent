@@ -38,7 +38,17 @@ def test_sqlite_wal_pragmas_context_manager_and_close_lifecycle(tmp_path: Path) 
         )
         assert actor.role == ActorRole.CERTIFIER
 
-        # Verify SQLite WAL mode on disk
+        # Verify SQLite WAL + synchronous=FULL + foreign_keys=ON + busy_timeout=5000
+        store_conn = store._open_connection()
+        try:
+            assert str(store_conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+            assert int(store_conn.execute("PRAGMA synchronous").fetchone()[0]) == 2  # FULL
+            assert int(store_conn.execute("PRAGMA foreign_keys").fetchone()[0]) == 1
+            assert int(store_conn.execute("PRAGMA busy_timeout").fetchone()[0]) == 5000
+        finally:
+            store_conn.close()
+
+        # Verify SQLite WAL mode persists on disk for external connections
         raw_conn = sqlite3.connect(str(db_path))
         try:
             j_mode = raw_conn.execute("PRAGMA journal_mode").fetchone()[0]

@@ -290,7 +290,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "M20",
         PROOF,
-        "            if matrix[row_index][column_index] != matrix[column_index][row_index]:\n                return False",
+        "            if abs(matrix[row_index][column_index] - matrix[column_index][row_index]) > sym_tol:\n                return False",
         "            if False:  # MUTANT: an asymmetric covariance is accepted\n                return False",
         (f"{P}test_verify_covariance_psd_rejects_impossible_matrices",),
         "a non-symmetric matrix is reported as a valid covariance",
@@ -298,8 +298,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "M21",
         PROOF,
-        "        if residual[pivot][pivot] < 0.0:\n            return False",
-        "        if residual[pivot][pivot] < 0.0:\n            return True  # MUTANT: a negative variance is PSD",
+        "        if matrix[index][index] < -eps_tol:\n            return False",
+        "        if matrix[index][index] < -eps_tol:\n            return True  # MUTANT: a negative variance is PSD",
         (f"{P}test_verify_covariance_psd_rejects_impossible_matrices",),
         "a negative variance is accepted as positive-semidefinite",
     ),
