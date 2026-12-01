@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "7217673cd34bc83ccd0c9da0f3fcc6e0fa1d374f",
-    "generated_at": "2026-12-01T04:50:33Z",
+    "source_revision": "074e5492b43dd9b677d948869b286de6aac20d42",
+    "generated_at": "2026-12-01T16:17:22Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
