@@ -32,21 +32,10 @@ PRODUCTION_ROOTS = (
 # cannot be added here casually: a module must first become statically reachable
 # from a production root. W3-B/W3-C should remove names as they wire them.
 ORPHAN_CEILING: dict[str, frozenset[str]] = {
-    "creative/audio_engine": frozenset(
-        {
-            "nexus_ai_agent.creative.audio_engine.ambisonics_binaural_fdn",
-            "nexus_ai_agent.creative.audio_engine.av_subframe_foley_sync",
-            "nexus_ai_agent.creative.audio_engine.cinema_kernels",
-            "nexus_ai_agent.creative.audio_engine.forensic_qc",
-            # Merged from PR #353; still an explicit orphan until production wiring lands.
-            "nexus_ai_agent.creative.audio_engine.master_cinema_pipeline",
-            "nexus_ai_agent.creative.audio_engine.psychoacoustic_bark_mastering",
-            "nexus_ai_agent.creative.audio_engine.spectral_voice_restoration",
-            "nexus_ai_agent.creative.audio_engine.spine_lineage",
-            "nexus_ai_agent.creative.audio_engine.stereo_hpss",
-            "nexus_ai_agent.creative.audio_engine.wiener_denoise",
-        }
-    ),
+    # Wave 7 (production-DR router): every ``creative/audio_engine`` kernel is
+    # statically reachable from ``api/app.py`` through the OMEGA+ATLAS unified
+    # dispatcher, so the reviewed orphan inventory for this package is empty.
+    "creative/audio_engine": frozenset(),
     "creative/storyboard_compiler": frozenset(),
     "creative/hyper_compiler": frozenset(),
     "storage/personal_cloud_vault": frozenset(),

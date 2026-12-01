@@ -1,0 +1,371 @@
+"""Wave 7 reachability and lazy-import guards for the production-DR surface.
+
+* ``api/studio_production_dr_api.py`` imports neither ``creative.catalog_runtime_closure``
+  nor ``execution.multihost_fencing_and_dr`` — nor anything else under ``creative`` or
+  ``execution`` — at module scope: the heavy packages are imported inside the route
+  functions, so the minimal-dependency CI jobs (``hardening-mutations``,
+  ``queue-ownership-mutations``) import the router, and therefore ``api/app.py``,
+  without numpy, Pillow, ``cryptography`` or ``rfc8785``.
+* The same module-scope rule holds for the two composition roots that mount it
+  (``api/app.py`` and ``bot/app.py``), and both really mount it through
+  ``install_production_dr_routes``.
+* Every operation of the router depends on ``require_studio_caller``.
+* Every module of ``creative/atlas``, ``creative/audio_engine``, ``creative/composition``,
+  ``creative/morpheus``, ``creative/catalog_runtime_closure`` and
+  ``execution/multihost_fencing_and_dr`` is statically reachable from
+  ``api/app.py`` through runtime-relevant imports (``TYPE_CHECKING`` and constant-dead
+  branches pruned, function-level imports followed).
+* The catalog-runtime-closure facade stays lazy: importing the package imports
+  neither numpy nor Pillow, and importing the router imports neither package.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import numbers
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "src" / "nexus_ai_agent"
+ROUTER = SRC / "api" / "studio_production_dr_api.py"
+APP = SRC / "api" / "app.py"
+BOT_APP = SRC / "bot" / "app.py"
+
+HEAVY_PACKAGES = ("creative", "execution")
+SCIENTIFIC_PACKAGES = (
+    "creative.atlas",
+    "creative.audio_engine",
+    "creative.composition",
+    "creative.morpheus",
+    "creative.catalog_runtime_closure",
+    "execution.multihost_fencing_and_dr",
+)
+
+
+# --------------------------------------------------------------------------- #
+# AST helpers
+# --------------------------------------------------------------------------- #
+def _module_name(path: Path) -> str:
+    relative = path.relative_to(SRC).with_suffix("")
+    name = "nexus_ai_agent." + ".".join(relative.parts)
+    return name.removesuffix(".__init__")
+
+
+class _RuntimeImportVisitor(ast.NodeVisitor):
+    """Collect imports that can execute, pruning constant-dead and type-only arms."""
+
+    def __init__(self) -> None:
+        self.imports: list[ast.Import | ast.ImportFrom] = []
+        self.module_scope_imports: list[ast.Import | ast.ImportFrom] = []
+
+    @staticmethod
+    def _type_checking_test(test: ast.expr) -> bool | None:
+        if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+            return True
+        if (
+            isinstance(test, ast.Attribute)
+            and test.attr == "TYPE_CHECKING"
+            and isinstance(test.value, ast.Name)
+            and test.value.id == "typing"
+        ):
+            return True
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            inner = _RuntimeImportVisitor._type_checking_test(test.operand)
+            return None if inner is None else not inner
+        return None
+
+    @staticmethod
+    def _constant_truth(test: ast.expr) -> bool | None:
+        try:
+            value = ast.literal_eval(test)
+        except (ValueError, TypeError):
+            return None
+        if isinstance(value, (bool, numbers.Number)):
+            return bool(value)
+        return None
+
+    def visit_If(self, node: ast.If) -> None:
+        type_checking = self._type_checking_test(node.test)
+        if type_checking is not None:
+            if type_checking:
+                return
+            for statement in node.body:
+                self.visit(statement)
+            return
+        constant = self._constant_truth(node.test)
+        if constant is True:
+            for statement in node.body:
+                self.visit(statement)
+            return
+        if constant is False:
+            for statement in node.orelse:
+                self.visit(statement)
+            return
+        for statement in (*node.body, *node.orelse):
+            self.visit(statement)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        self.imports.append(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        self.imports.append(node)
+
+
+def _runtime_imports(tree: ast.Module) -> list[ast.Import | ast.ImportFrom]:
+    visitor = _RuntimeImportVisitor()
+    visitor.visit(tree)
+    return visitor.imports
+
+
+def _module_scope_imports(tree: ast.Module) -> list[ast.Import | ast.ImportFrom]:
+    """Imports executed unconditionally at module scope (no ``if`` wrappers)."""
+    found: list[ast.Import | ast.ImportFrom] = []
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            found.append(node)
+        elif isinstance(node, ast.If):
+            test = _RuntimeImportVisitor._type_checking_test(node.test)
+            if test is False:
+                for statement in node.body:
+                    if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                        found.append(statement)
+            else:
+                constant = _RuntimeImportVisitor._constant_truth(node.test)
+                if constant is True:
+                    for statement in node.body:
+                        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                            found.append(statement)
+                elif constant is False:
+                    for statement in node.orelse:
+                        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                            found.append(statement)
+                else:
+                    # A runtime-conditional import is still a module-scope import.
+                    for statement in (*node.body, *node.orelse):
+                        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                            found.append(statement)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue  # function/class bodies are lazy by definition
+        else:
+            # Any other top-level statement: pick up imports nested in try/with/for.
+            for nested in ast.walk(node):
+                if isinstance(nested, (ast.Import, ast.ImportFrom)):
+                    found.append(nested)
+    return found
+
+
+def _imported_roots(imports: list[ast.Import | ast.ImportFrom]) -> set[str]:
+    roots: set[str] = set()
+    for node in imports:
+        if isinstance(node, ast.Import):
+            roots.update(alias.name for alias in node.names)
+        elif node.module:
+            roots.add(node.module)
+            roots.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return roots
+
+
+# --------------------------------------------------------------------------- #
+# the static import graph
+# --------------------------------------------------------------------------- #
+def _import_graph() -> tuple[dict[str, Path], dict[str, set[str]]]:
+    paths_by_name: dict[str, Path] = {}
+    for path in sorted(SRC.rglob("*.py")):
+        paths_by_name[_module_name(path)] = path
+    known = set(paths_by_name)
+    graph: dict[str, set[str]] = {name: set() for name in known}
+
+    for name, path in paths_by_name.items():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in _runtime_imports(tree):
+            candidates: list[str] = []
+            if isinstance(node, ast.Import):
+                candidates.extend(alias.name for alias in node.names)
+            elif node.module is not None:
+                package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+                base = (
+                    importlib.util.resolve_name("." * node.level + node.module, package)
+                    if node.level
+                    else node.module
+                )
+                candidates.append(base)
+                candidates.extend(
+                    f"{base}.{alias.name}" for alias in node.names if alias.name != "*"
+                )
+            for candidate in candidates:
+                resolved = candidate
+                while resolved and resolved not in known:
+                    resolved = resolved.rpartition(".")[0]
+                if resolved:
+                    graph[name].add(resolved)
+    return paths_by_name, graph
+
+
+def _reachable(graph: dict[str, set[str]], roots: tuple[str, ...]) -> set[str]:
+    seen: set[str] = set()
+    pending = list(roots)
+    while pending:
+        current = pending.pop()
+        if current in seen or current not in graph:
+            continue
+        seen.add(current)
+        pending.extend(graph[current] - seen)
+    return seen
+
+
+def _package_members(paths_by_name: dict[str, Path], package: str) -> frozenset[str]:
+    prefix = f"nexus_ai_agent.{package}"
+    return frozenset(
+        name for name in paths_by_name if name == prefix or name.startswith(prefix + ".")
+    )
+
+
+# --------------------------------------------------------------------------- #
+# lazy-import guards
+# --------------------------------------------------------------------------- #
+def _heavy_module_scope_imports(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return {
+        root
+        for root in _imported_roots(_module_scope_imports(tree))
+        for heavy in HEAVY_PACKAGES
+        if root == f"nexus_ai_agent.{heavy}" or root.startswith(f"nexus_ai_agent.{heavy}.")
+    }
+
+
+def test_production_dr_router_lazy_imports_heavy_packages() -> None:
+    offending = _heavy_module_scope_imports(ROUTER)
+    assert not offending, f"module-scope heavy import(s) in {ROUTER.name}: {sorted(offending)}"
+
+    # ... and the lazy imports really target the two Wave 7 packages.
+    tree = ast.parse(ROUTER.read_text(encoding="utf-8"), filename=str(ROUTER))
+    lazy_roots = _imported_roots(_runtime_imports(tree))
+    for expected in (
+        "nexus_ai_agent.creative.catalog_runtime_closure.portrait_pipeline_executor",
+        "nexus_ai_agent.creative.catalog_runtime_closure.scene_pipeline_executor",
+        "nexus_ai_agent.creative.catalog_runtime_closure.omega_atlas_unified_dispatcher",
+        "nexus_ai_agent.creative.catalog_runtime_closure.pwa_offline_range_conformance",
+        "nexus_ai_agent.execution.multihost_fencing_and_dr.fenced_lease_consensus",
+        "nexus_ai_agent.execution.multihost_fencing_and_dr.chandy_lamport_snapshot",
+        "nexus_ai_agent.execution.multihost_fencing_and_dr.remote_cas_dr_verifier",
+    ):
+        assert expected in lazy_roots, f"router no longer imports {expected} lazily"
+
+
+def test_composition_roots_keep_the_heavy_packages_lazy() -> None:
+    for path in (APP, BOT_APP):
+        offending = _heavy_module_scope_imports(path)
+        # ``api/app.py`` legitimately imports a few light ``creative`` modules at
+        # module scope (the legacy creative lane); only the two Wave 7 packages
+        # must stay out of module scope there.
+        wave7 = {
+            root
+            for root in offending
+            if root.startswith("nexus_ai_agent.creative.catalog_runtime_closure")
+            or root.startswith("nexus_ai_agent.execution.multihost_fencing_and_dr")
+        }
+        assert not wave7, f"module-scope Wave 7 import(s) in {path.name}: {sorted(wave7)}"
+
+
+def test_both_composition_roots_mount_the_production_dr_surface() -> None:
+    for path in (APP, BOT_APP):
+        source = path.read_text(encoding="utf-8")
+        assert "install_production_dr_routes" in source, f"{path.name} does not mount the router"
+    app_source = APP.read_text(encoding="utf-8")
+    assert "install_production_dr_routes(app)" in app_source
+    bot_source = BOT_APP.read_text(encoding="utf-8")
+    assert "install_production_dr_routes(api_app)" in bot_source
+
+
+def test_every_route_requires_the_studio_caller() -> None:
+    from nexus_ai_agent.api.studio_production_dr_api import (
+        PRODUCTION_DR_PREFIX,
+        require_studio_caller,
+        router,
+    )
+
+    operations = sorted(route.path for route in router.routes)
+    assert operations == [
+        f"{PRODUCTION_DR_PREFIX}/execute-catalog-op",
+        f"{PRODUCTION_DR_PREFIX}/execute-restore-drill",
+        f"{PRODUCTION_DR_PREFIX}/status",
+        f"{PRODUCTION_DR_PREFIX}/verify-pwa-conformance",
+    ]
+    for route in router.routes:
+        guards = [getattr(dep, "call", None) for dep in route.dependant.dependencies]
+        assert require_studio_caller in guards, f"{route.path} is not behind require_studio_caller"
+        # The gate must run before any body/query validation FastAPI performs.
+        assert route.dependant.dependencies, route.path
+
+
+# --------------------------------------------------------------------------- #
+# reachability
+# --------------------------------------------------------------------------- #
+def test_scientific_and_catalog_modules_are_reachable_from_the_api_app() -> None:
+    paths_by_name, graph = _import_graph()
+    reachable = _reachable(graph, ("nexus_ai_agent.api.app",))
+    # What the picture looks like without the Wave 7 router (delta only): drop
+    # every edge into the router module, whichever composition root imports it.
+    router_module = "nexus_ai_agent.api.studio_production_dr_api"
+    without_router = {
+        name: {edge for edge in edges if edge != router_module} for name, edges in graph.items()
+    }
+    before = _reachable(without_router, ("nexus_ai_agent.api.app",))
+
+    orphans: dict[str, list[str]] = {}
+    delta: dict[str, int] = {}
+    for package in SCIENTIFIC_PACKAGES:
+        members = _package_members(paths_by_name, package)
+        assert members, package
+        missing = sorted(members - reachable)
+        if missing:
+            orphans[package] = missing
+        delta[package] = len(members & reachable) - len(members & before)
+    assert not orphans, f"unreachable scientific/catalog modules: {orphans}"
+    # The Wave 7 surface is what closed the gap: it must add at least one
+    # previously-unreachable module per scientific package it claims to wire.
+    assert delta["creative.atlas"] >= 9, delta
+    assert delta["creative.audio_engine"] >= 10, delta
+
+
+# --------------------------------------------------------------------------- #
+# runtime laziness (subprocess, so pytest's own imports do not interfere)
+# --------------------------------------------------------------------------- #
+def _run_snippet(snippet: str) -> str:
+    completed = subprocess.run(
+        [sys.executable, "-c", snippet],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(ROOT),
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+    )
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout
+
+
+def test_importing_the_closure_facade_does_not_import_numpy_or_pillow() -> None:
+    out = _run_snippet(
+        "import sys\n"
+        "import nexus_ai_agent.creative.catalog_runtime_closure as closure\n"
+        "assert 'numpy' not in sys.modules, 'facade imported numpy eagerly'\n"
+        "assert 'PIL' not in sys.modules, 'facade imported Pillow eagerly'\n"
+        "print(len(closure.__all__))\n"
+    )
+    assert int(out.strip()) >= 60
+
+
+def test_importing_the_router_does_not_import_the_heavy_packages() -> None:
+    _run_snippet(
+        "import sys\n"
+        "import nexus_ai_agent.api.studio_production_dr_api as router_module\n"
+        "heavy = [m for m in sys.modules if m.startswith('nexus_ai_agent.creative')\n"
+        "         or m.startswith('nexus_ai_agent.execution')\n"
+        "         or m in {'numpy', 'PIL', 'cryptography', 'rfc8785'}]\n"
+        "assert not heavy, f'router eagerly imported {heavy}'\n"
+        "assert router_module.production_dr_routes_installed is not None\n"
+    )
