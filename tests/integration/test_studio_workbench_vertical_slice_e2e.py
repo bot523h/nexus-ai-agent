@@ -8,6 +8,7 @@ artifacts agree at every stage.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from fractions import Fraction
 
@@ -81,7 +82,8 @@ def test_vertical_slice_e2e(tmp_path) -> None:  # type: ignore[no-untyped-def]
         second = orchestrator.execute_vertical_slice(
             "proj-e2e", {"plan": "e2e"}, reference.clips, "e2e-key"
         )
-        assert first == second
+        assert dataclasses.replace(second, idempotent_replay=False) == first
+        assert second.idempotent_replay is True
         assert first.decision == "accept"
         assert first.timeline_digest == reference.digest()
     finally:

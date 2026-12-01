@@ -149,7 +149,9 @@ def _bench_vertical_slice(tmp_dir: Path) -> Any:
     clips = tuple(
         _timeline_clip(f"c{index:04d}", Fraction(index), Fraction(1)) for index in range(100)
     )
-    orchestrator = WorkbenchOrchestrator(tmp_dir / "bench.db")
+    orchestrator = WorkbenchOrchestrator(
+        tmp_dir / "bench.db", cas_dir=tmp_dir / "cas", signing_key="stage5-benchmark-key"
+    )
     try:
         report = orchestrator.execute_vertical_slice(
             "bench-project", {"steps": 7}, clips, "bench-key"
@@ -157,8 +159,14 @@ def _bench_vertical_slice(tmp_dir: Path) -> Any:
         replay = orchestrator.execute_vertical_slice(
             "bench-project", {"steps": 7}, clips, "bench-key"
         )
-        if report != replay or report.decision != "accept":
+        # The slice now renders, stores, re-reads, measures and seals; a replay
+        # must return the *stored* sealed report, marked as the replay.
+        if report.idempotent_replay is not False or replay.idempotent_replay is not True:
+            raise RuntimeError("vertical slice replay marker mismatch during benchmark")
+        if replay.passport != report.passport or report.decision != "accept":
             raise RuntimeError("vertical slice replay mismatch during benchmark")
+        if not orchestrator.verify_sealed_passport("bench-project", "bench-key"):
+            raise RuntimeError("sealed passport does not verify during benchmark")
         return {"decision": report.decision, "digest": report.timeline_digest[:16]}
     finally:
         orchestrator.close()

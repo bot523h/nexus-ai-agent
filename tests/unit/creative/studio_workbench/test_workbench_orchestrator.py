@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from fractions import Fraction
 
@@ -76,7 +77,9 @@ class TestWorkbenchOrchestrator:
             second = orchestrator.execute_vertical_slice(
                 "proj-1", {"a": 1}, (_clip("c1"),), "key-1"
             )
-            assert first == second
+            # A replay is byte-identical except for the replay marker itself.
+            assert dataclasses.replace(second, idempotent_replay=False) == first
+            assert second.idempotent_replay is True
             assert orchestrator.get_report("key-1") == first
             assert orchestrator.get_report("missing") is None
         finally:

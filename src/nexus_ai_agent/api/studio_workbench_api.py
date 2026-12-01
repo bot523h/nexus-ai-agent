@@ -18,10 +18,13 @@ via :func:`require_studio_caller`.
 
 from __future__ import annotations
 
+import os
+import tempfile
 from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from nexus_ai_agent.api.studio_session import require_studio_caller
@@ -54,6 +57,11 @@ class VerticalSliceRequest(BaseModel):
     idempotency_key: str = Field(min_length=1)
     plan: dict[str, Any] = Field(default_factory=dict)
     clips: list[ClipSpec] = Field(default_factory=list)
+    #: The sealing actor.  The orchestrator re-checks Law R31 (identity, role,
+    #: ACTIVE status) inside the write lock, so a read-only role is refused
+    #: with 403 rather than silently sealed.
+    actor_id: str = Field(default="studio-session", min_length=1)
+    actor_role: str = Field(default="studio_operator", min_length=1)
 
 
 class CounterfactualRequest(BaseModel):
@@ -71,6 +79,31 @@ class CounterfactualRequest(BaseModel):
 def _parse_rational(text: str) -> Fraction:
     value = Fraction(text)
     return value
+
+
+def _workbench_ledger_path() -> str:
+    """The durable ledger the HTTP surface shares between requests.
+
+    A per-request ``:memory:`` ledger cannot replay (or refuse) an
+    ``idempotency_key``, so the route uses one process/deployment-wide path:
+    ``NEXUS_WORKBENCH_LEDGER`` when configured, otherwise a stable temp path.
+    """
+    configured = os.environ.get("NEXUS_WORKBENCH_LEDGER")
+    if configured:
+        return configured
+    return str(Path(tempfile.gettempdir()) / "nexus-workbench" / "ledger.db")
+
+
+def _workbench_cas_dir(ledger: str) -> str:
+    configured = os.environ.get("NEXUS_WORKBENCH_CAS")
+    if configured:
+        return configured
+    base = (
+        Path(tempfile.gettempdir()) / "nexus-workbench"
+        if ledger == ":memory:"
+        else Path(ledger).parent
+    )
+    return str(base / "cas")
 
 
 def _build_timeline(clips: list[ClipSpec]) -> Any:
@@ -139,20 +172,38 @@ async def compile_timeline(body: CompileTimelineRequest) -> dict[str, Any]:
 
 @router.post("/execute-vertical-slice", dependencies=[Depends(require_studio_caller)])
 async def execute_vertical_slice(body: VerticalSliceRequest) -> dict[str, Any]:
-    """Execute the durable Project -> ... -> Decision vertical slice."""
+    """Execute the durable Project -> ... -> Decision vertical slice.
+
+    Status mapping is part of the contract: a replay of an ``idempotency_key``
+    with a *different* timeline manifest is ``409 Conflict`` (fail-closed, never
+    a stale report), an actor that may not seal is ``403``, and a corrupted
+    content-addressed artifact is ``422``.
+    """
     from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
+        Actor,
+        ArtifactIntegrityError,
+        IdempotencyConflictError,
+        SealRejectedError,
         WorkbenchOrchestrator,
     )
 
     timeline = _build_timeline(body.clips)
-    orchestrator = WorkbenchOrchestrator(":memory:")
+    ledger = _workbench_ledger_path()
+    orchestrator = WorkbenchOrchestrator(ledger, cas_dir=_workbench_cas_dir(ledger))
     try:
         report = orchestrator.execute_vertical_slice(
             project_id=body.project_id,
             plan=body.plan,
             clips=timeline.clips,
             idempotency_key=body.idempotency_key,
+            actor=Actor(body.actor_id, role=body.actor_role),
         )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SealRejectedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ArtifactIntegrityError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
         orchestrator.close()
     return {
@@ -161,6 +212,17 @@ async def execute_vertical_slice(body: VerticalSliceRequest) -> dict[str, Any]:
         "is_valid": report.is_valid,
         "revision_pin": report.revision_pin,
         "timeline_digest": report.timeline_digest,
+        "timeline_manifest_sha256": report.timeline_manifest_sha256,
+        "rendered_artifact_sha256": report.rendered_artifact_sha256,
+        "rendered_byte_size": report.rendered_byte_size,
+        "idempotent_replay": report.idempotent_replay,
+        "render_verification": report.render_verification.to_payload(),
+        "passport": {
+            "passport_id": report.passport.passport_id,
+            "prev_passport_sha256": report.passport.prev_passport_sha256,
+            "merkle_root_sha256": report.passport.merkle_root_sha256,
+            "hmac_sha256_signature": report.passport.hmac_sha256_signature,
+        },
         "steps": list(report.steps),
     }
 

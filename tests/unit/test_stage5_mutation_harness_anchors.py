@@ -56,6 +56,44 @@ def test_campaign_ships_seventy_five_mutants(
     assert len(campaign["MEMORY_MUTANTS"]) == 35
 
 
+def test_every_probe_has_one_unique_wellformed_id(campaign: dict[str, Any]) -> None:
+    """75 probes, 75 distinct ids, 75 distinct mutation sites.
+
+    The audit asked for explicit unique ids: a duplicated id hides one probe
+    behind another, and two probes on one anchor mutate the same line twice and
+    score the second one from an already-broken tree.
+    """
+    assert campaign["audit_mutant_ids"]() == []
+    identifiers = [campaign["mutant_id"](mutation) for mutation in campaign["MUTATIONS"]]
+    assert len(identifiers) == len(set(identifiers)) == 75
+    assert sum(1 for name in identifiers if name.startswith("W")) == 40
+    assert sum(1 for name in identifiers if name.startswith("M")) == 35
+    anchors = [(str(mutation.path), mutation.old) for mutation in campaign["MUTATIONS"]]
+    assert len(set(anchors)) == 75
+
+
+def test_ci_enforces_a_stage5_coverage_floor() -> None:
+    """The audit's Task 3: the floor must be executed, not just documented."""
+    workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["test"]["steps"]
+    step = next(
+        s
+        for s in steps
+        if str(s.get("name", "")).startswith("Stage 5 workbench + memory coverage floor")
+    )
+    assert step["env"]["COVERAGE_FILE"] == "/tmp/.coverage.stage5_workbench_memory"
+    assert "--cov-branch" in step["run"]
+    assert "--cov-fail-under=99" in step["run"]
+    for module in (
+        "nexus_ai_agent.creative.studio_workbench.workbench_orchestrator",
+        "nexus_ai_agent.memory.counterfactual_engine",
+        "nexus_ai_agent.api.studio_workbench_api",
+    ):
+        assert f"--cov={module}" in step["run"]
+    # A package-level ``memory`` floor would measure three pre-Stage-5 0% modules.
+    assert "--cov=nexus_ai_agent.memory \\\n" not in step["run"]
+
+
 def test_every_anchor_occurs_exactly_once_and_parses(campaign: dict[str, Any]) -> None:
     drift: dict[str, int] = {}
     for mutation in campaign["MUTATIONS"]:

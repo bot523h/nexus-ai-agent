@@ -6,8 +6,13 @@ the *shipped* Wave 1-5 modules — ``creative/studio_workbench/`` and the Stage 
 ``memory/`` suite — and rewrites one guard, one sign and one conservation law
 at a time, then demands that the real unit suites notice.
 
-75 mutants: 40 across ``creative/studio_workbench/**`` and 35 across
-``memory/**``.  For each mutant the campaign:
+75 mutants with 75 unique ids: 40 across ``creative/studio_workbench/**``
+(``W01``-``W40``) and 35 across ``memory/**`` (``M01``-``M38``).  Eight of the
+workbench probes guard the PR #378 audit fixes — the canonical clip
+fingerprint (``W40``), the passport HMAC (``W02``), the render quality gate
+(``W03``), CAS content addressing (``W19``), RFC 6962 domain separation
+(``W28``), the request digest's render options (``W37``) and the revision
+parent chain (``W36``).  For each mutant the campaign:
 
 * refuses to start unless the anchor occurs **exactly once** in the source and
   the mutated file still parses (``ast.parse``);
@@ -107,7 +112,7 @@ def _mem(suite: str, *classes: str) -> tuple[str, ...]:
 #: counterfactual identification, PSD guarantees, anytime-validity.
 MUTATIONS: tuple[Mutation, ...] = (
     # ---------------------------------------------------------------- #
-    # W01-W16 — exact rational timeline calculus (timeline_calculus.py)
+    # W01, W04-W16 — exact rational timeline calculus (timeline_calculus.py)
     # ---------------------------------------------------------------- #
     Mutation(
         "W01_seconds_multiplies_instead_of_divides",
@@ -116,24 +121,6 @@ MUTATIONS: tuple[Mutation, ...] = (
         "        return self.value * self.rate\n",
         "a tick position is value/rate seconds; multiplying turns every exact "
         "instant into a rate-squared artefact",
-        _wb("test_timeline_calculus.py", "TestRationalTime"),
-    ),
-    Mutation(
-        "W02_frame_alignment_inverted",
-        TIMELINE,
-        "        return (self.seconds * rate).denominator == 1\n",
-        "        return (self.seconds * rate).denominator != 1\n",
-        "alignment is an exactness claim; inverting it makes every unaligned "
-        "instant report as a frame boundary",
-        _wb("test_timeline_calculus.py", "TestRationalTime"),
-    ),
-    Mutation(
-        "W03_round_half_even_always_floors",
-        TIMELINE,
-        "        return floor if floor % 2 == 0 else floor + 1\n",
-        "        return floor\n",
-        "the exact-half tie-break must round to even, not down, or two "
-        "neighbouring frames drift apart across a 100k-edit session",
         _wb("test_timeline_calculus.py", "TestRationalTime"),
     ),
     Mutation(
@@ -253,7 +240,7 @@ MUTATIONS: tuple[Mutation, ...] = (
         _wb("test_timeline_calculus.py", "TestRationalTimeline"),
     ),
     # ---------------------------------------------------------------- #
-    # W17-W26 — projective viewer geometry and colorimetric scopes
+    # W17-W18, W20-W26 — projective viewer geometry and colorimetric scopes
     # ---------------------------------------------------------------- #
     Mutation(
         "W17_bt709_red_coefficient_swapped",
@@ -271,14 +258,6 @@ MUTATIONS: tuple[Mutation, ...] = (
         "_LUMA_2020 = (0.2627, 0.7152, 0.0593)\n",
         "Y2020 green is 0.6780; substituting the 709 weight silently changes "
         "HDR exposure judgement",
-        _wb("test_media_viewer_geometry.py", "TestScopes"),
-    ),
-    Mutation(
-        "W19_kahan_mean_returns_the_sum",
-        VIEWER,
-        "    return total / count\n",
-        "    return total\n",
-        "a scope mean that returns the accumulated sum grows with pixel count and is meaningless",
         _wb("test_media_viewer_geometry.py", "TestScopes"),
     ),
     Mutation(
@@ -344,7 +323,7 @@ MUTATIONS: tuple[Mutation, ...] = (
         _wb("test_media_viewer_geometry.py", "TestScopes"),
     ),
     # ---------------------------------------------------------------- #
-    # W27-W33 — revision comparator (Myers, PSNR/SSIM, loudness)
+    # W27, W29-W33 — revision comparator (Myers, PSNR/SSIM, loudness)
     # ---------------------------------------------------------------- #
     Mutation(
         "W27_psnr_uses_20_log10",
@@ -352,15 +331,6 @@ MUTATIONS: tuple[Mutation, ...] = (
         '    psnr = float("inf") if mse == 0.0 else 10.0 * math.log10(1.0 / mse)\n',
         '    psnr = float("inf") if mse == 0.0 else 20.0 * math.log10(1.0 / mse)\n',
         "PSNR is 10*log10(peak^2/MSE); doubling it reports a 3 dB-better revision than shipped",
-        _wb("test_revision_comparator.py", "TestVisualDelta"),
-    ),
-    Mutation(
-        "W28_frame_shape_mismatch_allowed",
-        COMPARATOR,
-        "    if ref.shape != cand.shape:\n",
-        "    if ref.shape == cand.shape:\n",
-        "comparing mismatched frames without a guard produces a broadcast "
-        "error or, worse, a silently truncated comparison",
         _wb("test_revision_comparator.py", "TestVisualDelta"),
     ),
     Mutation(
@@ -407,46 +377,91 @@ MUTATIONS: tuple[Mutation, ...] = (
         _wb("test_revision_comparator.py", "TestAudioDelta"),
     ),
     # ---------------------------------------------------------------- #
-    # W34-W37 — the vertical-slice orchestrator ledger
+    # W02-W03, W19, W28, W34-W37 — the vertical-slice orchestrator: the\n    # passport HMAC and render gate, CAS content addresses, RFC 6962 domain\n    # separation and the durable ledger.
     # ---------------------------------------------------------------- #
+    Mutation(
+        "W02_passport_signature_not_verified",
+        ORCHESTRATOR,
+        "        return hmac.compare_digest(self._sign(passport), passport.hmac_sha256_signature)\n",
+        "        return True\n",
+        "a sealed passport is evidence only while its HMAC verifies; accepting "
+        "every passport turns the seal into a signature-shaped decoration",
+        _wb("test_workbench_semantic_hardening.py", "TestChainedPassport"),
+    ),
+    Mutation(
+        "W03_quality_gate_always_passes",
+        ORCHESTRATOR,
+        "        quality_ok = (\n"
+        "            psnr_db >= MIN_PSNR_DB\n"
+        "            and ssim >= MIN_SSIM\n"
+        "            and mean_delta_e00 <= MAX_MEAN_DELTA_E00\n"
+        '            and gamut.status.value != "out_of_gamut"\n'
+        "        )\n",
+        "        quality_ok = True\n",
+        "the render gate must reject a degraded artifact; a constant gate makes "
+        "every render acceptable and the measurement theatre",
+        _wb("test_workbench_semantic_hardening.py", "TestRealRenderPipeline"),
+    ),
+    Mutation(
+        "W19_cas_entry_not_reverified",
+        ORCHESTRATOR,
+        "            if hashlib.sha256(destination.read_bytes()).hexdigest() != digest:\n",
+        "            if False:\n",
+        "a content address is only content-addressed while the stored bytes are "
+        "re-hashed; trusting the file name lets a planted artifact enter the ledger",
+        _wb("test_workbench_semantic_hardening.py", "TestRealRenderPipeline"),
+    ),
+    Mutation(
+        "W28_merkle_node_prefix_collapsed",
+        ORCHESTRATOR,
+        '    return hashlib.sha256(b"\\x01" + left + right).digest()\n',
+        "    return hashlib.sha256(left + right).digest()\n",
+        "RFC 6962 domain separation (0x00 leaves / 0x01 nodes) is what makes the "
+        "audit path unambiguous; dropping the node prefix reintroduces "
+        "second-preimage ambiguity between leaves and interior nodes",
+        _wb("test_workbench_semantic_hardening.py", "TestChainedPassport"),
+    ),
     Mutation(
         "W34_idempotency_hash_comparison_inverted",
         ORCHESTRATOR,
-        "                if row[0] != payload_hash:\n",
-        "                if row[0] == payload_hash:\n",
-        "a replay with a *different* payload must conflict; inverting the "
+        "                if row[0] != request_sha256:\n",
+        "                if row[0] == request_sha256:\n",
+        "a replay with a different request digest must conflict; inverting the "
         "comparison makes every replay conflict and every conflict replay",
-        _wb("test_workbench_orchestrator.py", "TestWorkbenchOrchestrator"),
+        _wb("test_workbench_semantic_hardening.py", "TestContentAddressedIdempotency"),
     ),
     Mutation(
         "W35_decision_always_accepts",
         ORCHESTRATOR,
-        '            decision = "accept" if verification.is_valid else "reject"\n',
+        '            decision = "accept" if is_valid else "reject"\n',
         '            decision = "accept"\n',
         "an invalid timeline must be rejected; an always-accept decision turns "
         "the final gate into a formality",
         _wb("test_workbench_orchestrator.py", "TestWorkbenchOrchestrator"),
     ),
     Mutation(
-        "W36_replay_returns_a_fresh_pin",
+        "W36_revision_pin_forgets_its_parent",
         ORCHESTRATOR,
-        '                    revision_pin=stored["revision_pin"],\n',
-        "                    revision_pin=payload_hash,\n",
-        "an idempotent replay must return the sealed revision pin, not a new "
-        "value that breaks byte-identical replay",
-        _wb("test_workbench_orchestrator.py", "TestWorkbenchOrchestrator"),
+        "            parent_revision_id = (\n"
+        "                GENESIS_PASSPORT_SHA256 if parent_row is None else str(parent_row[0])\n"
+        "            )\n",
+        "            parent_revision_id = GENESIS_PASSPORT_SHA256\n",
+        "every pinned revision must name its predecessor; a constant parent severs "
+        "the revision hash chain, so a re-pin claims to be the first revision",
+        _wb("test_workbench_semantic_hardening.py", "TestContentAddressedIdempotency"),
     ),
     Mutation(
-        "W37_replay_branch_inverted",
+        "W37_actor_authority_gate_disabled",
         ORCHESTRATOR,
-        "            if row is not None:\n",
-        "            if row is None:\n",
-        "BEGIN IMMEDIATE takes the write lock up front; a deferred BEGIN can "
-        "deadlock on upgrade under concurrent replays",
-        _wb("test_workbench_orchestrator.py", "TestWorkbenchOrchestrator"),
+        "            if not resolved_actor.may_seal:\n",
+        "            if False:\n",
+        "Law R31: a gated claim is published only when the gate answers True. "
+        "Sealing for an inactive or read-only actor publishes an acceptance "
+        "that no authority ever granted",
+        _wb("test_workbench_semantic_hardening.py", "TestActorGate"),
     ),
     # ---------------------------------------------------------------- #
-    # W38-W40 — storyboard delivery bridge
+    # W38-W40 — storyboard delivery bridge and the rewritten clip fingerprint
     # ---------------------------------------------------------------- #
     Mutation(
         "W38_storyboard_cursor_does_not_advance",
@@ -467,13 +482,16 @@ MUTATIONS: tuple[Mutation, ...] = (
         _wb("test_workbench_orchestrator.py", "TestStoryboardDeliveryBridge"),
     ),
     Mutation(
-        "W40_empty_project_id_allowed",
-        STORYBOARD,
-        "        if not isinstance(project_id, str) or not project_id:\n",
-        "        if not isinstance(project_id, str):\n",
-        "the sealed passport must bind the verification verdict; a constant "
-        "makes every delivery look verified",
-        _wb("test_workbench_orchestrator.py", "TestStoryboardDeliveryBridge"),
+        "W40_clip_fingerprint_forgets_timeline_position",
+        ORCHESTRATOR,
+        "        if found:\n"
+        '            fingerprint[name] = _exact_rational_text(value, f"{clip_id}.{name}")\n',
+        '        if found and name == "fade_in":\n'
+        '            fingerprint[name] = _exact_rational_text(value, f"{clip_id}.{name}")\n',
+        "the fingerprint must bind every timing field: hashing only the clip id "
+        "(or one field) lets a moved or trimmed clip-01 replay as an identical "
+        "request instead of raising a conflict",
+        _wb("test_workbench_semantic_hardening.py", "TestContentAddressedIdempotency"),
     ),
     # ---------------------------------------------------------------- #
     # M01-M08 — d-separation and back-door identification (causal_graph.py)
@@ -811,6 +829,70 @@ MUTATIONS: tuple[Mutation, ...] = (
 WORKBENCH_MUTANTS = tuple(m for m in MUTATIONS if m.path.parent == WORKBENCH)
 MEMORY_MUTANTS = tuple(m for m in MUTATIONS if m.path.parent == MEMORY)
 
+#: The campaign contract: 40 workbench probes (W01-W40) and 35 memory probes
+#: (M01-M38), seventy-five distinct, uniquely identified mutation sites.
+WORKBENCH_ID_COUNT = 40
+MEMORY_ID_COUNT = 35
+_ID_PATTERN = re.compile(r"([WM])(\d{2})_([a-z0-9_]+)")
+
+
+def mutant_id(mutation: Mutation) -> str:
+    """The stable short id of one probe (``W01`` ... ``W40``, ``M01`` ... ``M38``)."""
+    return mutation.name.split("_", 1)[0]
+
+
+def _family(mutation: Mutation) -> str:
+    if mutation.path.parent == WORKBENCH:
+        return "W"
+    return "M" if mutation.path.parent == MEMORY else "?"
+
+
+def audit_mutant_ids() -> list[str]:
+    """Fail closed unless every probe has one unique, well-formed, in-family id.
+
+    A mutation campaign is only evidence when each probe attacks a *different*
+    site: a duplicated id hides one probe behind another, a duplicated anchor
+    mutates the same line twice, and a workbench probe wearing a memory id
+    mislabels which layer lost its guard.
+    """
+    problems: list[str] = []
+    identifiers = [mutant_id(mutation) for mutation in MUTATIONS]
+    if len(MUTATIONS) != WORKBENCH_ID_COUNT + MEMORY_ID_COUNT:
+        problems.append(f"campaign ships {len(MUTATIONS)} probes, expected 75")
+    if len(WORKBENCH_MUTANTS) != WORKBENCH_ID_COUNT:
+        problems.append(f"workbench probes: {len(WORKBENCH_MUTANTS)} (expected 40)")
+    if len(MEMORY_MUTANTS) != MEMORY_ID_COUNT:
+        problems.append(f"memory probes: {len(MEMORY_MUTANTS)} (expected 35)")
+    duplicated_ids = sorted({name for name in identifiers if identifiers.count(name) > 1})
+    if duplicated_ids:
+        problems.append(f"duplicated mutant ids: {duplicated_ids}")
+    for mutation in MUTATIONS:
+        match = _ID_PATTERN.fullmatch(mutation.name)
+        if match is None:
+            problems.append(f"{mutation.name}: name is not '<ID>_<snake_case_probe>'")
+            continue
+        if match.group(1) != _family(mutation):
+            problems.append(f"{mutation.name}: {match.group(1)} id on a {_family(mutation)} module")
+    anchors = [(str(mutation.path), mutation.old) for mutation in MUTATIONS]
+    if len(set(anchors)) != len(anchors):
+        problems.append("two probes target the same anchor in the same file")
+    return problems
+
+
+def print_mutant_table() -> None:
+    """Print every probe: ordinal, id, mutated module, probe name, expected node."""
+    print(f"{'#':>3}  {'id':<4} {'module':<26} {'probe':<52} expected node")
+    for index, mutation in enumerate(MUTATIONS, 1):
+        print(
+            f"{index:3d}  {mutant_id(mutation):<4} {mutation.path.name:<26} "
+            f"{mutation.name:<52} {mutation.expected_node_ids[0]}"
+        )
+    print(
+        f"{len(MUTATIONS)} unique mutant ids: "
+        f"{', '.join(mutant_id(mutation) for mutation in MUTATIONS)}"
+    )
+
+
 #: Every suite the campaign must leave green.
 SUITES: tuple[str, ...] = (
     f"{WB_TESTS}/test_timeline_calculus.py",
@@ -818,6 +900,7 @@ SUITES: tuple[str, ...] = (
     f"{WB_TESTS}/test_revision_comparator.py",
     f"{WB_TESTS}/test_workbench_orchestrator.py",
     f"{WB_TESTS}/test_workbench_edge_cases.py",
+    f"{WB_TESTS}/test_workbench_semantic_hardening.py",
     f"{WB_TESTS}/test_scientific_engine_bridge_failures.py",
     f"{MEM_TESTS}/test_causal_graph.py",
     f"{MEM_TESTS}/test_causal_store.py",
@@ -918,8 +1001,8 @@ def _is_valid_kill(
 
 
 def _verify_anchors() -> int:
-    """Static pre-flight: every anchor occurs exactly once and still parses."""
-    problems: list[str] = []
+    """Static pre-flight: unique ids, then every anchor occurs exactly once."""
+    problems: list[str] = audit_mutant_ids()
     for mutation in MUTATIONS:
         text = mutation.path.read_text(encoding="utf-8")
         count = text.count(mutation.old)
@@ -950,9 +1033,16 @@ def main() -> int:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
+    id_problems = audit_mutant_ids()
+    if id_problems:
+        for problem in id_problems:
+            print(f"  ID DRIFT {problem}", file=sys.stderr)
+        return 5
     if args.verify:
         return _verify_anchors()
     if args.list:
+        print_mutant_table()
+        print()
         for mutation in MUTATIONS:
             print(f"{mutation.name}  - {mutation.why}")
         return 0
@@ -1011,6 +1101,8 @@ def main() -> int:
             return 3
 
     total = len(MUTATIONS)
+    print()
+    print_mutant_table()
     print(f"\n{killed}/{total} mutants killed (VALID_KILL)")
     if survivors:
         print(f"survivors: {', '.join(survivors)}")

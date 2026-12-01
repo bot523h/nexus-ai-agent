@@ -122,6 +122,42 @@ jobs:
           # -rs: skip REASONS are part of the contract — an optional-dependency
           # skip must be intentional and visible, never silent (task-132).
           pytest -v -rfEs -m "not slow" --tb=short 2>&1 | tee pytest.log
+      # ── Stage 5 coverage floor ──────────────────────────────────────────────
+      # The PR #378 audit noted the Stage 5 surfaces had no enforced coverage
+      # floor: the campaign could silently lose a branch and still be green.
+      # This step pins the 15 modules the Stage 5 waves actually ship at 99%
+      # line+branch (the focused local run reports 100%).  The gate is
+      # deliberately per-module rather than `--cov=src/nexus_ai_agent/memory`:
+      # that package also contains three PRE-EXISTING modules (eval, long_term,
+      # riemannian_vector_fallback) that predate Stage 5 and sit at 0%, so a
+      # package-level floor would either fail forever or be lowered until it
+      # measured nothing.  A floor that cannot distinguish the two is not a
+      # floor.
+      - name: Stage 5 workbench + memory coverage floor (99% line+branch)
+        env:
+          COVERAGE_FILE: /tmp/.coverage.stage5_workbench_memory
+        run: |
+          pytest -q \
+            tests/unit/creative/studio_workbench \
+            tests/unit/memory \
+            tests/unit/test_studio_workbench_api.py \
+            tests/integration/test_studio_workbench_vertical_slice_e2e.py \
+            --cov=nexus_ai_agent.creative.studio_workbench.timeline_calculus \
+            --cov=nexus_ai_agent.creative.studio_workbench.media_viewer_geometry \
+            --cov=nexus_ai_agent.creative.studio_workbench.revision_comparator \
+            --cov=nexus_ai_agent.creative.studio_workbench.storyboard_delivery_bridge \
+            --cov=nexus_ai_agent.creative.studio_workbench.workbench_orchestrator \
+            --cov=nexus_ai_agent.creative.studio_workbench.scientific_engine_bridge \
+            --cov=nexus_ai_agent.creative.studio_workbench \
+            --cov=nexus_ai_agent.memory.causal_graph \
+            --cov=nexus_ai_agent.memory.causal_store \
+            --cov=nexus_ai_agent.memory.counterfactual_engine \
+            --cov=nexus_ai_agent.memory.lineage_reconciler \
+            --cov=nexus_ai_agent.memory.strategy_memory \
+            --cov=nexus_ai_agent.memory.sequential_inference \
+            --cov=nexus_ai_agent.memory.evaluation_harness \
+            --cov=nexus_ai_agent.api.studio_workbench_api \
+            --cov-branch --cov-report=term-missing --cov-fail-under=99
       # Raw job logs and artifacts live on a blob store that is not reachable
       # from every reviewer environment; the failing test ids are therefore
       # also surfaced as check annotations (readable through the Checks API).
