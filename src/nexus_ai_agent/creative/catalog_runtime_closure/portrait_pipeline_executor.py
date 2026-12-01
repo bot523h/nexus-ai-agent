@@ -257,12 +257,15 @@ def synthetic_portrait_subject(size: int = 96, seed: int = 11) -> PortraitFrame:
     nz = np.sqrt(np.clip(1.0 - nx * nx - ny * ny, 0.0, 1.0))
     normals = np.stack([nx, ny, nz], axis=-1).astype(np.float32)
     norm = np.linalg.norm(normals, axis=-1, keepdims=True)
-    normals = normals / np.maximum(norm, 1e-6)
-    normals[face <= 0.5] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    # ``np.linalg.norm`` is typed (and computed) in float64, so the normalised
+    # map is a *new* float64 array rather than a re-typed ``normals``; the
+    # synthetic subject's bytes are pinned, so nothing is cast here.
+    unit_normals = normals / np.maximum(norm, 1e-6)
+    unit_normals[face <= 0.5] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 
     key_light = np.array([-0.55, -0.45, 0.70], dtype=np.float32)
     key_light /= np.linalg.norm(key_light)
-    lambert = np.clip(normals @ key_light, 0.0, None)
+    lambert = np.clip(unit_normals @ key_light, 0.0, None)
     shading = (0.58 + 0.42 * lambert).astype(np.float32)
     # Nose shadow: soft darkening along the vertical centre line below the eyes.
     nose = np.exp(-((xs - cx) ** 2) / (2 * (0.025 * w) ** 2)) * np.clip(
@@ -353,7 +356,7 @@ def synthetic_portrait_subject(size: int = 96, seed: int = 11) -> PortraitFrame:
         teeth_mask=teeth_mask,
         hair_mask=hair_mask,
         depth=depth,
-        normal_map=normals,
+        normal_map=unit_normals,
         left_eye_center=left_eye,
         right_eye_center=right_eye,
         symmetry_axis_x=0.5 * w - 0.5,
