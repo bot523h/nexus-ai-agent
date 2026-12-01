@@ -87,12 +87,17 @@ from nexus_ai_agent.provenance.outbox import (
     OutboxReconciler,
     OutboxReconcileReport,
     ProvenanceOutboxStore,
+    open_stage2b_outbox,
+    reconcile_stage2b_outbox,
+    verify_spine_unification,
 )
 from nexus_ai_agent.provenance.passport import (
     ArtifactPassport,
     Finding,
     PassportBuilder,
     PassportStatus,
+    seal_revision_passport,
+    verify_revision_passport_link,
 )
 
 __all__ = [
@@ -159,6 +164,11 @@ __all__ = [
     "jcs_digest",
     "node_identity",
     "normalize_canonical_value",
+    "open_stage2b_outbox",
+    "reconcile_stage2b_outbox",
+    "seal_revision_passport",
+    "verify_revision_passport_link",
+    "verify_spine_unification",
     "validate_hmac_sha256_signature",
     "validate_sha256_digest",
     "verify_canonical_digest",

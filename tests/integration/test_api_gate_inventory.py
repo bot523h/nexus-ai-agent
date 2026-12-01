@@ -243,6 +243,19 @@ SURFACES: tuple[Surface, ...] = (
         configuration="NEXUS_DASHBOARD_TOKEN + NEXUS_STUDIO_PROJECT_IDS",
     ),
     Surface(
+        # The appearance marketplace (Wave 6): the same Studio bearer/session
+        # gate as the dashboard lane (``require_studio_caller``) — 503 before
+        # any credential is examined when the deployment token is not
+        # configured, 401 when the presented bearer/cookie fails. Every
+        # operation under the prefix is behind the gate, so the prefix is the
+        # surface; none of it is anonymous.
+        name="playground-marketplace-bearer",
+        path_prefix="/api/playground-marketplace",
+        unconfigured_status=503,
+        unauthenticated_status=401,
+        configuration="NEXUS_DASHBOARD_TOKEN",
+    ),
+    Surface(
         name="legacy-creative-hmac",
         path_prefix="/creative/",
         unconfigured_status=503,
@@ -732,6 +745,29 @@ def _run_async(coro: Any) -> Any:
         loop.close()
 
 
+def _enqueue_job_without_a_worker(
+    registry: Any, payload: dict[str, Any], job_type: str = "video_edit"
+) -> str:
+    """Create one durable job row and stop the drain task the enqueue scheduled.
+
+    ``InProcessJobQueue.enqueue`` schedules a worker on the *calling* loop, so a
+    plain ``_run_async(create_job(...))`` leaves that worker behind when the
+    private loop closes: the task is destroyed pending, and on 3.10 its aiosqlite
+    thread posts to a closed loop and raises ``Event loop is closed`` in whichever
+    test happens to close the loop (``PytestUnhandledThreadExceptionWarning``).
+    Shutting the queue down on the same loop cancels and awaits the worker before
+    the loop goes away; it is idempotent, so the app's lifespan shutdown later
+    stays a no-op. The job row survives — only its execution is dropped.
+    """
+
+    async def _enqueue() -> str:
+        job_id = await registry.create_job(job_type, payload)
+        await registry.queue.shutdown()
+        return job_id
+
+    return _run_async(_enqueue())
+
+
 class _StubApplication:
     """Minimal stand-in for a PTB application (bot + update queue)."""
 
@@ -1071,7 +1107,7 @@ def test_the_studio_surface_enforces_project_scope_after_authentication(
     from nexus_ai_agent.api.app import get_creative_registry
 
     registry = get_creative_registry()
-    job_id = _run_async(registry.create_job("video_edit", {"project_id": AUTHORIZED_PROJECT}))
+    job_id = _enqueue_job_without_a_worker(registry, {"project_id": AUTHORIZED_PROJECT})
 
     authorized = {"Authorization": f"Bearer {DASHBOARD_TOKEN}"}
     allowed = api_env.client.get(
@@ -1144,7 +1180,7 @@ def test_the_legacy_creative_surface_opens_only_with_a_valid_signature(
     from nexus_ai_agent.api.app import get_creative_registry
 
     registry = get_creative_registry()
-    job_id = _run_async(registry.create_job("video_edit", {"project_id": AUTHORIZED_PROJECT}))
+    job_id = _enqueue_job_without_a_worker(registry, {"project_id": AUTHORIZED_PROJECT})
     read_ok = api_env.client.get(f"/creative/jobs/{job_id}", headers=_hmac_headers(HMAC_KEY, b""))
     assert read_ok.status_code == 200, read_ok.text[:200]
     assert read_ok.json()["id"] == job_id
@@ -1246,7 +1282,7 @@ def test_a_rejected_creative_request_creates_no_job_and_persists_no_upload(
     from nexus_ai_agent.api.app import get_creative_registry
 
     registry = get_creative_registry()
-    _run_async(registry.create_job("video_edit", {"project_id": AUTHORIZED_PROJECT}))
+    _enqueue_job_without_a_worker(registry, {"project_id": AUTHORIZED_PROJECT})
     before = _creative_job_ids(api_env.creative_dir, api_env.db_path)
     assert before, "the creative registry is empty — the assertion below has no teeth"
 

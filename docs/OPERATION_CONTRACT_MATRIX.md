@@ -1,7 +1,20 @@
 # Operation Contract Matrix & Truth Table
 
+> **Dated record — not the live view.** This page is the 2026-09-24 Mission-B
+> snapshot (anchor `035a896`, runtime registry 57, 80-operation universe). The
+> **live** matrix is the generated [`OPERATION_CONTRACT_MATRIX.md`](../OPERATION_CONTRACT_MATRIX.md)
+> at the repository root, produced by `python -m nexus_ai_agent.nagar --docs`
+> from [`OPERATION_TRUTH.json`](../OPERATION_TRUTH.json) and checked byte for
+> byte by `python -m nexus_ai_agent.nagar --check`. Numbers below are historical.
+>
+> **Amendment 2026-11-30:** the universe is 114 operations (catalogue 70,
+> runtime registry 94, executable surface 9), and `color.white_balance`,
+> `color.hdr_tonemap`, `color.deband_denoise` became registered delivery-pack
+> operations, so their rows here record a pre-closure state.
+
+
 **Mission:** Agent B — Operation Truth & Wave Planning Mission  
-**Status:** Canonical Living Truth Matrix  
+**Status:** Dated snapshot (2026-09-24). Live: [`../OPERATION_CONTRACT_MATRIX.md`](../OPERATION_CONTRACT_MATRIX.md)  
 **Anchor Commit:** `035a896` · **Date:** 2026-09-24  
 
 ---

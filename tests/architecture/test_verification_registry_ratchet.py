@@ -15,9 +15,17 @@ from nexus_ai_agent.adapters.in_process_job_queue import default_artifact_verifi
 from nexus_ai_agent.jobs.verification import VerificationOutcome
 from nexus_ai_agent.worker import default_job_handlers
 
-#: The verified job types this repository promises (task-178 + task-180).
+#: The verified job types this repository promises (task-178 + task-180 + the
+#: NEF golden pipeline, whose sealed verdict is re-checked structurally).
 EXPECTED_VERIFIED_JOB_TYPES = frozenset(
-    {"creative_render", "slideshow_render", "story", "pdf_extract", "storyboard_render"}
+    {
+        "creative.federation.golden_pipeline",
+        "creative_render",
+        "slideshow_render",
+        "story",
+        "pdf_extract",
+        "storyboard_render",
+    }
 )
 
 

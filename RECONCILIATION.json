@@ -1,67 +1,38 @@
 {
   "schema_version": "nagar.reconciliation.v1",
-  "timestamp": "2026-11-14T00:00:00Z",
-  "reconciliation_rule": "Catalog (70) != Runtime Registry (88) != Executable Surface (9)",
+  "timestamp": "2026-11-30T00:00:00Z",
+  "reconciliation_rule": "Catalog (70) != Runtime Registry (94) != Executable Surface (9)",
   "audit_baseline": {
     "product_catalog_count": 70,
-    "runtime_registry_count": 88,
-    "overlap_count": 47,
-    "missing_gaps_count": 23,
-    "runtime_extras_count": 41,
-    "universe_count": 111
+    "runtime_registry_count": 94,
+    "overlap_count": 50,
+    "missing_gaps_count": 20,
+    "runtime_extras_count": 44,
+    "universe_count": 114
   },
   "classification": {
     "missing_breakdown": {
       "portrait_pack": 10,
       "scene_pack": 10,
-      "color_delivery_pack": 3,
-      "total_missing": 23
+      "color_delivery_pack": 0,
+      "total_missing": 20
     },
     "runtime_extras_breakdown": {
       "wave_1_core": 4,
       "slideshow_pack": 6,
       "aeth_el_portrait_pack": 11,
       "aeth_el_scene_pack": 14,
-      "total_extras": 35
-    }
+      "engine_verifications": 6,
+      "perception_pack": 3,
+      "total_extras": 44
+    },
+    "registered_now_wave_color_ops": [
+      "color.white_balance",
+      "color.hdr_tonemap",
+      "color.deband_denoise"
+    ]
   },
   "missing_gaps": {
-    "color.white_balance": {
-      "gap": "Missing white_balance kelvin temperature / tint adjustment",
-      "prerequisite": "Color grading shader / filter IR extension for kelvin scale",
-      "owner": "Agent 1 (Runtime)",
-      "dependencies": [
-        "nexus.color.delivery",
-        "creative/rendering/ir.py"
-      ],
-      "risk": "Low - mathematical color matrix transform BT.709/BT.2020",
-      "acceptance_test": "test_white_balance_kelvin_curves()",
-      "evidence_required": "Deterministic Kelvin to RGB matrix output in test_rendering_lane_exposure.py"
-    },
-    "color.hdr_tonemap": {
-      "gap": "Missing hdr_tonemap Reinhard/ACES/Hable tonemapping curve",
-      "prerequisite": "FFmpeg tonemap / zscale filter IR support or WebGPU tonemap shader",
-      "owner": "Agent 1 (Runtime)",
-      "dependencies": [
-        "nexus.color.delivery",
-        "creative/rendering/ir.py"
-      ],
-      "risk": "Medium - HDR metadata parsing and color space conversion",
-      "acceptance_test": "test_hdr_tonemap_aces_curve()",
-      "evidence_required": "Measured 10-bit to 8-bit clipping prevention proof"
-    },
-    "color.deband_denoise": {
-      "gap": "Missing deband_denoise temporal noise reduction and gradient debanding",
-      "prerequisite": "FFmpeg hqdn3d/gradfun filter IR integration",
-      "owner": "Agent 1 (Runtime)",
-      "dependencies": [
-        "nexus.color.delivery",
-        "creative/rendering/ir.py"
-      ],
-      "risk": "Medium - CPU compute overhead on video streams",
-      "acceptance_test": "test_deband_denoise_profile()",
-      "evidence_required": "FFmpeg filtergraph argument validation and test probe"
-    },
     "portrait.detect_landmarks": {
       "gap": "Missing facial landmark detection (68 or 468 points)",
       "prerequisite": "ONNX Runtime with MediaPipe FaceMesh / UltraFace ONNX model",

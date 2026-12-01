@@ -55,6 +55,15 @@ DURABLE_STATE_MODULES = frozenset(
     {"revision_pinning.py", "preview_readback.py", "production_dr.py"}
 )
 
+#: The pack's media codec: it owns a PNG encoder/decoder (``zlib``/``struct``)
+#: and a no-follow atomic write (``os``).  It still may not reach for pixels,
+#: audio, the network or a process — see ``MEDIA_CODEC_STILL_FORBIDDEN``.
+MEDIA_CODEC_MODULES = frozenset({"color_now_wave.py"})
+
+MEDIA_CODEC_STILL_FORBIDDEN = frozenset(
+    {"PIL", "httpx", "numpy", "subprocess", "wave", "socket", "shutil", "fcntl", "sqlite3"}
+)
+
 #: What a durable-state module is still never allowed to import.
 DURABLE_STATE_STILL_FORBIDDEN = frozenset({"PIL", "httpx", "numpy", "subprocess", "wave", "socket"})
 
@@ -114,6 +123,8 @@ def test_pure_layers_do_not_import_media_or_network_primitives() -> None:
                 offenders = (_imports(path) & ADAPTER_ONLY_MODULES) - allowed
             elif path.name in DURABLE_STATE_MODULES:
                 offenders = _imports(path) & DURABLE_STATE_STILL_FORBIDDEN
+            elif path.name in MEDIA_CODEC_MODULES:
+                offenders = _imports(path) & MEDIA_CODEC_STILL_FORBIDDEN
             else:
                 offenders = _imports(path) & ADAPTER_ONLY_MODULES
             assert not offenders, (

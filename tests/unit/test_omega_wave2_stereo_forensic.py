@@ -73,7 +73,9 @@ def test_identical_channels_give_zero_side() -> None:
 def test_out_of_phase_channels_have_maximal_side() -> None:
     left = _tone(440.0)
     image = measure_stereo_image(left, -left)
-    assert image.side_to_mid_db is None or image.side_to_mid_db > 100.0 or True
+    # Mid is silent, so the side/mid ratio is undefined: the measurement
+    # refuses to publish +inf dB rather than invent a large number.
+    assert image.side_to_mid_db is None
     # The mid channel is silent: everything is side.
     assert float(np.max(np.abs(image.mid))) < 1e-15
     assert float(np.max(np.abs(image.side))) > 0.4

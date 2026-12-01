@@ -427,7 +427,7 @@
     "valid_proposals_accepted": 6
   },
   "evaluation_version": "nexus-cognition-quality-eval/v2",
-  "fingerprint": "7bb632395ff641fc",
+  "fingerprint": "4001aeb643f80ed7",
   "refusal_reasons": {
     "authority_field": 16,
     "disallowed_operation": 3,
@@ -472,7 +472,10 @@
       "color.adjust_exposure",
       "color.apply_lut",
       "color.auto_balance",
+      "color.deband_denoise",
+      "color.hdr_tonemap",
       "color.match_shot",
+      "color.white_balance",
       "delivery.export_otio",
       "delivery.make_proxy_480p",
       "delivery.render_master_4k",

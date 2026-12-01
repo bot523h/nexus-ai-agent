@@ -10,7 +10,11 @@ left at a final path:
    :func:`verify_manifest_integrity` recomputes every digest. If a trust anchor
    key is configured, it is required and checked.
 3. **Single-use approval.** The approval is consumed from the existing
-   :class:`ApprovalLedger` (ibpc). Its identity binds ``project_id``,
+   :class:`~nexus_ai_agent.nagar.ibpc.approval.ApprovalLedgerProtocol` (ibpc) —
+   the in-memory :class:`~nexus_ai_agent.nagar.ibpc.approval.ApprovalLedger`
+   and the durable ``DurableApprovalLedger`` are interchangeable here, and this
+   module depends only on the protocol's ``create``/``approve``/``consume``
+   surface. Its identity binds ``project_id``,
    ``source_sha256``, ``manifest_sha256`` and ``render_profile_hash``, and the
    turn id ties it to one job. A replay, a changed field or a revoked approval
    is refused. Consumption happens after the digests are known, so a bad
@@ -72,7 +76,11 @@ from nexus_ai_agent.nagar.creative.handoff import (
     HandoffRefusal,
     validate_storyboard_render_request,
 )
-from nexus_ai_agent.nagar.ibpc.approval import ApprovalError, ApprovalIdentity, ApprovalLedger
+from nexus_ai_agent.nagar.ibpc.approval import (
+    ApprovalError,
+    ApprovalIdentity,
+    ApprovalLedgerProtocol,
+)
 from nexus_ai_agent.nagar.ibpc.models import ApprovalBinding
 
 RENDER_OUTPUT_BASENAME = "storyboard"
@@ -106,7 +114,7 @@ class RenderContext:
     """Host-injected authority: workspace, approval ledger, keys and binaries."""
 
     workspace_root: Path
-    approval_ledger: ApprovalLedger
+    approval_ledger: ApprovalLedgerProtocol
     signing_key: str | bytes
     hmac_key: str | bytes | None = None
     ffmpeg: str = "ffmpeg"
@@ -242,7 +250,7 @@ def _prefixed(hex64: str) -> str:
 
 
 def issue_render_approval(
-    ledger: ApprovalLedger,
+    ledger: ApprovalLedgerProtocol,
     *,
     project_id: str,
     job_id: str,

@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.responses import RedirectResponse
 
 from nexus_ai_agent import web as web_package
-from nexus_ai_agent.api import studio_session
+from nexus_ai_agent.api import studio_federation, studio_session
 from nexus_ai_agent.api.studio_packs import resource_pack_report
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
@@ -82,6 +82,12 @@ _ASSETS: dict[str, _Asset] = {
     "dom.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "dom.js"),
     "views.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "views.js"),
     "i18n.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "i18n.js"),
+    # ES2022 module: device-side resource-pack installer / PROMETHEUS playground client.
+    # Lives under static/js/ so the shell credential scan (top-level *.js only) stays honest.
+    "js/studio_resource_pack_pwa_client.js": _Asset(
+        "application/javascript; charset=utf-8",
+        STATIC_DIR / "js" / "studio_resource_pack_pwa_client.js",
+    ),
     "style.css": _Asset("text/css; charset=utf-8", STATIC_DIR / "style.css"),
     "sw.js": _Asset("text/javascript; charset=utf-8", STATIC_DIR / "sw.js"),
     "manifest.webmanifest": _Asset(
@@ -298,6 +304,7 @@ def install_studio_web(app: FastAPI) -> None:
     app.include_router(studio_session.router)
     app.include_router(api_router)
     app.include_router(workbench_router)
+    app.include_router(studio_federation.router)
     app.include_router(web_router)
 
     @app.middleware("http")
@@ -305,7 +312,9 @@ def install_studio_web(app: FastAPI) -> None:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
-        if request.url.path.startswith(("/api/studio", "/studio/session")):
+        if request.url.path.startswith(
+            ("/api/studio", "/studio/session", "/api/playground-marketplace")
+        ):
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
         return response

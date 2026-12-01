@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from nexus_ai_agent.provenance.journal import CausalJournal
 from nexus_ai_agent.provenance.models import (
@@ -692,6 +692,48 @@ class PassportBuilder:
         return None
 
 
+# --------------------------------------------------------------------------- #
+# Stage 2-B revision link (task-282-slice-3)
+#
+# A passport that claims lineage is only honest if the claim is *checked*
+# against the durable graph. ``stage2b_closure.RevisionPassportLinker`` is that
+# check; these two helpers are the production entry points, kept lazy so the
+# passport's hot path (build-from-journal) never imports the spine DTO or the
+# approval key ring.
+# --------------------------------------------------------------------------- #
+def seal_revision_passport(
+    envelope: RevisionBoundPassportEnvelope, key_ring: StaticKeyRing
+) -> RevisionBoundPassportEnvelope:
+    """HMAC-seal a revision-bound passport envelope (RFC 8785 JCS payload)."""
+    from nexus_ai_agent.provenance.stage2b_closure import RevisionPassportLinker
+
+    return RevisionPassportLinker().seal_revision_passport(envelope, key_ring)
+
+
+def verify_revision_passport_link(
+    envelope: RevisionBoundPassportEnvelope,
+    *,
+    key_ring: StaticKeyRing,
+    durable_graph: CreativeGraph,
+) -> bool:
+    """``True`` when the envelope's claims hold; a mismatch raises the typed refusal.
+
+    ``PassportRevisionLinkError`` is the only other outcome on purpose: there is
+    no "mostly linked" passport.
+    """
+    from nexus_ai_agent.provenance.stage2b_closure import RevisionPassportLinker
+
+    return RevisionPassportLinker().verify_passport_revision_link(
+        envelope, key_ring=key_ring, durable_graph=durable_graph
+    )
+
+
+if TYPE_CHECKING:  # pragma: no cover - typing only, pruned from the import graph
+    from nexus_ai_agent.nagar.ibpc.approval_mac import StaticKeyRing
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.stage2b_closure import RevisionBoundPassportEnvelope
+
+
 __all__ = [
     "PASSPORT_TYPE",
     "ArtifactPassport",
@@ -699,4 +741,6 @@ __all__ = [
     "JobFactsProvider",
     "PassportBuilder",
     "PassportStatus",
+    "seal_revision_passport",
+    "verify_revision_passport_link",
 ]

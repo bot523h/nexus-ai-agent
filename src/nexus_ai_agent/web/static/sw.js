@@ -15,6 +15,7 @@ const SHELL = [
   "/studio/dom.js",
   "/studio/views.js",
   "/studio/i18n.js",
+  "/studio/js/studio_resource_pack_pwa_client.js",
   "/studio/style.css",
   "/studio/manifest.webmanifest",
   "/studio/icon.svg",

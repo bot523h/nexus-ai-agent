@@ -16,3 +16,15 @@
 # and cp312 wheels, so a single pin covers the whole supported matrix.
 # See docs/audits/NEXUS_OMNI_CI_CD_SUPPLY_CHAIN_AUDIT_2026-11-03.md.
 torch==2.14.1+cpu
+
+# lxml: `duckduckgo-search>=8.0` (core dependency) requires `lxml>=5.3.0`. Left
+# uncapped, pip resolves lxml 6.2.1, which has no prebuilt wheel on the CI
+# runners and falls back to the `lxml-6.2.1.tar.gz` source build. That build
+# needs libxml2-dev / libxslt-dev, which the runners do not ship, so
+# `python-parity (3.12)` failed in CI run 46291312258 with "Failed to build
+# 'lxml'". Capping at <6.0.0 was tried in the first fix, but it resolves to
+# lxml 5.4.0, which is affected by PYSEC-2026-87 (CVE-2026-41066, XXE) and fails
+# the dependency-audit gate. PyPI lists 6.1.0 as the only fixed release, so the
+# pin is >=6.1.0 and <6.2.0: the fixed line without the sdist-only 6.2.1.
+# scripts/ci_install.sh passes --only-binary=lxml, so a missing wheel fails fast.
+lxml>=6.1.0,<6.2.0

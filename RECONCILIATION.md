@@ -10,9 +10,9 @@ recomputed on every run. No number on this page is hand-maintained.
 | quantity | value | rule |
 |---|---|---|
 | product catalogue | 70 | rows of the pack tables in `docs/NAGAR_70_OPERATIONS_TDD.md` |
-| runtime registry | 91 | `build_runtime_registry()` |
-| overlap | 47 | catalogue ∩ registry |
-| missing | 23 | catalogue − registry |
+| runtime registry | 94 | `build_runtime_registry()` |
+| overlap | 50 | catalogue ∩ registry |
+| missing | 20 | catalogue − registry |
 | runtime-only | 44 | registry − catalogue |
 | universe | 114 | catalogue ∪ registry |
 | surface-reachable | 12 | allow-list ∪ slideshow entrypoint |
@@ -20,13 +20,9 @@ recomputed on every run. No number on this page is hand-maintained.
 
 ## Missing (catalogue rows no registrar ships)
 
-* `color` — 3
 * `portrait` — 10
 * `scene` — 10
 
-* `color.deband_denoise`
-* `color.hdr_tonemap`
-* `color.white_balance`
 * `portrait.background_blur`
 * `portrait.correct_gaze`
 * `portrait.detect_landmarks`
