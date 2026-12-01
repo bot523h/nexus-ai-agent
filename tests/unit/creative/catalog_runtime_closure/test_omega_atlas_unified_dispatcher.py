@@ -50,6 +50,17 @@ def portfolio(dispatcher: od.OmegaAtlasScientificDispatcher) -> od.ScientificPor
     return dispatcher.verify_all()
 
 
+def _failed_kernels(report: od.ScientificPortfolioReport) -> str:
+    """Name every failed kernel with its verdict detail and measured metrics.
+
+    The parity matrix surfaces failures only through the assertion message, so
+    the message has to carry the diagnosis: which kernel, why, with what numbers.
+    """
+    return "; ".join(
+        f"{r.kernel_id} | {r.detail} | {dict(r.metrics)}" for r in report.results if not r.passed
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Registry
 # --------------------------------------------------------------------------- #
@@ -122,8 +133,8 @@ def test_portfolio_identity_digest_is_deterministic_and_content_addressed() -> N
 
 
 def test_every_kernel_verifies_and_the_portfolio_is_reproducible(portfolio: Any) -> None:
-    assert portfolio.total_count == 21 and portfolio.passed_count == 21
-    assert portfolio.all_passed and portfolio.failed_kernel_ids == ()
+    assert portfolio.total_count == 21 and portfolio.passed_count == 21, _failed_kernels(portfolio)
+    assert portfolio.all_passed and portfolio.failed_kernel_ids == (), _failed_kernels(portfolio)
     assert portfolio.passed_kernel_ids == od.SCIENTIFIC_KERNEL_IDS
     # Reproducible across dispatchers in the same environment (the digest binds
     # measured facts, so it is intentionally *not* compared across machines).
@@ -243,7 +254,7 @@ def test_measured_and_spec_dataclasses_are_frozen() -> None:
 
 def test_verify_all_scientific_kernels_helper_matches_the_dispatcher() -> None:
     report = od.verify_all_scientific_kernels()
-    assert report.all_passed and report.total_count == 21
+    assert report.all_passed and report.total_count == 21, _failed_kernels(report)
     fresh = od.OmegaAtlasScientificDispatcher().verify_all()
     assert report.composite_sha256 == fresh.composite_sha256
     assert isinstance(od._now_ns(), int)

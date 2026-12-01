@@ -218,10 +218,24 @@ def _verify_adjoint_inverse_cinema_solver() -> _Measured:
     report = aic.solve_inverse_cinema_parameters(
         observation, prior=prior, ground_truth=theta, max_iterations=120
     )
+    # The scientific claim is measured, never taken from the solver's stop reason:
+    # the LM loop flags ``converged`` only when a step improves the loss by less
+    # than 1e-14 * max(loss, 1) -- an absolute 1e-14 once the loss is ~1e-4 -- so
+    # whether it exits through that gate or through the damping cap (damping >
+    # 1e12) is float-path luck that differs between BLAS builds, with the SAME
+    # reconstruction. The verdict therefore binds the reconstruction itself: the
+    # adjoint Jacobian agrees with central differences, the prior is recovered
+    # (rmse < 0.1) and the data term fell by at least three orders of magnitude.
+    # ``converged`` stays a reported metric so the stop reason remains visible.
+    initial_loss = float(report.initial_loss)
+    final_loss = float(report.final_loss)
+    # Keep the metric finite even for a degenerate (zero-loss) solve; the
+    # ``passed`` gate below then rejects it through ``rmse``/``isfinite`` logic.
+    loss_reduction = initial_loss / final_loss if final_loss > 0.0 else 0.0
     passed = (
         jacobian_error < float(aic.JACOBIAN_TOLERANCE)
-        and bool(report.converged)
         and float(report.parameter_rmse) < 0.1
+        and loss_reduction >= 1000.0
     )
     return _m(
         passed,
@@ -229,7 +243,10 @@ def _verify_adjoint_inverse_cinema_solver() -> _Measured:
         jacobian_error=jacobian_error,
         parameter_rmse=float(report.parameter_rmse),
         iterations=float(report.iterations),
-        final_loss=float(report.final_loss),
+        initial_loss=initial_loss,
+        final_loss=final_loss,
+        loss_reduction=loss_reduction,
+        converged=float(bool(report.converged)),
     )
 
 
