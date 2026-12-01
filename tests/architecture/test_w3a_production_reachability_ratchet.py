@@ -32,19 +32,17 @@ PRODUCTION_ROOTS = (
 # cannot be added here casually: a module must first become statically reachable
 # from a production root. W3-B/W3-C should remove names as they wire them.
 ORPHAN_CEILING: dict[str, frozenset[str]] = {
+    # ambisonics_binaural_fdn / cinema_kernels / spine_lineage / wiener_denoise
+    # are wired by the Wave 9 real-media vertical slice (PR #380).
     "creative/audio_engine": frozenset(
         {
-            "nexus_ai_agent.creative.audio_engine.ambisonics_binaural_fdn",
             "nexus_ai_agent.creative.audio_engine.av_subframe_foley_sync",
-            "nexus_ai_agent.creative.audio_engine.cinema_kernels",
             "nexus_ai_agent.creative.audio_engine.forensic_qc",
             # Merged from PR #353; still an explicit orphan until production wiring lands.
             "nexus_ai_agent.creative.audio_engine.master_cinema_pipeline",
             "nexus_ai_agent.creative.audio_engine.psychoacoustic_bark_mastering",
             "nexus_ai_agent.creative.audio_engine.spectral_voice_restoration",
-            "nexus_ai_agent.creative.audio_engine.spine_lineage",
             "nexus_ai_agent.creative.audio_engine.stereo_hpss",
-            "nexus_ai_agent.creative.audio_engine.wiener_denoise",
         }
     ),
     "creative/storyboard_compiler": frozenset(),

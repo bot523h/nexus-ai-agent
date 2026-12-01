@@ -21,6 +21,9 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from nexus_ai_agent.api.dashboard import router as dashboard_router
 from nexus_ai_agent.api.studio import router as studio_router
 from nexus_ai_agent.api.studio_ibpc import router as studio_ibpc_router
+from nexus_ai_agent.api.studio_real_media_slice_api import (
+    router as studio_real_media_slice_router,
+)
 from nexus_ai_agent.api.studio_surface import install_studio_surface
 from nexus_ai_agent.api.studio_web import install_studio_web
 from nexus_ai_agent.config.settings import get_settings
@@ -239,6 +242,7 @@ async def require_hmac_signature(request: Request) -> None:
 app.include_router(dashboard_router)
 app.include_router(studio_router)
 app.include_router(studio_ibpc_router)
+app.include_router(studio_real_media_slice_router)
 # Wave 6: the PUBG-style appearance marketplace is a live authenticated Studio
 # surface. It is mounted behind the same bearer/session gate as the rest of
 # the Studio API (require_studio_caller: 503 unconfigured / 401 unauthenticated

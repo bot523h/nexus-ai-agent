@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -211,7 +212,9 @@ def test_purge_blocked_by_young_age_and_block(tmp_path: Path) -> None:
     assert any("blocked until" in reason for reason in orphan.reasons)
 
 
-def test_purge_reverifies_orphan_status_before_delete(tmp_path: Path, monkeypatch) -> None:
+def test_purge_reverifies_orphan_status_before_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """If the checkpoint reappears between scan and apply, nothing is purged."""
     db = _make_db(tmp_path, threads=200, checkpoints=1)
     store = _make_store(tmp_path)
@@ -247,7 +250,7 @@ def test_kill_switch_blocks_apply(tmp_path: Path) -> None:
     assert report.purged == 0
 
 
-def test_scan_error_disables_apply(tmp_path: Path, monkeypatch) -> None:
+def test_scan_error_disables_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db = _make_db(tmp_path)
     store = _make_store(tmp_path)
     adapter = SQLiteCheckpointAdapter(str(db))
@@ -265,7 +268,9 @@ def test_scan_error_disables_apply(tmp_path: Path, monkeypatch) -> None:
     assert report.langgraph_schema == "match"
 
 
-def test_missing_golden_disables_apply_and_alerts(tmp_path: Path, caplog) -> None:
+def test_missing_golden_disables_apply_and_alerts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     db = _make_db(tmp_path)
     reconciler = CheckpointReconciler(*_open(db), golden_path=tmp_path / "does-not-exist.json")
 
@@ -298,7 +303,7 @@ def test_schema_mismatch_disables_apply(tmp_path: Path) -> None:
 
 
 @pytest.fixture()
-def cli_env(tmp_path: Path, monkeypatch) -> Path:
+def cli_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     from nexus_ai_agent.config.settings import get_settings
 
     monkeypatch.setenv("NEXUS_CHECKPOINT_PATH", str(tmp_path / "lg.sqlite"))

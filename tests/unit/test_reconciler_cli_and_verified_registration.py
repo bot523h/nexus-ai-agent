@@ -21,7 +21,7 @@ import hashlib
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -153,7 +153,10 @@ def _passport() -> dict[str, Any]:
 
 
 async def test_cli_is_a_dry_run_by_default(
-    tmp_path: Path, session_factory: Any, isolated_cli_session: Any, capsys
+    tmp_path: Path,
+    session_factory: Any,
+    isolated_cli_session: Any,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     revision = await _commit_revision(session_factory)
     artifact = _write_published(tmp_path, "out.mp4", b"orphan-bytes" * 8, 1)
@@ -263,7 +266,7 @@ async def test_repair_registers_a_verified_asset_version_in_the_blob_store(
     assert "verified AssetVersion" in issue.detail
 
     async with session_factory() as session:
-        rows = (await session.execute(orm.AssetVersion.__table__.select())).all()
+        rows = (await session.execute(cast("Any", orm.AssetVersion).__table__.select())).all()
         assert len(rows) == 1, "the repair must write exactly one content-addressed AssetVersion"
         version = rows[0]
         assert version.version_id.startswith("render_version_")
@@ -302,7 +305,7 @@ async def test_repair_without_passport_evidence_falls_back_and_says_so(
     issue = next(i for i in report.issues if i.action == "repaired")
     assert "verified registration unavailable" in issue.detail
     async with session_factory() as session:
-        count = len((await session.execute(orm.AssetVersion.__table__.select())).all())
+        count = len((await session.execute(cast("Any", orm.AssetVersion).__table__.select())).all())
     assert count == 0, "a metadata-poor row must not be presented as verified lineage"
 
 

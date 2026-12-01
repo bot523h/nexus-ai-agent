@@ -620,6 +620,13 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/run_w0_w3_l4_closure_mutations.py
+      - name: Wave 9 real-media slice mutations (70/70 must be killed)
+        # Mutates the four Wave 9 modules with AST-level changes, purges bytecode
+        # in three layers, restores every file and re-verifies its SHA-256.
+        working-directory: ${{ runner.temp }}/mutation-worktree
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/run_wave9_real_media_slice_mutations.py
       - name: the worktree and the checkout must be unchanged after mutation testing
         run: |
           git -C "$RUNNER_TEMP/mutation-worktree" diff --exit-code

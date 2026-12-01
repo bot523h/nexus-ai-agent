@@ -1,0 +1,303 @@
+"""HTTP surface for the real-media vertical slice.
+
+Security order is explicit and tested: **401** (authenticate) → **422** (parse and
+validate the body) → **403** (project allowlist, then server-bound caller role).
+The body is parsed by hand rather than by a FastAPI parameter so that ordering
+cannot drift with framework internals.
+
+The durable engine is imported lazily inside the handlers: a minimal CI job that
+only collects the app must not need PyAV, NumPy or SQLite at import time.  Every
+blocking engine call runs through :func:`asyncio.to_thread`, so a multi-second
+render never stalls the event loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import os
+import re
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Final, TypeVar
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from nexus_ai_agent.api.studio_session import require_studio_caller
+
+__all__ = [
+    "CALLER_ROLE_HEADER",
+    "reset_cached_orchestrators",
+    "router",
+]
+
+router = APIRouter(prefix="/api/v1/studio/real-media-slice", tags=["studio-real-media-slice"])
+
+CALLER_ROLE_HEADER: Final[str] = "X-Studio-Caller-Role"
+_FRACTION_TEXT = re.compile(r"^-?\d+(/\d+)?$")
+_ALLOWED_CALLER_ROLES: Final[frozenset[str]] = frozenset({"studio_admin", "renderer"})
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+
+
+class ExecuteBody(BaseModel):
+    """A vertical-slice execution request."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    project_id: str
+    idempotency_key: str
+    source_path: str
+    source_in: str
+    source_out: str
+    frame_rate: str
+    operations: list[str]
+    actor_id: str
+    actor_role: str
+    crossfade_law: str = "cut"
+    export_profile: str = "lossless_avi"
+
+
+class VerifyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    project_id: str
+    idempotency_key: str
+
+
+class DecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    project_id: str
+    idempotency_key: str
+    decision: str
+    actor_id: str
+    actor_role: str
+    note: str = ""
+
+
+_CREATED: list[Any] = []
+
+
+@functools.lru_cache(maxsize=8)
+def _orchestrator_cached(db_path: str, cas_dir: str) -> Any:
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        RealMediaVerticalSliceOrchestrator,
+    )
+
+    orchestrator = RealMediaVerticalSliceOrchestrator(db_path=Path(db_path), cas_dir=Path(cas_dir))
+    _CREATED.append(orchestrator)
+    return orchestrator
+
+
+def reset_cached_orchestrators() -> None:
+    """Close and forget every cached engine (tests and configuration reloads)."""
+    for orchestrator in _CREATED:
+        orchestrator.close()
+    _CREATED.clear()
+    _orchestrator_cached.cache_clear()
+
+
+def _orchestrator() -> Any:
+    db_path = os.getenv("NEXUS_MEDIA_SLICE_DB_PATH", "").strip()
+    cas_dir = os.getenv("NEXUS_MEDIA_SLICE_CAS_DIR", "").strip()
+    if not db_path or not cas_dir:
+        raise HTTPException(status_code=503, detail="real-media slice storage is not configured")
+    return _orchestrator_cached(db_path, cas_dir)
+
+
+async def _body(request: Request, model: type[_ModelT]) -> _ModelT:
+    """Parse strictly, mapping any structural problem to 422."""
+    try:
+        payload = await request.json()
+    except Exception as exc:  # noqa: BLE001 - any parse failure is a 422
+        raise HTTPException(status_code=422, detail="request body must be valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="request body must be a JSON object")
+    try:
+        return model.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors(include_url=False)) from exc
+
+
+def _fraction(text: str, field: str) -> Fraction:
+    if not _FRACTION_TEXT.fullmatch(text):
+        raise HTTPException(status_code=422, detail=f"{field} must be an exact 'n' or 'n/d'")
+    return Fraction(text)
+
+
+def _require_project(project_id: str) -> None:
+    allowed = {
+        item.strip()
+        for item in os.getenv("NEXUS_STUDIO_PROJECT_IDS", "").split(",")
+        if item.strip()
+    }
+    if project_id not in allowed:
+        raise HTTPException(status_code=403, detail="project is not allowlisted")
+
+
+def _require_role(request: Request, body_role: str) -> None:
+    caller_role = request.headers.get(CALLER_ROLE_HEADER, "").strip()
+    if caller_role not in _ALLOWED_CALLER_ROLES:
+        raise HTTPException(status_code=403, detail="caller role is not bound to a renderer")
+    if caller_role != body_role:
+        raise HTTPException(
+            status_code=403, detail="requested actor_role exceeds the bound caller role"
+        )
+
+
+def _http_exception(exc: Exception) -> HTTPException:
+    """Translate every engine error to its documented HTTP status."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.media_container_io import (
+        MediaResourceLimitExceededError,
+        MediaSliceConfigurationError,
+        MediaSliceError,
+    )
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorNotAuthorizedError,
+        IdempotencyConflictError,
+        ProjectNotAllowedError,
+        SliceRequestValidationError,
+        SliceRevisionDecisionError,
+        SliceStateError,
+    )
+
+    if isinstance(exc, (ProjectNotAllowedError, ActorNotAuthorizedError)):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, (IdempotencyConflictError, SliceStateError, SliceRevisionDecisionError)):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, (SliceRequestValidationError, TypeError, ValueError)):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, MediaResourceLimitExceededError):
+        return HTTPException(status_code=400, detail=str(exc))
+    if isinstance(exc, MediaSliceConfigurationError):
+        return HTTPException(status_code=503, detail=str(exc))
+    if isinstance(exc, MediaSliceError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail="real-media slice failed")
+
+
+@router.get("/operations")
+async def operations(request: Request) -> dict[str, object]:
+    """List every operation the real-media executor supports."""
+    require_studio_caller(request, request.headers.get("authorization"))
+    from nexus_ai_agent.creative.real_media_vertical_slice.portrait_scene_omega_executor import (
+        AUDIO_OPERATIONS,
+        COLOR_OPERATIONS,
+        PORTRAIT_OPERATIONS,
+        SCENE_OPERATIONS,
+        operation_catalog,
+    )
+
+    return {
+        "operations": operation_catalog(),
+        "counts": {
+            "portrait": len(PORTRAIT_OPERATIONS),
+            "scene": len(SCENE_OPERATIONS),
+            "audio": len(AUDIO_OPERATIONS),
+            "color": len(COLOR_OPERATIONS),
+        },
+    }
+
+
+@router.post("/execute")
+async def execute(request: Request) -> dict[str, object]:
+    """Render a slice, seal its passport and report real measured quality."""
+    require_studio_caller(request, request.headers.get("authorization"))
+    body = await _body(request, ExecuteBody)
+    _require_project(body.project_id)
+    _require_role(request, body.actor_role)
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        SliceActor,
+        VerticalSliceRequest,
+    )
+
+    try:
+        slice_request = VerticalSliceRequest(
+            project_id=body.project_id,
+            idempotency_key=body.idempotency_key,
+            source_path=body.source_path,
+            source_in=_fraction(body.source_in, "source_in"),
+            source_out=_fraction(body.source_out, "source_out"),
+            frame_rate=_fraction(body.frame_rate, "frame_rate"),
+            operations=tuple(body.operations),
+            crossfade_law=body.crossfade_law,
+            export_profile=body.export_profile,
+        )
+        actor = SliceActor(actor_id=body.actor_id, role=body.actor_role)
+        orchestrator = _orchestrator()
+        result = await asyncio.to_thread(orchestrator.execute_vertical_slice, slice_request, actor)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - mapped deliberately
+        raise _http_exception(exc) from exc
+    return {
+        "passport": result.passport.as_dict(),
+        "quality": {
+            "psnr_db": result.passport.psnr_db,
+            "ssim": result.passport.ssim,
+            "delta_e_2000": result.passport.delta_e_2000,
+            "lufs": result.passport.lufs,
+            "true_peak_dbtp": result.passport.true_peak_dbtp,
+            "bit_exact": result.passport.bit_exact,
+        },
+        "cas_sha256": result.passport.cas_sha256,
+        "frame_count": result.passport.frame_count,
+        "replayed": result.replayed,
+    }
+
+
+@router.post("/verify-passport")
+async def verify_passport(request: Request) -> dict[str, object]:
+    """Verify schema, HMAC, Merkle root, chain link and the on-disk CAS bytes."""
+    require_studio_caller(request, request.headers.get("authorization"))
+    body = await _body(request, VerifyBody)
+    _require_project(body.project_id)
+    orchestrator = _orchestrator()
+    audit = await asyncio.to_thread(
+        orchestrator.verify_full_media_passport, body.project_id, body.idempotency_key
+    )
+    return {
+        "valid": audit.valid,
+        "reason": audit.reason,
+        "reasons": list(audit.reasons),
+        "passport_sha256": audit.passport.sha256() if audit.passport is not None else None,
+        "cas_sha256": audit.passport.cas_sha256 if audit.passport is not None else None,
+    }
+
+
+@router.post("/decision")
+async def decision(request: Request) -> dict[str, object]:
+    """Record an atomic ACCEPT/REJECT revision decision under Law R31."""
+    require_studio_caller(request, request.headers.get("authorization"))
+    body = await _body(request, DecisionBody)
+    _require_project(body.project_id)
+    _require_role(request, body.actor_role)
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        SliceActor,
+    )
+
+    orchestrator = _orchestrator()
+    actor = SliceActor(actor_id=body.actor_id, role=body.actor_role)
+    try:
+        result = await asyncio.to_thread(
+            orchestrator.accept_or_reject_revision,
+            body.project_id,
+            body.idempotency_key,
+            actor,
+            body.decision,
+            note=body.note,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - mapped deliberately
+        raise _http_exception(exc) from exc
+    return {
+        "project_id": result.project_id,
+        "idempotency_key": result.idempotency_key,
+        "decision": result.decision,
+        "actor_id": result.actor_id,
+        "note": result.note,
+        "created_at": result.created_at,
+    }
