@@ -3,13 +3,13 @@
 
 Measures six real end-to-end Wave 8 workloads across N=3 independent fresh
 temporary directories (real SQLite WAL on disk, real Ed25519 + HMAC-SHA256,
-real RFC 8785 JCS canonicalization, real 91-operation runtime registry, real
+real RFC 8785 JCS canonicalization, real 94-operation runtime registry, real
 O(n^3) Allen path-consistency closure, and exact rational Fraction/RationalTime
 non-linear trim calculus):
 
   W1  ``deterministic_replay_oracle``           K=5 isolated trials + Harrell-Davis quantiles
   W2  ``wald_sprt_canary_gate``                 Wald SPRT (N=600) + W_1/KS + 1h/6h SLO burn
-  W3  ``universal_operation_surface_contract``  91-op live registry + JCS idempotency check
+  W3  ``universal_operation_surface_contract``  94-op live registry + JCS idempotency check
   W4  ``l4_certification_orchestrator``         SQLite WAL + Golden + Ed25519/HMAC L4 bundle
   W5  ``allen_interval_algebra``                16-node O(n^3) path closure + NTSC audit
   W6  ``nonlinear_trim_calculus``               Ripple/Roll/Slip/Slide + 3/4-pt + J/L split
@@ -145,8 +145,8 @@ def _workload_w3_surface_contracts(_workdir: Path) -> None:
     registry = UniversalSurfaceContractRegistry.from_runtime_registry(
         certified_l4_operations=("color.adjust_exposure",)
     )
-    if len(registry.contracts) < 90:
-        raise RuntimeError(f"expected >= 90 runtime contracts, got {len(registry.contracts)}")
+    if len(registry.contracts) < 94:
+        raise RuntimeError(f"expected >= 94 runtime contracts, got {len(registry.contracts)}")
     receipt = registry.validate_payload(
         "color.adjust_exposure",
         "bench-certifier",
@@ -300,7 +300,7 @@ def _workload_w6_nonlinear_trim_calculus(_workdir: Path) -> None:
 WORKLOADS: tuple[tuple[str, str, Callable[[Path], None]], ...] = (
     ("W1", "deterministic_replay_oracle_k5", _workload_w1_replay_oracle),
     ("W2", "wald_sprt_w1_ks_slo_canary_gate", _workload_w2_wald_canary_gate),
-    ("W3", "universal_surface_contracts_91_ops", _workload_w3_surface_contracts),
+    ("W3", "universal_surface_contracts_94_ops", _workload_w3_surface_contracts),
     ("W4", "l4_certification_orchestrator_wal_e2e", _workload_w4_l4_orchestrator_wal),
     ("W5", "allen_interval_algebra_16node_closure", _workload_w5_allen_algebra),
     ("W6", "nonlinear_trim_calculus_6ops_exact_q", _workload_w6_nonlinear_trim_calculus),
@@ -424,6 +424,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--iterations", type=int, default=1)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--output-json", type=Path, default=None)
+    parser.add_argument("--output-md", type=Path, default=None)
     parser.add_argument(
         "--require-clean",
         action="store_true",
@@ -449,8 +451,10 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     sha12 = str(report["head_sha"])[:12]
     stem = f"wave8_l4_and_allen_{sha12}"
-    json_path = out_dir / f"{stem}.json"
-    md_path = out_dir / f"{stem}.md"
+    json_path = args.output_json if args.output_json is not None else (out_dir / f"{stem}.json")
+    md_path = args.output_md if args.output_md is not None else (out_dir / f"{stem}.md")
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.parent.mkdir(parents=True, exist_ok=True)
 
     json_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     md_path.write_text(_render_markdown(report), encoding="utf-8")

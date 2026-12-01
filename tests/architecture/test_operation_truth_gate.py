@@ -27,9 +27,12 @@ from nexus_ai_agent.nagar import docs_projection, sources, truth
 REPO_ROOT = Path(__file__).parents[2]
 
 #: Integer literals in the engine that are *not* counts (documented exemption:
-#: git timeout seconds, digest hex width).  Everything else ≥ 10 that equals a
-#: freshly computed count is a hard-coded-number smell the scan refuses.
-NON_COUNT_LITERALS = {10, 16}
+#: git timeout seconds, digest hex width, and the golden-fixture colour-ramp
+#: offset in ``l4_golden_certification.build_golden_fixture_images`` — pixel
+#: arithmetic, not a claim about how many operations exist).  Everything else
+#: ≥ 10 that equals a freshly computed count is a hard-coded-number smell the
+#: scan refuses.
+NON_COUNT_LITERALS = {10, 16, 20}
 
 
 @pytest.fixture(scope="module")

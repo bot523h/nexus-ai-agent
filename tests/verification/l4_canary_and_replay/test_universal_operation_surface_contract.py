@@ -16,14 +16,14 @@ from nexus_ai_agent.verification.l4_canary_and_replay.universal_operation_surfac
 
 def test_live_runtime_registry_binding_covers_91_operations() -> None:
     live = build_runtime_registry()
-    assert len(live.list_operations()) >= 91
+    assert len(live.list_operations()) >= 94
 
     registry = UniversalSurfaceContractRegistry.from_runtime_registry(
         registry=live,
         certified_l4_operations=["color.adjust_exposure"],
     )
-    assert len(registry.contracts) >= 91
-    assert len(registry.list_operation_ids()) >= 91
+    assert len(registry.contracts) >= 94
+    assert len(registry.list_operation_ids()) >= 94
     summary = registry.summarize_maturity_tiers()
     assert summary[OperationMaturityTier.L4_CANARY_REPLAY_CERTIFIED.value] == 1
     assert sum(summary.values()) == len(registry.contracts) + len(registry.catalog_only_ids)
@@ -31,6 +31,14 @@ def test_live_runtime_registry_binding_covers_91_operations() -> None:
     contract = registry.get_contract("color.adjust_exposure")
     assert contract.maturity_tier == OperationMaturityTier.L4_CANARY_REPLAY_CERTIFIED
     assert contract.to_dict()["operation_id"] == "color.adjust_exposure"
+
+    # Verify all 3 newly runtime-registered NOW-wave colour operations carry full L3 contracts
+    for color_op in ("color.white_balance", "color.hdr_tonemap", "color.deband_denoise"):
+        c_now = registry.get_contract(color_op)
+        assert c_now.forbids_extra is True
+        assert "clip_asset_id" in c_now.required_fields
+        assert c_now.maturity_tier == OperationMaturityTier.L3_CRYPTOGRAPHICALLY_VERIFIED
+
     with pytest.raises(KeyError):
         registry.get_contract("missing.Op")
 

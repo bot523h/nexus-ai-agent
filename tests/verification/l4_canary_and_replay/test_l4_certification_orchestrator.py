@@ -345,11 +345,11 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
         assert b_ng.certified is True
         assert b_ng.golden_certificate_summary["invoked"] is False
 
-        # CERTIFIED_OPERATIONS-only operation (`color.white_balance`) + error guards
+        # Newly runtime-registered NOW-wave colour operation (`color.white_balance`) + error guards
         b_wb = s2.certify_operation(
             actor_id="cert-2",
             operation_id="color.white_balance",
-            payload={"temp_kelvin": 5600},
+            payload={"clip_asset_id": "asset-wb-1", "source_cct_kelvin": 5600.0},
             canary_observations=600,
             canary_failures=0,
             baseline_latencies_ms=_sample_latencies(15.0, 30),

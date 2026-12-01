@@ -170,7 +170,7 @@ def test_verify_covariance_psd_accepts_psd_matrices(covariance: list[list[float]
         [[1.0, 2.0], [2.0, 1.0]],  # positive diagonals but negative 2x2 minor (eigenvalues +3, -1)
         [[1.0, 0.8, 0.8], [0.8, 1.0, -0.8], [0.8, -0.8, 1.0]],  # 3x3 indefinite at k=1 Schur step
         [[10**400]],  # int exceeding IEEE-754 float64 max returns False cleanly
-        [[-10**400]],  # negative int exceeding IEEE-754 float64 range returns False cleanly
+        [[-(10**400)]],  # negative int exceeding IEEE-754 float64 range returns False cleanly
         [[1.0, 10**400], [10**400, 1.0]],  # mixed finite + overflowing int returns False cleanly
     ],
 )

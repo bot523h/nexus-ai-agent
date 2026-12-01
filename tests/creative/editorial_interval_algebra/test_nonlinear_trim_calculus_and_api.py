@@ -455,7 +455,7 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
             "/api/v1/studio/l4-certification/surface-contracts", headers=headers
         )
         assert r_contracts.status_code == 200
-        assert r_contracts.json()["total_runtime_operations"] >= 91
+        assert r_contracts.json()["total_runtime_operations"] >= 94
         assert r_contracts.json()["maturity_tier_summary"]["L4_CANARY_REPLAY_CERTIFIED"] >= 1
 
         # 9. POST /replay-verify
