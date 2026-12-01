@@ -121,12 +121,13 @@ class LinearGaussianSCM:
         frozen_vars: dict[str, float] = {}
         for node in nodes:
             variance = self.noise_variances.get(node, 1.0)
-            if (
-                isinstance(variance, bool)
-                or not isinstance(variance, (int, float))
-                or float(variance) <= 0.0
-            ):
+            if isinstance(variance, bool) or not isinstance(variance, (int, float)):
                 raise ValueError(f"noise variance for {node!r} must be > 0")
+            # NaN fails every comparison, so a ``<= 0`` test alone lets it (and
+            # +inf) into the algebra: every downstream mean, covariance and PNS
+            # bound would then be NaN while the verdict still said "estimated".
+            if not math.isfinite(float(variance)) or float(variance) <= 0.0:
+                raise ValueError(f"noise variance for {node!r} must be finite and > 0")
             frozen_vars[node] = float(variance)
         object.__setattr__(self, "nodes", nodes)
         object.__setattr__(self, "coefficients", MappingProxyType(frozen_coeffs))
@@ -150,6 +151,18 @@ class CounterfactualEngine:
             raise ValueError("min_samples must be a positive int")
         if set(scm.nodes) != set(dag.nodes):
             raise ValueError("SCM nodes must match DAG nodes")
+        # The engine decides identification on the DAG but propagates the SCM, so
+        # the two graphs must be the *same* graph: an edge present in one and
+        # absent from the other would let a back-door check pass on a structure
+        # that the arithmetic then ignores (or vice versa).
+        for node in scm.nodes:
+            scm_parents = set(scm.coefficients.get(node, {}))
+            dag_parents = set(dag.parents(node))
+            if scm_parents != dag_parents:
+                raise ValueError(
+                    f"SCM parents for {node!r} do not match the DAG edges: "
+                    f"declared {sorted(scm_parents)}, graph {sorted(dag_parents)}"
+                )
         self._scm = scm
         self._dag = dag
         self._min_samples = min_samples
@@ -291,6 +304,36 @@ class CounterfactualEngine:
             return False, "adjustment set does not satisfy the back-door criterion"
         return True, ""
 
+    @staticmethod
+    def _require_adjustment_values(
+        adjustment_set: set[str] | None,
+        adjustment_values: Mapping[str, float] | None,
+        intervention: Mapping[str, float],
+        outcome: str,
+    ) -> None:
+        """Refuse adjustment values that the identification step never blessed."""
+        if not adjustment_values:
+            return
+        if adjustment_set is None:
+            raise ValueError("adjustment_values require an explicit adjustment_set")
+        stray = set(adjustment_values) - set(adjustment_set)
+        if stray:
+            raise ValueError(
+                f"adjustment_values for {sorted(stray)} are outside the adjustment set "
+                f"{sorted(adjustment_set)}"
+            )
+        forbidden = set(adjustment_values) & (set(intervention) | {outcome})
+        if forbidden:
+            raise ValueError(
+                f"adjustment_values may not condition on the treatment or outcome "
+                f"{sorted(forbidden)}"
+            )
+        for node, value in adjustment_values.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"adjustment value for {node!r} must be a number")
+            if not math.isfinite(float(value)):
+                raise ValueError(f"adjustment value for {node!r} must be finite")
+
     def infer_counterfactual(
         self,
         evidence: Mapping[str, float],
@@ -321,6 +364,22 @@ class CounterfactualEngine:
             raise ValueError("threshold must be a number")
         if not math.isfinite(float(threshold)):
             raise ValueError("threshold must be finite")
+        # Adjustment values are evidence the caller *chooses*: conditioning on a
+        # node that is not in the declared back-door set (or on the treatment
+        # itself) silently moves the posterior, and with it the PNS bounds.  The
+        # values are therefore only accepted for nodes the identification step
+        # actually certified.
+        self._require_adjustment_values(adjustment_set, adjustment_values, intervention, outcome)
+        # Checked per mapping, not on a merged dict: an intervention on the
+        # treatment would otherwise hide a NaN *evidence* value for the same node
+        # (the merge keeps the intervention's entry) while abduction still used
+        # the NaN.
+        for label, mapping in (("evidence", evidence), ("intervention", intervention)):
+            for node, value in mapping.items():
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(f"{label} value for node {node!r} must be a number")
+                if not math.isfinite(float(value)):
+                    raise ValueError(f"{label} value for node {node!r} must be finite")
         if n_samples < self._min_samples:
             return CounterfactualResult(
                 verdict=CounterfactualVerdict.ABSTAIN_INSUFFICIENT_EVIDENCE,

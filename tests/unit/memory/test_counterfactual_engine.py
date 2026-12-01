@@ -314,3 +314,131 @@ class TestAnalyticCovariance:
             engine.abduct({}, 0)
         with pytest.raises(ValueError, match="unknown intervention node"):
             engine.transfer_matrix({"nope"})
+
+
+class TestNonFiniteModelParameters:
+    """P1-7: NaN/inf must be refused at the model boundary, never propagated."""
+
+    @staticmethod
+    def _scm(variance: float) -> LinearGaussianSCM:
+        return LinearGaussianSCM(
+            nodes=("X", "Y"),
+            coefficients={"X": {}, "Y": {"X": 2.0}},
+            noise_variances={"X": 1.0, "Y": variance},
+            topological_order=("X", "Y"),
+        )
+
+    @pytest.mark.parametrize("variance", [float("nan"), float("inf"), float("-inf")])
+    def test_a_non_finite_noise_variance_is_refused(self, variance: float) -> None:
+        with pytest.raises(ValueError, match="must be finite and > 0"):
+            self._scm(variance)
+
+    def test_a_nan_evidence_value_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="must be finite"):
+            _engine().infer_counterfactual({"X": float("nan")}, {"X": 1.0}, "Y", 100)
+
+    def test_a_nan_intervention_value_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="must be finite"):
+            _engine().infer_counterfactual({"X": 1.0}, {"X": float("inf")}, "Y", 100)
+
+    def test_a_non_numeric_evidence_value_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="must be a number"):
+            _engine().infer_counterfactual({"X": "1"}, {"X": 1.0}, "Y", 100)  # type: ignore[dict-item]
+
+
+class TestScmDagConsistency:
+    """P1-8: identification runs on the DAG, propagation on the SCM -- same graph."""
+
+    def test_an_scm_edge_missing_from_the_dag_is_refused(self) -> None:
+        dag = CausalDAG(("X", "Y"), ())
+        scm = LinearGaussianSCM(
+            nodes=("X", "Y"),
+            coefficients={"X": {}, "Y": {"X": 2.0}},
+            noise_variances={"X": 1.0, "Y": 1.0},
+            topological_order=("X", "Y"),
+        )
+        with pytest.raises(ValueError, match="do not match the DAG edges"):
+            CounterfactualEngine(scm, dag)
+
+    def test_a_dag_edge_missing_from_the_scm_is_refused(self) -> None:
+        dag = CausalDAG(("X", "Y"), (("X", "Y"),))
+        scm = LinearGaussianSCM(
+            nodes=("X", "Y"),
+            coefficients={"X": {}, "Y": {}},
+            noise_variances={"X": 1.0, "Y": 1.0},
+            topological_order=("X", "Y"),
+        )
+        with pytest.raises(ValueError, match="do not match the DAG edges"):
+            CounterfactualEngine(scm, dag)
+
+    def test_matching_graphs_are_accepted(self) -> None:
+        engine = _engine()
+        assert set(engine.structural_matrix()[1].nonzero()[0]) == {0}
+
+
+class TestAdjustmentValues:
+    """P1-9: adjustment values may only condition on blessed nodes."""
+
+    @staticmethod
+    def _confounded() -> CounterfactualEngine:
+        # U -> X, U -> Y, X -> Y: {"U"} is the only valid back-door set.
+        dag = CausalDAG(("U", "X", "Y"), (("U", "X"), ("U", "Y"), ("X", "Y")))
+        scm = LinearGaussianSCM(
+            nodes=("U", "X", "Y"),
+            coefficients={"U": {}, "X": {"U": 1.0}, "Y": {"X": 1.5, "U": 1.0}},
+            noise_variances={"U": 1.0, "X": 1.0, "Y": 1.0},
+            topological_order=("U", "X", "Y"),
+        )
+        return CounterfactualEngine(scm, dag)
+
+    def test_a_value_outside_the_adjustment_set_is_refused(self) -> None:
+        engine = self._confounded()
+        with pytest.raises(ValueError, match="outside the adjustment set"):
+            engine.infer_counterfactual(
+                {}, {"X": 1.0}, "Y", 100, adjustment_set={"U"}, adjustment_values={"Y": 1.0}
+            )
+
+    def test_values_without_a_declared_set_are_refused(self) -> None:
+        engine = self._confounded()
+        with pytest.raises(ValueError, match="require an explicit adjustment_set"):
+            engine.infer_counterfactual({}, {"X": 1.0}, "Y", 100, adjustment_values={"U": 1.0})
+
+    def test_a_value_on_the_outcome_is_refused(self) -> None:
+        engine = self._confounded()
+        with pytest.raises(ValueError, match="treatment or outcome"):
+            engine.infer_counterfactual(
+                {}, {"X": 1.0}, "Y", 100, adjustment_set={"U", "Y"}, adjustment_values={"Y": 1.0}
+            )
+
+    def test_a_non_finite_adjustment_value_is_refused(self) -> None:
+        engine = self._confounded()
+        with pytest.raises(ValueError, match="must be finite"):
+            engine.infer_counterfactual(
+                {},
+                {"X": 1.0},
+                "Y",
+                100,
+                adjustment_set={"U"},
+                adjustment_values={"U": float("nan")},
+            )
+
+    def test_a_bool_adjustment_value_is_refused(self) -> None:
+        engine = self._confounded()
+        with pytest.raises(ValueError, match="must be a number"):
+            engine.infer_counterfactual(
+                {},
+                {"X": 1.0},
+                "Y",
+                100,
+                adjustment_set={"U"},
+                adjustment_values={"U": True},  # type: ignore[dict-item]
+            )
+
+    def test_a_blessed_value_still_moves_the_posterior(self) -> None:
+        engine = self._confounded()
+        without = engine.infer_counterfactual({}, {"X": 1.0}, "Y", 200, adjustment_set={"U"})
+        with_value = engine.infer_counterfactual(
+            {}, {"X": 1.0}, "Y", 200, adjustment_set={"U"}, adjustment_values={"U": 1.0}
+        )
+        assert with_value.verdict is CounterfactualVerdict.ESTIMATED
+        assert with_value.mu_y != pytest.approx(without.mu_y)

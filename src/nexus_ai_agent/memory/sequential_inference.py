@@ -154,14 +154,23 @@ class EProcess:
         raw = gap / max(variance + gap * gap, 0.25)
         return self.clip_lambda(raw)
 
-    def update(self, x: float, lam: float | None = None) -> float:
-        """Multiply in one factor ``1 + lam (x - mu0)`` and return ``E_t``."""
+    def update(self, x: float) -> float:
+        """Multiply in one factor ``1 + lam_t (x - mu0)`` and return ``E_t``.
+
+        ``lam_t`` is always :meth:`predictable_lambda` -- computed from the
+        *past* observations, before ``x`` is folded in.  No caller-supplied
+        fraction is accepted: the class cannot verify that an externally
+        computed fraction never saw ``X_t``, and a fraction that did voids the
+        Type-I guarantee the whole object exists to provide.  A betting strategy
+        belongs in a subclass overriding :meth:`predictable_lambda`, which is
+        also called before the current sample is recorded.
+        """
         if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(float(x)):
             raise ValueError("x must be finite")
         value = float(x)
         if value < 0.0 or value > 1.0:
             raise ValueError("x must be in [0, 1]")
-        fraction = self.predictable_lambda() if lam is None else self.clip_lambda(lam)
+        fraction = self.predictable_lambda()
         factor = 1.0 + fraction * (value - self._mu0)
         # Clipping guarantees this; keeping the assertion documents the invariant
         # that makes the Ville argument valid.
