@@ -9,6 +9,9 @@
     "color.adjust_exposure",
     "color.auto_balance",
     "color.match_shot",
+    "color.white_balance",
+    "color.hdr_tonemap",
+    "color.deband_denoise",
     "delivery.make_proxy_480p",
     "delivery.export_otio",
     "delivery.render_master_4k"

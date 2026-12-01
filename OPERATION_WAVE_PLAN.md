@@ -25,15 +25,11 @@ start before its infrastructure prerequisite exists (a model lane, a pack
 manifest). Such an operation stays in the wave it is *blocked for* with the
 blocker named — it is never quietly moved earlier by a documentation edit.
 
-## NOW (3 operations)
+## NOW (0 operations)
 
 **NOW** — no model required, the pack already ships, and no missing operation blocks it: only the operation itself (spec → handler → verifier) is missing. Lowest risk: existing pack substrate, existing lane, existing test conventions.
 
-| operation | pack | dependency | lane | test requirement | locality | security | complexity | prerequisites |
-|---|---|---|---|---|---|---|---|---|
-| `color.deband_denoise` | nexus.color.delivery | operation_registration | pure reducer / typed domain handler | `tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py` | LOCAL_ONLY | permission level B per catalogue | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; |
-| `color.hdr_tonemap` | nexus.color.delivery | operation_registration | master (FFmpeg/native) | `tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py` | LOCAL_ONLY | permission level B per catalogue | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; |
-| `color.white_balance` | nexus.color.delivery | operation_registration | pure reducer / typed domain handler | `tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py` | LOCAL_ONLY | permission level B per catalogue | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; |
+_No operation currently computes into this wave._
 
 ## NEXT (4 operations)
 

@@ -119,6 +119,10 @@ PACK_TEST_TARGETS: Mapping[str, tuple[str, ...]] = {
         "tests/unit/test_delivery_signing.py",
         "tests/unit/test_temporal_adversarial.py",
         "tests/architecture/test_delivery_pack_boundary.py",
+        # NOW-wave colour closure: the three catalogue rows the pack took on
+        # (white_balance / hdr_tonemap / deband_denoise) are registered here, so
+        # their contract suite is delivery-pack evidence.
+        "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
     ),
     "edit": (
         "tests/unit/test_edit_pack.py",
@@ -195,6 +199,11 @@ SUBSTRATE_TEST_TARGETS: tuple[str, ...] = (
     "tests/architecture/test_pack_activation_completeness.py",
     "tests/architecture/test_pack_manifest_is_data_only.py",
     "tests/architecture/test_nagar_studio_isolation.py",
+    # NOW-wave colour closure (W3): the three design-only colour operations are
+    # executable on real PNG bytes, and this suite is their pack evidence.  It
+    # lives under the core substrate (files directly under ``creative/packs/``),
+    # so it is measured here rather than against a pack directory.
+    "tests/unit/creative/packs/test_color_now_wave.py",
 )
 
 #: The canonical target set: substrate first, then each pack in name order.

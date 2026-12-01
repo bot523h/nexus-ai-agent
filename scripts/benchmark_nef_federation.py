@@ -238,9 +238,9 @@ def _workload_golden_v1(root: Path) -> dict[str, object]:
     keyring = _keyring()
     result = run_golden_media_pipeline_v1(
         workspace_root=root / "v1",
-        keyring=keyring,
+        keyring=keyring,  # type: ignore[arg-type]
         approver=lambda dag: mint_approval_token(
-            keyring,
+            keyring,  # type: ignore[arg-type]
             project_id="project-return-protocol",
             base_revision_id="rev-0001",
             dag_digest=dag.dag_digest,
@@ -258,9 +258,9 @@ def _workload_cinematic_v2(root: Path) -> dict[str, object]:
     keyring = _keyring()
     result = run_cinematic_production_pipeline_v2(
         workspace_root=root / "v2",
-        keyring=keyring,
+        keyring=keyring,  # type: ignore[arg-type]
         approver=lambda dag: mint_approval_token(
-            keyring,
+            keyring,  # type: ignore[arg-type]
             project_id="project-return-protocol",
             base_revision_id="rev-0002",
             dag_digest=dag.dag_digest,
@@ -288,11 +288,21 @@ WORKLOADS: tuple[tuple[str, str, Callable[[Path], dict[str, object]]], ...] = (
 )
 
 
-def _head_sha() -> str:
-    result = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
-    )
-    return result.stdout.strip() or "unknown"
+def _git(*args: str) -> str:
+    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _head_sha() -> tuple[str, bool]:
+    """The exact commit measured, and whether the worktree was dirty.
+
+    A bare SHA cannot distinguish a measurement of the commit from one of an
+    uncommitted edit on top of it, which is how earlier federation artifacts
+    ended up naming a revision that never existed in git.
+    """
+    sha = _git("rev-parse", "HEAD") or "unknown"
+    dirty = bool(_git("status", "--porcelain"))
+    return (f"{sha}-dirty" if dirty else sha), dirty
 
 
 def _stats(samples: list[float]) -> dict[str, float]:
@@ -314,7 +324,7 @@ def main() -> int:
         print("--trials must be >= 1")
         return 2
 
-    head = _head_sha()
+    head, dirty = _head_sha()
     print(f"NEF benchmark — HEAD {head} — N={args.trials}")
     print(
         f"{'workload':10} {'min ms':>10} {'median ms':>11} {'mean ms':>10} "
@@ -351,6 +361,7 @@ def main() -> int:
 
     report = {
         "head_sha": head,
+        "worktree_dirty": dirty,
         "trials": args.trials,
         "python": sys.version.split()[0],
         "workloads": rows,

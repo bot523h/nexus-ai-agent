@@ -7,7 +7,7 @@ nine-stage pipeline for every operation of the universe (catalogue ∪ runtime).
 Statuses: `MISSING` / `PARTIAL` (design-only or wired-unproven) / `PRESENT`
 (static fact) / `PROVEN` (backed by executable evidence).
 
-Universe: **114** operations — catalogue 70, runtime 91, overlap 47, missing 23, runtime-only 44, surface-reachable 12.
+Universe: **114** operations — catalogue 70, runtime 94, overlap 50, missing 20, runtime-only 44, surface-reachable 12.
 
 | operation | id | flag | product | contract | registry | capability | | surface | command | execution | artifact | proof | L | UX modes | pack | | locality | registrar |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -33,22 +33,22 @@ Universe: **114** operations — catalogue 70, runtime 91, overlap 47, missing 2
 | caption.highlight_words | T58 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.language.caption |
 | caption.search_transcript | T59 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.language.caption |
 | caption.style_vazirmatn | T57 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.language.caption |
-| caption.transcribe | T51 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.language.caption |
+| caption.transcribe | T51 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.language.caption |
 | caption.translate_local | T54 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.language.caption |
 | cinema.atlas_verify_media | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | cinema.chronos_verify_media | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | cinema.hyperion_verify_media | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | cinema.morpheus_verify_media | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | cinema.veritas_verify_media | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
-| color.adjust_exposure | T62 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
+| color.adjust_exposure | T62 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | color.apply_lut | T65 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | color.auto_balance | T61 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
-| color.deband_denoise | T67 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
-| color.hdr_tonemap | T66 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
+| color.deband_denoise | T67 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | PROVEN | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
+| color.hdr_tonemap | T66 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | PROVEN | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | color.match_shot | T64 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
-| color.white_balance | T63 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
-| delivery.export_otio | T70 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PARTIAL | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
-| delivery.make_proxy_480p | T68 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PARTIAL | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
+| color.white_balance | T63 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | PROVEN | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
+| delivery.export_otio | T70 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
+| delivery.make_proxy_480p | T68 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | delivery.render_master_4k | T69 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | manual | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | media.pause | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | media.play | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
@@ -107,11 +107,11 @@ Universe: **114** operations — catalogue 70, runtime 91, overlap 47, missing 2
 | scene.tonemap_hdr | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.scene.imaging |
 | scene.track_face | T26 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
 | scene.track_object | T25 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | MISSING | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
-| slideshow.compose | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
-| slideshow.render | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
-| slideshow.scan_assets | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
-| slideshow.score_images | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
-| slideshow.suggest_tone | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
+| slideshow.compose | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
+| slideshow.render | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
+| slideshow.scan_assets | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
+| slideshow.score_images | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
+| slideshow.suggest_tone | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
 | slideshow.upscale | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | LOCAL PACK | LOCAL_ONLY | nexus.slideshow.compose |
 | system.undo | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | timeline.attach_b_roll | T08 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
@@ -119,12 +119,12 @@ Universe: **114** operations — catalogue 70, runtime 91, overlap 47, missing 2
 | timeline.insert_gap | T04 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
 | timeline.mark | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | timeline.retime_to_music | T10 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
-| timeline.reverse_segment | T06 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PARTIAL | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
+| timeline.reverse_segment | T06 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
 | timeline.ripple_delete | T03 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
-| timeline.speed_ramp | T05 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
+| timeline.speed_ramp | T05 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
 | timeline.split_at_playhead | T01 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | timeline.sync_multicam | T09 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
-| timeline.trim | T02 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
+| timeline.trim | T02 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.edit.timeline |
 
 Runtime-only operations (registered, never in the catalogue) keep
 `product=MISSING` by design: they are real dispatchable code the product

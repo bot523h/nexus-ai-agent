@@ -52,10 +52,13 @@ python -m pip install \
 
 # 2. Everything else, from PyPI ONLY, under the same constraint so pip cannot
 #    replace the CPU torch with a CUDA-enabled build. --isolated again so the
-#    environment cannot add an extra index or find-links.
+#    environment cannot add an extra index or find-links. --only-binary=lxml
+#    makes pip refuse the lxml source distribution outright: a runner without
+#    libxml2/libxslt headers must fail at once, never compile C for minutes.
 python -m pip install \
   --isolated \
   --index-url https://pypi.org/simple \
+  --only-binary=lxml \
   -c "${CONSTRAINTS}" \
   -e "${EDITABLE}" "$@"
 

@@ -27,6 +27,12 @@ from nexus_ai_agent.config.settings import get_settings
 from nexus_ai_agent.core.ssrf_guard import SafeAsyncTransport, SSRFBlockError, validate_url
 from nexus_ai_agent.creative import image_post
 from nexus_ai_agent.creative.ffmpeg_executor import execute_ffmpeg_commands
+from nexus_ai_agent.creative.playground_marketplace.federation_bridge import (
+    router as marketplace_nef_bridge_router,
+)
+from nexus_ai_agent.creative.playground_marketplace.studio_api_and_l4_verifier import (
+    router as playground_marketplace_router,
+)
 from nexus_ai_agent.creative.video_director import analyze_video_with_gemini
 from nexus_ai_agent.observability.logging import get_logger
 from nexus_ai_agent.product.queue_job_read import QueueJobReadAdapter
@@ -233,6 +239,13 @@ async def require_hmac_signature(request: Request) -> None:
 app.include_router(dashboard_router)
 app.include_router(studio_router)
 app.include_router(studio_ibpc_router)
+# Wave 6: the PUBG-style appearance marketplace is a live authenticated Studio
+# surface. It is mounted behind the same bearer/session gate as the rest of
+# the Studio API (require_studio_caller: 503 unconfigured / 401 unauthenticated
+# before any validation); the NEF bridge exposes the federated readiness check
+# for the marketplace's two dependency lanes.
+app.include_router(playground_marketplace_router)
+app.include_router(marketplace_nef_bridge_router)
 # Wave 4 (PR #328): the Studio PWA shell + session routes are installed as
 # an additive surface over the existing verified read API. The shell is an
 # allow-list of literal paths; no route can reach the filesystem.

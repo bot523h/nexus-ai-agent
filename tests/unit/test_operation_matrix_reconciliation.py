@@ -2,14 +2,16 @@
 
 Mission: Agent B — Operation Truth & Wave Planning Mission.
 Verifies:
-1. Product Catalog (70) != Runtime Registry (91) != Executable Surface (9).
+1. Product Catalog (70) != Runtime Registry (94) != Executable Surface (9).
    (Registry grew 57 -> 82 when the AETHEL portrait/scene packs were composed in
    Wave 3, 82 -> 88 in Wave 6 when the six NAGAR creative engines each
-   registered one read-only ``verify_media`` capability, and 88 -> 91 when the
-   perception pack was harvested from PR #247. None of these groups is part of
-   the 70-op product catalog, so overlap (47) and the 23 catalog gaps are
-   unchanged — the registry grows, the catalogue does not.)
-2. Exactly 23 operations are missing and preserved as EvidenceClass.MISSING / L0 / NOT_IMPLEMENTED.
+   registered one read-only ``verify_media`` capability, 88 -> 91 when the
+   perception pack was harvested from PR #247, and 91 -> 94 when
+   ``color.white_balance``/``color.hdr_tonemap``/``color.deband_denoise`` landed
+   on the ``nexus.color.delivery`` pack. None of these groups is part of the
+   70-op product catalog, so the catalogue does not move; overlap is 50 and the
+   remaining gaps are 20 — the registry grows, the catalogue does not.)
+2. Exactly 20 operations are missing and preserved as EvidenceClass.MISSING / L0 / NOT_IMPLEMENTED.
 3. No fake or stub implementations exist to artificially inflate the registry.
 4. Error taxonomy and contract violations (unknown op, missing cap, schema error, duplicate op).
 5. Idempotency and revision conflict handling guards.
@@ -71,26 +73,26 @@ def test_reconciliation_numbers_invariant() -> None:
 
     # 57 pre-Wave-3 + 25 AETHEL (portrait.refine 11 + scene.imaging 14) = 82,
     # + 6 engine verifications (audio.omega + cinema.{veritas,chronos,atlas,morpheus,hyperion})
-    # = 88, + 3 perception operations (harvested from PR #247) = 91. None of the
-    # engine or perception capabilities is a product-catalog operation, so the
-    # overlap and gap counts below must NOT move.
-    assert len(runtime_ops) == 91, f"Expected 91 registered operations, got {len(runtime_ops)}"
+    # = 88, + 3 perception operations (harvested from PR #247) = 91,
+    # + 3 NOW-wave colour operations (color_now_wave, registered on the
+    # nexus.color.delivery pack because the catalogue assigns them there) = 94.
+    assert len(runtime_ops) == 94, f"Expected 94 registered operations, got {len(runtime_ops)}"
     engine_ops = {op for op in runtime_ops if op.endswith("_verify_media")}
     assert len(engine_ops) == 6, sorted(engine_ops)
 
     overlap = set(op["operation_id"] for op in catalog_ops) & runtime_ops
-    assert len(overlap) == 47, f"Expected 47 overlapping operations, got {len(overlap)}"
+    assert len(overlap) == 50, f"Expected 50 overlapping operations, got {len(overlap)}"
 
     missing = set(op["operation_id"] for op in catalog_ops) - runtime_ops
-    assert len(missing) == 23, f"Expected exactly 23 missing gaps, got {len(missing)}"
+    assert len(missing) == 20, f"Expected exactly 20 missing gaps, got {len(missing)}"
 
-    # Check categories of missing: 10 portrait, 10 scene, 3 color
+    # Check categories of missing: 10 portrait, 10 scene, 0 color
     portrait_missing = [op for op in missing if op.startswith("portrait.")]
     scene_missing = [op for op in missing if op.startswith("scene.")]
     color_missing = [op for op in missing if op.startswith("color.")]
     assert len(portrait_missing) == 10
     assert len(scene_missing) == 10
-    assert len(color_missing) == 3
+    assert len(color_missing) == 0
 
 
 def test_three_layers_are_strictly_decoupled() -> None:
@@ -109,7 +111,7 @@ def test_three_layers_are_strictly_decoupled() -> None:
     # 1. Catalog != Registry
     assert catalog_ops != runtime_ops
     assert len(catalog_ops) == 70
-    assert len(runtime_ops) == 91
+    assert len(runtime_ops) == 94
 
     # 2. Registry != Executable Surface
     assert runtime_ops != surface_ops
@@ -122,8 +124,8 @@ def test_three_layers_are_strictly_decoupled() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_no_fake_implementations_for_23_gaps() -> None:
-    """Verify that none of the 23 missing operations has been fake-registered or stubbed."""
+def test_no_fake_implementations_for_20_gaps() -> None:
+    """Verify that none of the 20 missing operations has been fake-registered or stubbed."""
     reg = build_runtime_registry()
     runtime_ops = set(reg.list_operations())
 
@@ -131,7 +133,7 @@ def test_no_fake_implementations_for_23_gaps() -> None:
         (REPO_ROOT / "RECONCILIATION.json").read_text(encoding="utf-8")
     )
     missing_gaps = set(reconciliation_data["missing_gaps"].keys())
-    assert len(missing_gaps) == 23
+    assert len(missing_gaps) == 20
 
     for gap_op in missing_gaps:
         # Must not be registered in runtime registry

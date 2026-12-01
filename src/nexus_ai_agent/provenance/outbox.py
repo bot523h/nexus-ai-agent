@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nexus_ai_agent.provenance.graph import (
     TERMINAL_STATUSES,
@@ -33,6 +33,12 @@ from nexus_ai_agent.provenance.graph import (
     node_identity,
 )
 from nexus_ai_agent.provenance.models import canonical_json, digest_of
+
+if TYPE_CHECKING:  # pragma: no cover - typing only, pruned from the import graph
+    from nexus_ai_agent.provenance.stage2b_closure import (
+        DurableProvenanceOutboxStore,
+        ReconciliationSummary,
+    )
 
 OUTBOX_EVENT_ATTEMPT_RESERVED = "ATTEMPT_RESERVED"
 OUTBOX_EVENT_ATTEMPT_SUPERSEDED = "ATTEMPT_SUPERSEDED"
@@ -505,6 +511,42 @@ class OutboxReconciler:
                     )
 
 
+# --------------------------------------------------------------------------- #
+# Stage 2-B closure bridges (task-282-slice-3)
+#
+# ``stage2b_closure`` is the *durable* outbox/reconciler pair (its own WAL store,
+# its own closed event vocabulary, replay into the one durable graph). This
+# module is the Wave-2 outbox written inside the queue's transaction. They are
+# two different mechanisms on purpose, so the bridge is explicit and lazy:
+# importing it must not drag the spine DTO or the approval key ring into a
+# process that only appends queue-side outbox rows.
+# --------------------------------------------------------------------------- #
+def open_stage2b_outbox(db_path: str | Path) -> DurableProvenanceOutboxStore:
+    """Open the durable Stage 2-B outbox store on ``db_path``."""
+    from nexus_ai_agent.provenance.stage2b_closure import DurableProvenanceOutboxStore
+
+    return DurableProvenanceOutboxStore(db_path)
+
+
+def reconcile_stage2b_outbox(
+    store: DurableProvenanceOutboxStore,
+    graph: CreativeGraph,
+    *,
+    batch_size: int = 250,
+) -> ReconciliationSummary:
+    """Replay pending Stage 2-B events into ``graph`` (idempotent, fail-closed)."""
+    from nexus_ai_agent.provenance.stage2b_closure import ProvenanceOutboxReconciler
+
+    return ProvenanceOutboxReconciler(store).reconcile_pending(graph, batch_size=batch_size)
+
+
+def verify_spine_unification(graph: CreativeGraph, *, project_id: str) -> bool:
+    """True when the spine projection and ``graph`` are a lossless round trip."""
+    from nexus_ai_agent.provenance.stage2b_closure import SpineCreativeGraphUnifier
+
+    return SpineCreativeGraphUnifier().verify_lossless_roundtrip(graph, project_id=project_id)
+
+
 __all__ = [
     "OUTBOX_EVENT_ATTEMPT_RESERVED",
     "OUTBOX_EVENT_ATTEMPT_SUPERSEDED",
@@ -520,4 +562,7 @@ __all__ = [
     "ensure_outbox_schema",
     "insert_outbox_event_tx",
     "make_outbox_id",
+    "open_stage2b_outbox",
+    "reconcile_stage2b_outbox",
+    "verify_spine_unification",
 ]

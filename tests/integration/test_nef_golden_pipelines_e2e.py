@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -58,7 +59,7 @@ def _approver(
     revision: str = "rev-0001",
     project: str = "project-return-protocol",
     bound_revision: str | None = None,
-):
+) -> Callable[[object], str]:
     def approve(dag: object) -> str:
         return mint_approval_token(
             keyring,
@@ -238,10 +239,10 @@ def test_approval_token_verification_is_pure(keyring: StaticKeyRing) -> None:
     )
     assert not verify_approval_token(
         keyring,
-        12345,
+        12345,  # type: ignore[arg-type]
         project_id="p",
         base_revision_id="r",
-        dag_digest="sha256:d",  # type: ignore[arg-type]
+        dag_digest="sha256:d",
     )
 
 

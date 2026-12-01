@@ -75,13 +75,18 @@ jobs:
       # unchanged; no test is skipped or weakened.
       - name: disk before install
         run: df -h /
+      # `cryptography` joined the list when the queue's artifact-verifier
+      # registry learned the federation job type: `default_artifact_verifiers()`
+      # imports `creative.federation.worker_adapter`, whose package `__init__`
+      # pulls the `connect` crypto stack. Without it every queue construction in
+      # these suites died at import (run 46473398782: 5 baselines red).
       - run: >-
           pip install --no-cache-dir
           "pytest>=8.0" "pytest-asyncio>=0.23"
           "pydantic>=2.7,<3" "pydantic-settings>=2.0"
           structlog httpx numpy pillow
           "sqlalchemy==2.0.54" "sqlmodel==0.0.42" "aiosqlite==0.22.1"
-          "imageio-ffmpeg>=0.5"
+          "imageio-ffmpeg>=0.5" "cryptography>=42"
       - run: pip install --no-cache-dir --no-deps -e .
       - name: disk after install
         run: df -h /

@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "ccdb95b2b1d507d0dc31f270a1222aaa51cd7535",
-    "generated_at": "2026-11-26T17:05:41Z",
+    "source_revision": "74969e074aa2a76549d4620908d69e608f863e03",
+    "generated_at": "2026-11-30T23:18:16Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -64,15 +64,14 @@
   "l4_unavailable_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
   "reconciliation": {
     "catalog_count": 70,
-    "runtime_count": 91,
-    "overlap_count": 47,
-    "missing_count": 23,
+    "runtime_count": 94,
+    "overlap_count": 50,
+    "missing_count": 20,
     "runtime_only_count": 44,
     "universe_count": 114,
     "surface_count": 12,
     "suite_executed_count": 85,
     "missing_by_category": {
-      "color": 3,
       "portrait": 10,
       "scene": 10
     },
@@ -88,9 +87,6 @@
       "timeline": 1
     },
     "missing": [
-      "color.deband_denoise",
-      "color.hdr_tonemap",
-      "color.white_balance",
       "portrait.background_blur",
       "portrait.correct_gaze",
       "portrait.detect_landmarks",
@@ -160,8 +156,8 @@
     ]
   },
   "declaration_parity": {
-    "declared_count": 91,
-    "registered_count": 91,
+    "declared_count": 94,
+    "registered_count": 94,
     "declared_not_registered": [],
     "registered_not_declared": []
   },
@@ -906,6 +902,7 @@
           "service"
         ],
         "files": [
+          "tests/unit/nagar/test_l4_golden_certification.py",
           "tests/unit/test_operation_matrix_reconciliation.py",
           "tests/unit/test_pack_manifest_verify.py",
           "tests/unit/test_pack_runtime_composition.py",
@@ -1143,6 +1140,7 @@
           "tests/integration/test_provenance_queue_recording.py",
           "tests/integration/test_studio_unified_convergence_e2e.py",
           "tests/integration/test_wave2_provenance_end_to_end.py",
+          "tests/unit/nagar/test_l4_golden_certification.py",
           "tests/unit/test_cognition_adapter.py",
           "tests/unit/test_cognition_boundary.py",
           "tests/unit/test_cognition_bus_integration.py",
@@ -1164,13 +1162,228 @@
         ]
       }
     },
-    "suite_referenced_only": [],
+    "suite_referenced_only": [
+      "color.deband_denoise",
+      "color.hdr_tonemap",
+      "color.white_balance"
+    ],
     "recorded_registry": {
       "path": "docs/audits/OPERATION_PROOF_REGISTRY.json",
       "schema": "nagar.operation_proof_registry.v1",
       "present": true,
-      "count": 0,
-      "entries": []
+      "count": 30,
+      "entries": [
+        {
+          "operation_id": "caption.transcribe",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:34Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "caption.transcribe",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:34Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.adjust_exposure",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.adjust_exposure",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.deband_denoise",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.deband_denoise",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.hdr_tonemap",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.hdr_tonemap",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.white_balance",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "color.white_balance",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "delivery.export_otio",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "delivery.export_otio",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "delivery.make_proxy_480p",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "delivery.make_proxy_480p",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.compose",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.compose",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.render",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.render",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.scan_assets",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.scan_assets",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.score_images",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.score_images",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.suggest_tone",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "slideshow.suggest_tone",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:35Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "timeline.reverse_segment",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "timeline.reverse_segment",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "timeline.speed_ramp",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "timeline.speed_ramp",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "timeline.trim",
+          "kind": "runtime_execution",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        },
+        {
+          "operation_id": "timeline.trim",
+          "kind": "artifact_evidence",
+          "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+          "recorded_at": "2026-11-30T16:43:36Z",
+          "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+        }
+      ]
     },
     "gate4_evidence": {
       "path": "docs/audits/GATE4_TRUTH_MATRIX.json",
@@ -1336,78 +1549,6 @@
     }
   ],
   "missing_set": [
-    {
-      "operation_id": "color.deband_denoise",
-      "category": "color",
-      "pack_id": "nexus.color.delivery",
-      "capability": "nexus.color.delivery",
-      "t_id": "T67",
-      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
-      "dependency": "operation_registration",
-      "engine_evidence": "temporal filter",
-      "io_evidence": "`ClipRef + quality_profile` → `DerivedAsset`",
-      "execution_lane": "pure reducer / typed domain handler",
-      "test_requirement": "tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py",
-      "pack_requirement": "nexus.color.delivery",
-      "pack_ships_today": true,
-      "locality": "LOCAL_ONLY",
-      "security": "permission level B per catalogue",
-      "permission_level": "B",
-      "complexity": "reducer or filtergraph-level (no model)",
-      "depends_on": [],
-      "needed_by": [],
-      "in_degree": 0,
-      "out_degree": 0,
-      "wave": "NOW"
-    },
-    {
-      "operation_id": "color.hdr_tonemap",
-      "category": "color",
-      "pack_id": "nexus.color.delivery",
-      "capability": "nexus.color.delivery",
-      "t_id": "T66",
-      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
-      "dependency": "operation_registration",
-      "engine_evidence": "native/GPU",
-      "io_evidence": "`ClipRef + HDRProfile + target_space` → `ColorLayerRef`",
-      "execution_lane": "master (FFmpeg/native)",
-      "test_requirement": "tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py",
-      "pack_requirement": "nexus.color.delivery",
-      "pack_ships_today": true,
-      "locality": "LOCAL_ONLY",
-      "security": "permission level B per catalogue",
-      "permission_level": "B",
-      "complexity": "reducer or filtergraph-level (no model)",
-      "depends_on": [],
-      "needed_by": [],
-      "in_degree": 0,
-      "out_degree": 0,
-      "wave": "NOW"
-    },
-    {
-      "operation_id": "color.white_balance",
-      "category": "color",
-      "pack_id": "nexus.color.delivery",
-      "capability": "nexus.color.delivery",
-      "t_id": "T63",
-      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
-      "dependency": "operation_registration",
-      "engine_evidence": "shader",
-      "io_evidence": "`ClipRef + TempTintCurve` → `ColorLayerRef`",
-      "execution_lane": "pure reducer / typed domain handler",
-      "test_requirement": "tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py",
-      "pack_requirement": "nexus.color.delivery",
-      "pack_ships_today": true,
-      "locality": "LOCAL_ONLY",
-      "security": "permission level B per catalogue",
-      "permission_level": "B",
-      "complexity": "reducer or filtergraph-level (no model)",
-      "depends_on": [],
-      "needed_by": [],
-      "in_degree": 0,
-      "out_degree": 0,
-      "wave": "NOW"
-    },
     {
       "operation_id": "portrait.background_blur",
       "category": "portrait",
@@ -3187,7 +3328,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -3203,9 +3344,22 @@
           "tests/unit/test_caption_pack.py",
           "tests/unit/test_job_lifecycle.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:34Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:34Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
         "surface_entrypoint": "/caption transcribe",
@@ -3546,7 +3700,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -3567,9 +3721,22 @@
           "tests/unit/test_delivery_signing.py",
           "tests/unit/test_studio_integration_contracts.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
         "surface_entrypoint": "/grade exposure",
@@ -3710,39 +3877,59 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PARTIAL",
-        "registry": "MISSING",
-        "capability": "MISSING",
+        "contract": "PRESENT",
+        "registry": "PRESENT",
+        "capability": "PRESENT",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
-        "artifact": "MISSING",
-        "proof": "MISSING"
+        "artifact": "PROVEN",
+        "proof": "PROVEN"
       },
       "maturity": {
-        "level": 0,
-        "token": "L0",
-        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
+        "level": 1,
+        "token": "L1",
+        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
       },
       "evidence": {
         "suite_execution_kinds": [],
-        "suite_reference_files": [],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "suite_reference_files": [
+          "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
+          "tests/unit/nagar/test_l4_golden_certification.py",
+          "tests/unit/nagar/test_l4_proof_engine.py"
+        ],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "materialized_file",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
+        "input_model": "nexus_ai_agent.creative.packs.delivery.models.DebandDenoiseInput",
+        "handler": "_deband_denoise",
+        "permission_level": "B"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:474",
-        "registered_in": null,
+        "registered_in": "build_runtime_registry()",
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "NOT_AVAILABLE"
+      "registrar_pack": "nexus.color.delivery"
     },
     {
       "operation_id": "color.hdr_tonemap",
@@ -3757,39 +3944,58 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PARTIAL",
-        "registry": "MISSING",
-        "capability": "MISSING",
+        "contract": "PRESENT",
+        "registry": "PRESENT",
+        "capability": "PRESENT",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
-        "artifact": "MISSING",
-        "proof": "MISSING"
+        "artifact": "PROVEN",
+        "proof": "PROVEN"
       },
       "maturity": {
-        "level": 0,
-        "token": "L0",
-        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
+        "level": 1,
+        "token": "L1",
+        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
       },
       "evidence": {
         "suite_execution_kinds": [],
-        "suite_reference_files": [],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "suite_reference_files": [
+          "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
+          "tests/unit/nagar/test_l4_golden_certification.py"
+        ],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
+        "input_model": "nexus_ai_agent.creative.packs.delivery.models.HdrTonemapInput",
+        "handler": "_hdr_tonemap",
+        "permission_level": "B"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:473",
-        "registered_in": null,
+        "registered_in": "build_runtime_registry()",
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "NOT_AVAILABLE"
+      "registrar_pack": "nexus.color.delivery"
     },
     {
       "operation_id": "color.match_shot",
@@ -3859,39 +4065,58 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PARTIAL",
-        "registry": "MISSING",
-        "capability": "MISSING",
+        "contract": "PRESENT",
+        "registry": "PRESENT",
+        "capability": "PRESENT",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
-        "artifact": "MISSING",
-        "proof": "MISSING"
+        "artifact": "PROVEN",
+        "proof": "PROVEN"
       },
       "maturity": {
-        "level": 0,
-        "token": "L0",
-        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
+        "level": 1,
+        "token": "L1",
+        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
       },
       "evidence": {
         "suite_execution_kinds": [],
-        "suite_reference_files": [],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "suite_reference_files": [
+          "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
+          "tests/unit/nagar/test_l4_golden_certification.py"
+        ],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
+        "input_model": "nexus_ai_agent.creative.packs.delivery.models.WhiteBalanceInput",
+        "handler": "_white_balance",
+        "permission_level": "B"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:470",
-        "registered_in": null,
+        "registered_in": "build_runtime_registry()",
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "NOT_AVAILABLE"
+      "registrar_pack": "nexus.color.delivery"
     },
     {
       "operation_id": "delivery.export_otio",
@@ -3912,7 +4137,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PARTIAL",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -3929,9 +4154,22 @@
           "tests/unit/test_job_lifecycle.py",
           "tests/unit/test_temporal_adversarial.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "materialized_file",
         "surface_entrypoint": "/grade otio",
@@ -3968,7 +4206,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PARTIAL",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -3985,9 +4223,22 @@
           "tests/unit/test_delivery_pack.py",
           "tests/unit/test_delivery_signing.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "materialized_file",
         "surface_entrypoint": "/grade proxy",
@@ -7063,7 +7314,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -7077,6 +7328,7 @@
           "service"
         ],
         "suite_reference_files": [
+          "tests/unit/nagar/test_l4_golden_certification.py",
           "tests/unit/test_operation_matrix_reconciliation.py",
           "tests/unit/test_pack_manifest_verify.py",
           "tests/unit/test_pack_runtime_composition.py",
@@ -7086,9 +7338,22 @@
           "tests/unit/test_slideshow_pack.py",
           "tests/unit/test_slideshow_render.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "unspecified",
         "surface_entrypoint": "/slideshow",
@@ -7125,7 +7390,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -7145,9 +7410,22 @@
           "tests/unit/test_slideshow_pack.py",
           "tests/unit/test_slideshow_render.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "unspecified",
         "surface_entrypoint": "/slideshow",
@@ -7184,7 +7462,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -7206,9 +7484,22 @@
           "tests/unit/test_slideshow_upscale.py",
           "tests/unit/test_studio_integration_contracts.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "unspecified",
         "surface_entrypoint": "/slideshow",
@@ -7245,7 +7536,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -7264,9 +7555,22 @@
           "tests/unit/test_slideshow_pack.py",
           "tests/unit/test_slideshow_render.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "unspecified",
         "surface_entrypoint": "/slideshow",
@@ -7303,7 +7607,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -7323,9 +7627,22 @@
           "tests/unit/test_slideshow_pack.py",
           "tests/unit/test_slideshow_render.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:35Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "unspecified",
         "surface_entrypoint": "/slideshow",
@@ -7781,7 +8098,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PARTIAL",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -7800,9 +8117,22 @@
           "tests/unit/test_nagar_cognition_queue_handoff.py",
           "tests/unit/test_opgap_wave5.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "materialized_file",
         "surface_entrypoint": "/edit reverse",
@@ -7895,7 +8225,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -7914,9 +8244,22 @@
           "tests/unit/test_nagar_cognition_queue_handoff.py",
           "tests/unit/test_opgap_wave5.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
         "surface_entrypoint": "/edit speed",
@@ -8072,7 +8415,7 @@
         "surface": "PRESENT",
         "command": "PRESENT",
         "execution": "PROVEN",
-        "artifact": "PRESENT",
+        "artifact": "PROVEN",
         "proof": "PROVEN"
       },
       "maturity": {
@@ -8096,6 +8439,7 @@
           "tests/integration/test_provenance_queue_recording.py",
           "tests/integration/test_studio_unified_convergence_e2e.py",
           "tests/integration/test_wave2_provenance_end_to_end.py",
+          "tests/unit/nagar/test_l4_golden_certification.py",
           "tests/unit/test_cognition_adapter.py",
           "tests/unit/test_cognition_boundary.py",
           "tests/unit/test_cognition_bus_integration.py",
@@ -8115,9 +8459,22 @@
           "tests/unit/test_nagar_intent_cli.py",
           "tests/unit/test_opgap_wave5.py"
         ],
-        "recorded_execution_proof": false,
-        "recorded_artifact_proof": false,
-        "recorded_proofs": [],
+        "recorded_execution_proof": true,
+        "recorded_artifact_proof": true,
+        "recorded_proofs": [
+          {
+            "kind": "artifact_evidence",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          },
+          {
+            "kind": "runtime_execution",
+            "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)",
+            "recorded_at": "2026-11-30T16:43:36Z",
+            "source_revision": "e7ef961222c609419d89f29429ff977d8900d308"
+          }
+        ],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
         "surface_entrypoint": "/edit trim",

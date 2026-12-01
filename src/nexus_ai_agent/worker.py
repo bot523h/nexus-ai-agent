@@ -29,6 +29,9 @@ def default_job_handlers() -> dict[str, JobHandler]:
     Composition roots register the full map so a resumed job always finds
     its handler, regardless of which process drains the queue.
     """
+    from nexus_ai_agent.creative.federation.worker_adapter import (
+        federation_golden_pipeline_job,
+    )
     from nexus_ai_agent.creative.render_jobs import creative_render_job
     from nexus_ai_agent.creative.slideshow.worker_adapter import slideshow_render_job
     from nexus_ai_agent.creative.storyboard_jobs import storyboard_render_job
@@ -44,6 +47,10 @@ def default_job_handlers() -> dict[str, JobHandler]:
         # task-166 (P0-B): one-shot /edit, /caption, /grade through the same
         # canonical chain (registry → CommandBus → lane → measured artifact).
         "creative_render": creative_render_job,
+        # The NEF golden pipeline as a queued job. The adapter keeps the heavy
+        # federation import inside the handler body, so a minimal-dependency
+        # drain process still imports this module cheaply.
+        "creative.federation.golden_pipeline": federation_golden_pipeline_job,
     }
 
 

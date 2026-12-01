@@ -5,5 +5,3816 @@
     "python -m nexus_ai_agent.nagar --check (verification only; does not append)",
     "CI execution harnesses that run a real operation and verify its artifact"
   ],
-  "proofs": []
+  "proofs": [
+    {
+      "operation_id": "caption.transcribe",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:34Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-caption.transcribe",
+        "attempt_id": "attempt-caption.transcribe",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/caption.transcribe.srt",
+        "sha256": "sha256:723a4f35b04c272a7813926e667a0f144cdfe053f0db2259b0e541d3c60b84c6",
+        "size_bytes": 146,
+        "artifact_kind": "SUBTITLE_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "cue_alignment_error_s"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:20ac338ef6b9663c0194f0433a033a73f16c12102bcee41932ef1cde9654aabd",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:115d92d84b07989728d5c6402a51a73d69147ff7841cf901798afd21c765b139",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6cc3afa1c35c1487fdbd82f97ab085e875c1a76c97de5d5ab693034c2596ee91",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d691fcc4353053c49b6aa81b45d3fe48ae4b954d01add9dfd764e644ba043be2",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:67e89e43f989988d5450a8a0218f851e954ab7e16d908ce10ea9b19839a4138e",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:09731f543640cb04ef16b8bb7a305d517b39a63c12ddfdada4ecd232f36c177f",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c05be7ef5d4ac706613ca8e07cef5b99cace038b4f7b86cda77f7c7b4f84f05d",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:84d36916ef3120f27ddc3c3f940884d67019b4f6004f912d1d17f49034fd9dc7",
+          "notes": "quality metric cue_alignment_error_s state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e722c4594775c23bb3bdca334c53021440b6e3a5776aa5e8639c60b5af15ecf2",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:da354a16076fe2ee0fcabe3fa1a986039225a1cb73882601c69401447de7f365",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:a6a4c76dd93987eb71aca83985d19114faa40a2f8676d930a638141c2e77687f",
+      "provenance_node_id": "ARTIFACT:sha256:ecfe4e104697abc17ab5d824240c98ac89526b826f9f4b3f63bf9b65355503f9",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:723a4f35b04c272a7813926e667a0f144cdfe053f0db2259b0e541d3c60b84c6",
+        "artifact_kind": "SUBTITLE_FILE",
+        "engine_id": "srt-writer",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 146,
+        "processing_duration_ms": 12.401709998812294,
+        "cpu_time_ms": 9.545365000000029,
+        "peak_ram_bytes": 4194450,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "cue_alignment_error_s",
+        "quality_metric_value": 0.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 0.001,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:3dc02f086263184cfedf142f269b06458646f5ae8e3e14fb9c503becebd9e020",
+      "proof_digest": "sha256:969451a627b503b0bffef2dff63037ca1ccaaa7003ccf851ce7fea21a4b659df",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "caption.transcribe",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:34Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-caption.transcribe",
+        "attempt_id": "attempt-caption.transcribe",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/caption.transcribe.srt",
+        "sha256": "sha256:723a4f35b04c272a7813926e667a0f144cdfe053f0db2259b0e541d3c60b84c6",
+        "size_bytes": 146,
+        "artifact_kind": "SUBTITLE_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "cue_alignment_error_s"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:20ac338ef6b9663c0194f0433a033a73f16c12102bcee41932ef1cde9654aabd",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:115d92d84b07989728d5c6402a51a73d69147ff7841cf901798afd21c765b139",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6cc3afa1c35c1487fdbd82f97ab085e875c1a76c97de5d5ab693034c2596ee91",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d691fcc4353053c49b6aa81b45d3fe48ae4b954d01add9dfd764e644ba043be2",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:67e89e43f989988d5450a8a0218f851e954ab7e16d908ce10ea9b19839a4138e",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:09731f543640cb04ef16b8bb7a305d517b39a63c12ddfdada4ecd232f36c177f",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c05be7ef5d4ac706613ca8e07cef5b99cace038b4f7b86cda77f7c7b4f84f05d",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:84d36916ef3120f27ddc3c3f940884d67019b4f6004f912d1d17f49034fd9dc7",
+          "notes": "quality metric cue_alignment_error_s state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e722c4594775c23bb3bdca334c53021440b6e3a5776aa5e8639c60b5af15ecf2",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:da354a16076fe2ee0fcabe3fa1a986039225a1cb73882601c69401447de7f365",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:a6a4c76dd93987eb71aca83985d19114faa40a2f8676d930a638141c2e77687f",
+      "provenance_node_id": "ARTIFACT:sha256:ecfe4e104697abc17ab5d824240c98ac89526b826f9f4b3f63bf9b65355503f9",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:723a4f35b04c272a7813926e667a0f144cdfe053f0db2259b0e541d3c60b84c6",
+        "artifact_kind": "SUBTITLE_FILE",
+        "engine_id": "srt-writer",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 146,
+        "processing_duration_ms": 12.401709998812294,
+        "cpu_time_ms": 9.545365000000029,
+        "peak_ram_bytes": 4194450,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "cue_alignment_error_s",
+        "quality_metric_value": 0.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 0.001,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:3dc02f086263184cfedf142f269b06458646f5ae8e3e14fb9c503becebd9e020",
+      "proof_digest": "sha256:969451a627b503b0bffef2dff63037ca1ccaaa7003ccf851ce7fea21a4b659df",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.adjust_exposure",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.adjust_exposure",
+        "attempt_id": "attempt-color.adjust_exposure",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.adjust_exposure.png",
+        "sha256": "sha256:f70facb3f1fda03dec2f3630e078a58e7e797d2063df02732e0b0895bfa9943a",
+        "size_bytes": 762,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "response_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0f3437714caff41590168b09b0287ecbde94e56e802fc97c43c2f9bac810885e",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6710ff1d80a23d0033e641dbcea457e0299a7dc49af7d406589b7e83b9e930ea",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fef6b9503ec9b5758c1c74925fea3f669c9afb589ac42ec796d2bdf286c8e323",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3c7922b6119ce762a63c2830cb2a392b0d8360f99a4af894a000a286bec48552",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c975f5433f0f285121accef450825f375d84de68f0e8c4c99d7122dc1c2eeff9",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c79e4870923dee087488c4188f64129fb2ab252a60e51249ddca3a5e99e3483f",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:72104031e10cf17f2368e2a14a0cea6f68ea72abdb6b5b800831cfe409c85725",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1b8a3f3b331a24c401418b7a08580719e6fbe9ccbd65125777d0a8d763373264",
+          "notes": "quality metric response_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0dea852cc17e16ff40552d13181659993aa5bf0612b99f342872a1672248711f",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2788ed1b1601ad10b96f85c690e1ba1dd53e8646f09a56a5d8ad5259d4c793e7",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:f65c9bb2b00e5fc2971f451b6f6160ddfe0e9b1fd89a4b0ef14c22567391e1ce",
+      "provenance_node_id": "ARTIFACT:sha256:9f9f8d37c266f1aecf0eeeaf868d93cfd92bac43ce95aeb68057c98c75e305e3",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:f70facb3f1fda03dec2f3630e078a58e7e797d2063df02732e0b0895bfa9943a",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "exposure-ev",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 762,
+        "processing_duration_ms": 12.720179998723324,
+        "cpu_time_ms": 9.92329599999997,
+        "peak_ram_bytes": 4195066,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "response_ratio",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.001,
+        "quality_threshold": 0.99,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:e500988d608cf6469cce9f90aa76f0055c9265d3191cef2aac90f7da3ebb1226",
+      "proof_digest": "sha256:3c056a9b03dccc5f2cce8e3b3f97714dc116b47f50d4e0d09dfcb3536a10b55f",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.adjust_exposure",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.adjust_exposure",
+        "attempt_id": "attempt-color.adjust_exposure",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.adjust_exposure.png",
+        "sha256": "sha256:f70facb3f1fda03dec2f3630e078a58e7e797d2063df02732e0b0895bfa9943a",
+        "size_bytes": 762,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "response_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0f3437714caff41590168b09b0287ecbde94e56e802fc97c43c2f9bac810885e",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6710ff1d80a23d0033e641dbcea457e0299a7dc49af7d406589b7e83b9e930ea",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fef6b9503ec9b5758c1c74925fea3f669c9afb589ac42ec796d2bdf286c8e323",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3c7922b6119ce762a63c2830cb2a392b0d8360f99a4af894a000a286bec48552",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c975f5433f0f285121accef450825f375d84de68f0e8c4c99d7122dc1c2eeff9",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c79e4870923dee087488c4188f64129fb2ab252a60e51249ddca3a5e99e3483f",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:72104031e10cf17f2368e2a14a0cea6f68ea72abdb6b5b800831cfe409c85725",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1b8a3f3b331a24c401418b7a08580719e6fbe9ccbd65125777d0a8d763373264",
+          "notes": "quality metric response_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0dea852cc17e16ff40552d13181659993aa5bf0612b99f342872a1672248711f",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2788ed1b1601ad10b96f85c690e1ba1dd53e8646f09a56a5d8ad5259d4c793e7",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:f65c9bb2b00e5fc2971f451b6f6160ddfe0e9b1fd89a4b0ef14c22567391e1ce",
+      "provenance_node_id": "ARTIFACT:sha256:9f9f8d37c266f1aecf0eeeaf868d93cfd92bac43ce95aeb68057c98c75e305e3",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:f70facb3f1fda03dec2f3630e078a58e7e797d2063df02732e0b0895bfa9943a",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "exposure-ev",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 762,
+        "processing_duration_ms": 12.720179998723324,
+        "cpu_time_ms": 9.92329599999997,
+        "peak_ram_bytes": 4195066,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "response_ratio",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.001,
+        "quality_threshold": 0.99,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:e500988d608cf6469cce9f90aa76f0055c9265d3191cef2aac90f7da3ebb1226",
+      "proof_digest": "sha256:3c056a9b03dccc5f2cce8e3b3f97714dc116b47f50d4e0d09dfcb3536a10b55f",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.deband_denoise",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.deband_denoise",
+        "attempt_id": "attempt-color.deband_denoise",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.deband_denoise.png",
+        "sha256": "sha256:81119453a0f5370c3d010be3be9a39da0c08b7efd83198f87f4e58619faae5b1",
+        "size_bytes": 1062,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "psnr_db"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c5c03452bfb3fb4f3ae9e4648d00ab8b2d3bb936a5b5ace03c1bfc05b0f55aae",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9e973845add347a5cc2535efdde53d76780b0a33679764c40eac8ae24badddb2",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0a239bd6fca0bff6aeed5d08fcfdbb249f6f9e0d7f30c03068fffd78d4f19d4e",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8676577238ec76cc2c9f77fedf07bf92f6b7c53c025925524fe8dbb4d8b3007b",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d99b1b422e10ae224b0686576b8aa118960b1a09a0a0bb340e90947201cb1af9",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0dc47a8f815f471fa45a8f97a7c190fe29cc754195eda072f1333bd01f69cd41",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4b40d6d424a4365ae34c650d971c1c1562647b117b8f8f87be1d82846fb919a4",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:df1d98edce2c16a97658ea1dbdec1889a9c249b3e047f9534fe85bb6aca08469",
+          "notes": "quality metric psnr_db state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a087ce5087877772f042282cff9ab5c6eccbf27b8c392c6caf2b05b3a16219b3",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dc5171e798505d92a38ff0665cc72882ea45cb9c0a66b99cb5aa3d0080f313e4",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:fac59e2be52cbd9c570c688b4b82807a8593787cdb308d2024929e85d998a86b",
+      "provenance_node_id": "ARTIFACT:sha256:e43e125f2bacfe20d48859bdbd5b8c1240787198ba8706eafe8e6c538c1f571f",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:81119453a0f5370c3d010be3be9a39da0c08b7efd83198f87f4e58619faae5b1",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "bilateral-tpdf-bayer",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 1062,
+        "processing_duration_ms": 17.13378899876261,
+        "cpu_time_ms": 15.374961999999881,
+        "peak_ram_bytes": 4195366,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "psnr_db",
+        "quality_metric_value": 41.61359756776501,
+        "gum_expanded_uncertainty": 0.75,
+        "quality_threshold": 20.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:bd36ded79271a2eb9ca478548f6da50de52464a6f9f48ce1a98de995cc8975f5",
+      "proof_digest": "sha256:e6b65f604f9ecd8a7af537fcb5e408720470ad978246b8f216c16c471b48e1d8",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.deband_denoise",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.deband_denoise",
+        "attempt_id": "attempt-color.deband_denoise",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.deband_denoise.png",
+        "sha256": "sha256:81119453a0f5370c3d010be3be9a39da0c08b7efd83198f87f4e58619faae5b1",
+        "size_bytes": 1062,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "psnr_db"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c5c03452bfb3fb4f3ae9e4648d00ab8b2d3bb936a5b5ace03c1bfc05b0f55aae",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9e973845add347a5cc2535efdde53d76780b0a33679764c40eac8ae24badddb2",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0a239bd6fca0bff6aeed5d08fcfdbb249f6f9e0d7f30c03068fffd78d4f19d4e",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8676577238ec76cc2c9f77fedf07bf92f6b7c53c025925524fe8dbb4d8b3007b",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d99b1b422e10ae224b0686576b8aa118960b1a09a0a0bb340e90947201cb1af9",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0dc47a8f815f471fa45a8f97a7c190fe29cc754195eda072f1333bd01f69cd41",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4b40d6d424a4365ae34c650d971c1c1562647b117b8f8f87be1d82846fb919a4",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:df1d98edce2c16a97658ea1dbdec1889a9c249b3e047f9534fe85bb6aca08469",
+          "notes": "quality metric psnr_db state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a087ce5087877772f042282cff9ab5c6eccbf27b8c392c6caf2b05b3a16219b3",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dc5171e798505d92a38ff0665cc72882ea45cb9c0a66b99cb5aa3d0080f313e4",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:fac59e2be52cbd9c570c688b4b82807a8593787cdb308d2024929e85d998a86b",
+      "provenance_node_id": "ARTIFACT:sha256:e43e125f2bacfe20d48859bdbd5b8c1240787198ba8706eafe8e6c538c1f571f",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:81119453a0f5370c3d010be3be9a39da0c08b7efd83198f87f4e58619faae5b1",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "bilateral-tpdf-bayer",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 1062,
+        "processing_duration_ms": 17.13378899876261,
+        "cpu_time_ms": 15.374961999999881,
+        "peak_ram_bytes": 4195366,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "psnr_db",
+        "quality_metric_value": 41.61359756776501,
+        "gum_expanded_uncertainty": 0.75,
+        "quality_threshold": 20.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:bd36ded79271a2eb9ca478548f6da50de52464a6f9f48ce1a98de995cc8975f5",
+      "proof_digest": "sha256:e6b65f604f9ecd8a7af537fcb5e408720470ad978246b8f216c16c471b48e1d8",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.hdr_tonemap",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.hdr_tonemap",
+        "attempt_id": "attempt-color.hdr_tonemap",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.hdr_tonemap.png",
+        "sha256": "sha256:09a1eb18715f483781f50c014ce38d1e37acc3f9938958b37e818278531ab30b",
+        "size_bytes": 546,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "highlight_clipping_fraction"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:29495d12906e8d77e1ffeca7116205f354de77ae828c2105201b32b53a6b82ed",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d808729ad8128cbe862f3226634964ff9bbe3894932fdf0333d7a4e29fcc45cc",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ea3f61f3dce3c5b36b61ca0ec36fceae3685a0bec601b56e3ee20412624b5650",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:94938d12117ae1029b5b1cdd56428be8ea066c30ff5b054675e7324b564f539a",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2c5ade8e6c985952383d7af459b4dc81f0259efa08464fcd50a041c645aedeec",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:57be4737684329154e5f1f141c434491a4103be39d64525e190d6c86e33ef053",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f09f06782856dc626ccb46d6bdfb70d1b0708e5c207846e3135e67ab256e1ed2",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6382a7f3c1f3b0ab302cc7a55d8e1d1672be6ef358d039fa2bd3384d4cb6e7f0",
+          "notes": "quality metric highlight_clipping_fraction state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ae7b04338a3bd68e14bb29c7313219067a4cafb2bc88891d166fa26afceacf12",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ad486ced917e3b95e4cf7c5e58b61ebe3c56ae7edbae5e82593726c27f13c8e2",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:d01d8721ed0829a955da4ca7f7bbd5ac46b5e553f39ef0be3c28ae8400965157",
+      "provenance_node_id": "ARTIFACT:sha256:44c8aed7605caf9fdb7e0c2fa89a4b6c4ce866ac1a65a0a5cf0ed4ea7d49696a",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:09a1eb18715f483781f50c014ce38d1e37acc3f9938958b37e818278531ab30b",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "bt2390-eetf",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 546,
+        "processing_duration_ms": 2.5379700018675067,
+        "cpu_time_ms": 1.3053430000000699,
+        "peak_ram_bytes": 4194850,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "highlight_clipping_fraction",
+        "quality_metric_value": 0.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 0.02,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:b05b27d741374248f545f13ffc0bdd2eeddd5608eef2074469ed4aeae90b1dc0",
+      "proof_digest": "sha256:18774cd034af8545099ffcaa09626f17b40d31e6ca2d181920808d3fc285e271",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.hdr_tonemap",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.hdr_tonemap",
+        "attempt_id": "attempt-color.hdr_tonemap",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.hdr_tonemap.png",
+        "sha256": "sha256:09a1eb18715f483781f50c014ce38d1e37acc3f9938958b37e818278531ab30b",
+        "size_bytes": 546,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "highlight_clipping_fraction"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:29495d12906e8d77e1ffeca7116205f354de77ae828c2105201b32b53a6b82ed",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d808729ad8128cbe862f3226634964ff9bbe3894932fdf0333d7a4e29fcc45cc",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ea3f61f3dce3c5b36b61ca0ec36fceae3685a0bec601b56e3ee20412624b5650",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:94938d12117ae1029b5b1cdd56428be8ea066c30ff5b054675e7324b564f539a",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2c5ade8e6c985952383d7af459b4dc81f0259efa08464fcd50a041c645aedeec",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:57be4737684329154e5f1f141c434491a4103be39d64525e190d6c86e33ef053",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f09f06782856dc626ccb46d6bdfb70d1b0708e5c207846e3135e67ab256e1ed2",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6382a7f3c1f3b0ab302cc7a55d8e1d1672be6ef358d039fa2bd3384d4cb6e7f0",
+          "notes": "quality metric highlight_clipping_fraction state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ae7b04338a3bd68e14bb29c7313219067a4cafb2bc88891d166fa26afceacf12",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ad486ced917e3b95e4cf7c5e58b61ebe3c56ae7edbae5e82593726c27f13c8e2",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:d01d8721ed0829a955da4ca7f7bbd5ac46b5e553f39ef0be3c28ae8400965157",
+      "provenance_node_id": "ARTIFACT:sha256:44c8aed7605caf9fdb7e0c2fa89a4b6c4ce866ac1a65a0a5cf0ed4ea7d49696a",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:09a1eb18715f483781f50c014ce38d1e37acc3f9938958b37e818278531ab30b",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "bt2390-eetf",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 546,
+        "processing_duration_ms": 2.5379700018675067,
+        "cpu_time_ms": 1.3053430000000699,
+        "peak_ram_bytes": 4194850,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "highlight_clipping_fraction",
+        "quality_metric_value": 0.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 0.02,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:b05b27d741374248f545f13ffc0bdd2eeddd5608eef2074469ed4aeae90b1dc0",
+      "proof_digest": "sha256:18774cd034af8545099ffcaa09626f17b40d31e6ca2d181920808d3fc285e271",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.white_balance",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.white_balance",
+        "attempt_id": "attempt-color.white_balance",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.white_balance.png",
+        "sha256": "sha256:6fc928cb33e28cd0ca0bf946e49bc77c0f03fc0a25cfc786dd797ea82da93631",
+        "size_bytes": 761,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "achromatic_residual_after"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b374134cea532b75d2b29ff428a46e01abe0b189577ab56d22429aa791e8a178",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dbe2a288456505e9bac58526efc35bd36e671549aa866f17149db84ba19382c1",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:7a5bd69cd08446a67ba9f55abfd40763590f5bc3d9096aa8abea921f2ef8d360",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:be5943038c228147abe414df5fd5827c191abe74546e64eefa6c6c9b0746da1e",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f9fcd285ee364dfa4c75d51ddeea720460abdcd98305014b8ef5354785c72343",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d5df27fe0ed016c976b8dd3e8a8bdb40c40b6cdb967c46591194885f3e763dc0",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:7f59bf446f2163ece07864431f1729cdfa7e0e3d857c5829c1bd3c4d3208873c",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:090314500013f27ab8632f6f5734068d3dab7833859a206a0145ab26fecd1929",
+          "notes": "quality metric achromatic_residual_after state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8aae4c5894f9f335997e07c0bf430fde38039da0b861c81e11e2c085be26dc40",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ef9595077148d3de6be6565fb8bef45b621cbd2ff98fe0466a679f1eb8e551e8",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:15143a8fac52a311585172375773d0d389be6c0bc01266e09bede038ecd45862",
+      "provenance_node_id": "ARTIFACT:sha256:b9a70d201561bfdc1e75b793ac9396e643eb23ce74315d6f450cad4ec9074351",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:6fc928cb33e28cd0ca0bf946e49bc77c0f03fc0a25cfc786dd797ea82da93631",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "bradford-von-kries",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 761,
+        "processing_duration_ms": 3.7332800020521972,
+        "cpu_time_ms": 2.3176359999999008,
+        "peak_ram_bytes": 4195065,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "achromatic_residual_after",
+        "quality_metric_value": 1.1102230246251565e-14,
+        "gum_expanded_uncertainty": 0.5,
+        "quality_threshold": 40.0,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:8fd6b7363dc8bfe8944b0391558213f5390b4e15f2ffaf6322721fb7c1adf81a",
+      "proof_digest": "sha256:4929538d58534c76e16dfceaf4facb9558d25f67d2302ac3095180543346f5f8",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "color.white_balance",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-color.white_balance",
+        "attempt_id": "attempt-color.white_balance",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/color.white_balance.png",
+        "sha256": "sha256:6fc928cb33e28cd0ca0bf946e49bc77c0f03fc0a25cfc786dd797ea82da93631",
+        "size_bytes": 761,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "achromatic_residual_after"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b374134cea532b75d2b29ff428a46e01abe0b189577ab56d22429aa791e8a178",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dbe2a288456505e9bac58526efc35bd36e671549aa866f17149db84ba19382c1",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:7a5bd69cd08446a67ba9f55abfd40763590f5bc3d9096aa8abea921f2ef8d360",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:be5943038c228147abe414df5fd5827c191abe74546e64eefa6c6c9b0746da1e",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f9fcd285ee364dfa4c75d51ddeea720460abdcd98305014b8ef5354785c72343",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d5df27fe0ed016c976b8dd3e8a8bdb40c40b6cdb967c46591194885f3e763dc0",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:7f59bf446f2163ece07864431f1729cdfa7e0e3d857c5829c1bd3c4d3208873c",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:090314500013f27ab8632f6f5734068d3dab7833859a206a0145ab26fecd1929",
+          "notes": "quality metric achromatic_residual_after state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8aae4c5894f9f335997e07c0bf430fde38039da0b861c81e11e2c085be26dc40",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ef9595077148d3de6be6565fb8bef45b621cbd2ff98fe0466a679f1eb8e551e8",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:15143a8fac52a311585172375773d0d389be6c0bc01266e09bede038ecd45862",
+      "provenance_node_id": "ARTIFACT:sha256:b9a70d201561bfdc1e75b793ac9396e643eb23ce74315d6f450cad4ec9074351",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:6fc928cb33e28cd0ca0bf946e49bc77c0f03fc0a25cfc786dd797ea82da93631",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "bradford-von-kries",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 761,
+        "processing_duration_ms": 3.7332800020521972,
+        "cpu_time_ms": 2.3176359999999008,
+        "peak_ram_bytes": 4195065,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "achromatic_residual_after",
+        "quality_metric_value": 1.1102230246251565e-14,
+        "gum_expanded_uncertainty": 0.5,
+        "quality_threshold": 40.0,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:8fd6b7363dc8bfe8944b0391558213f5390b4e15f2ffaf6322721fb7c1adf81a",
+      "proof_digest": "sha256:4929538d58534c76e16dfceaf4facb9558d25f67d2302ac3095180543346f5f8",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "delivery.export_otio",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-delivery.export_otio",
+        "attempt_id": "attempt-delivery.export_otio",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/delivery.export_otio.otio",
+        "sha256": "sha256:e67a8f64a8e49a8d81ff2f66a75cea7dff015a3df656d89c262b6bdde8c83f7e",
+        "size_bytes": 724,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "rational_rate_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9c962d19f32a38c815b164e5f2be46edc7129263a8df56365236d8dfa22915c9",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a1255c492c8785ff5d701073d618ec5a2c12c3f9fb1395602ac7cbfafb3f28d3",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e8c14df359dd12b0a91c6b2002bd27eddf7edbd847a1049075e0bcf9ef8c6f5d",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2475f9907e9810005cc650bfd5711333fdd8b0cc57f019fb1a90f0d5bc83094a",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:998c60a47e6a3d387f3c28ad5c5cc16d92548c86f4fe0b5cea153e58ca7e46a5",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3562b6d1dce764024334e885168a5789b4a573b89a491a7237d8422c251417d0",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:075d73aa7d94a7013435829b4a1341de2e8fa93bb7f96e15aa26b43bfd48950f",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4a435b09a059556dde2e66846bc7b67497971a48760d9ca9631d23fb5245d50a",
+          "notes": "quality metric rational_rate_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a5e57b66a0646470329477da8ec8568285dc93b9e62d3637e059a622cfefd3a1",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3b9d9584aaaf503c5e296f82f9b30027378f2564c98c8d69ec7cee54e5fc0693",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:fa4343719ba0b557102030c243d9d29da191bfaf534dfb32064ecb57421880a0",
+      "provenance_node_id": "ARTIFACT:sha256:4101e4432323436cf7119b8e120980c114e4ff03d97e2254466998f324f14171",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:e67a8f64a8e49a8d81ff2f66a75cea7dff015a3df656d89c262b6bdde8c83f7e",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "otio-v1",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 724,
+        "processing_duration_ms": 11.427279001509305,
+        "cpu_time_ms": 8.938424999999972,
+        "peak_ram_bytes": 4195028,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "rational_rate_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:510e1b15d30236668b94988514818e93929403f529581bb9a777b7b7540813ad",
+      "proof_digest": "sha256:c34502df74c6f20e64690deca67fc11f64808b5b372ac98783a1fe0ab2854f1d",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "delivery.export_otio",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-delivery.export_otio",
+        "attempt_id": "attempt-delivery.export_otio",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/delivery.export_otio.otio",
+        "sha256": "sha256:e67a8f64a8e49a8d81ff2f66a75cea7dff015a3df656d89c262b6bdde8c83f7e",
+        "size_bytes": 724,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "rational_rate_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9c962d19f32a38c815b164e5f2be46edc7129263a8df56365236d8dfa22915c9",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a1255c492c8785ff5d701073d618ec5a2c12c3f9fb1395602ac7cbfafb3f28d3",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e8c14df359dd12b0a91c6b2002bd27eddf7edbd847a1049075e0bcf9ef8c6f5d",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2475f9907e9810005cc650bfd5711333fdd8b0cc57f019fb1a90f0d5bc83094a",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:998c60a47e6a3d387f3c28ad5c5cc16d92548c86f4fe0b5cea153e58ca7e46a5",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3562b6d1dce764024334e885168a5789b4a573b89a491a7237d8422c251417d0",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:075d73aa7d94a7013435829b4a1341de2e8fa93bb7f96e15aa26b43bfd48950f",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4a435b09a059556dde2e66846bc7b67497971a48760d9ca9631d23fb5245d50a",
+          "notes": "quality metric rational_rate_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a5e57b66a0646470329477da8ec8568285dc93b9e62d3637e059a622cfefd3a1",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3b9d9584aaaf503c5e296f82f9b30027378f2564c98c8d69ec7cee54e5fc0693",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:fa4343719ba0b557102030c243d9d29da191bfaf534dfb32064ecb57421880a0",
+      "provenance_node_id": "ARTIFACT:sha256:4101e4432323436cf7119b8e120980c114e4ff03d97e2254466998f324f14171",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:e67a8f64a8e49a8d81ff2f66a75cea7dff015a3df656d89c262b6bdde8c83f7e",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "otio-v1",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 724,
+        "processing_duration_ms": 11.427279001509305,
+        "cpu_time_ms": 8.938424999999972,
+        "peak_ram_bytes": 4195028,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "rational_rate_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:510e1b15d30236668b94988514818e93929403f529581bb9a777b7b7540813ad",
+      "proof_digest": "sha256:c34502df74c6f20e64690deca67fc11f64808b5b372ac98783a1fe0ab2854f1d",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "delivery.make_proxy_480p",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-delivery.make_proxy_480p",
+        "attempt_id": "attempt-delivery.make_proxy_480p",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/delivery.make_proxy_480p.png",
+        "sha256": "sha256:528121d172d1f4bec32e9a4f15861506259214933ec889fe0036c7c2eef3cee2",
+        "size_bytes": 213,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "scale_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:7778cbfb951fb7466427bc855fd072e7076a812997fa4b4bd90ec502e83da9f5",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:558054422fa87a46497110a8af9a5dc8f4e2d9b47748eb105f3e532e2a9af1b9",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:bb69cdf9c82aadd850654f931313778be44f39173659b4c6ecf07bb8e229fa4d",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b50a017f10b5c9de21d8b2eeacb957e7a6d97caa194d07bb07d68360876f4374",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a3768e34dfeaa5e666b3efcd4ff77eb99cabd188f473e69e05d2f06c391b0005",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d251fd96df67e37afbe59fb93e659430832d519e5bc8eb9a6f1c0f3d87c51748",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a850e45224a0b1dea242441d06c75f308b97d8daa887f761f154463d14736f5b",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c549dde205d11d6e606974db0b8c43f63765dc2d0ffdf772518cdc65b98da133",
+          "notes": "quality metric scale_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dc5c3187f05b5e7b0e55ab38ace9c3029ce49bbbb025e2edbfbd953f31fe8dd0",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:63edc82f6759ecc7d79ea7d8911d9076fa59235b4a265bcb31bb8c3b5a606ca9",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:65b9d4afdbc2444da5d971b587b682bd4c56f8787a067c1e23397ac6b9548268",
+      "provenance_node_id": "ARTIFACT:sha256:a58f139f7cabb2ad1f29204829b3187cc694e0aa9efc36b0c16c7236c8e1f9e2",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:528121d172d1f4bec32e9a4f15861506259214933ec889fe0036c7c2eef3cee2",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "box-downscale",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 213,
+        "processing_duration_ms": 13.011840001126984,
+        "cpu_time_ms": 9.94570699999997,
+        "peak_ram_bytes": 4194517,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "scale_ratio",
+        "quality_metric_value": 0.3333333333333333,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 0.334,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:6a863b085491d14b2e538ce663a4aadc488d3798b922aba7ed1ecd66b546af01",
+      "proof_digest": "sha256:ac902ebc4379bc010b0958a2ad78209f0d137c72710e5fff7438d45484dcb893",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "delivery.make_proxy_480p",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-delivery.make_proxy_480p",
+        "attempt_id": "attempt-delivery.make_proxy_480p",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/delivery.make_proxy_480p.png",
+        "sha256": "sha256:528121d172d1f4bec32e9a4f15861506259214933ec889fe0036c7c2eef3cee2",
+        "size_bytes": 213,
+        "artifact_kind": "MEDIA_FILE"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "scale_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:7778cbfb951fb7466427bc855fd072e7076a812997fa4b4bd90ec502e83da9f5",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:558054422fa87a46497110a8af9a5dc8f4e2d9b47748eb105f3e532e2a9af1b9",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:bb69cdf9c82aadd850654f931313778be44f39173659b4c6ecf07bb8e229fa4d",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b50a017f10b5c9de21d8b2eeacb957e7a6d97caa194d07bb07d68360876f4374",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a3768e34dfeaa5e666b3efcd4ff77eb99cabd188f473e69e05d2f06c391b0005",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d251fd96df67e37afbe59fb93e659430832d519e5bc8eb9a6f1c0f3d87c51748",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a850e45224a0b1dea242441d06c75f308b97d8daa887f761f154463d14736f5b",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c549dde205d11d6e606974db0b8c43f63765dc2d0ffdf772518cdc65b98da133",
+          "notes": "quality metric scale_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dc5c3187f05b5e7b0e55ab38ace9c3029ce49bbbb025e2edbfbd953f31fe8dd0",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:63edc82f6759ecc7d79ea7d8911d9076fa59235b4a265bcb31bb8c3b5a606ca9",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:65b9d4afdbc2444da5d971b587b682bd4c56f8787a067c1e23397ac6b9548268",
+      "provenance_node_id": "ARTIFACT:sha256:a58f139f7cabb2ad1f29204829b3187cc694e0aa9efc36b0c16c7236c8e1f9e2",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:528121d172d1f4bec32e9a4f15861506259214933ec889fe0036c7c2eef3cee2",
+        "artifact_kind": "MEDIA_FILE",
+        "engine_id": "box-downscale",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 213,
+        "processing_duration_ms": 13.011840001126984,
+        "cpu_time_ms": 9.94570699999997,
+        "peak_ram_bytes": 4194517,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "scale_ratio",
+        "quality_metric_value": 0.3333333333333333,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 0.334,
+        "threshold_direction": "MAX",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:6a863b085491d14b2e538ce663a4aadc488d3798b922aba7ed1ecd66b546af01",
+      "proof_digest": "sha256:ac902ebc4379bc010b0958a2ad78209f0d137c72710e5fff7438d45484dcb893",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.compose",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.compose",
+        "attempt_id": "attempt-slideshow.compose",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.compose.compose.json",
+        "sha256": "sha256:434eabcc5208ed86f768f0954e0f7f0c4c9840a6cf3e5553bf58a09ccf180f4e",
+        "size_bytes": 145,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "slot_coverage"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:35961b26a60ea39d0b7283e193faf4be31599bce50054a95bee12b57a17bcd84",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:db4075451f300ccf1fedc601673685cdd654d4d3140afa30d37ed9494a029516",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e6e3c52bd04b30573d389172b1d6fc32a36fcf3ca612bf2bea7f7d06fc4c6789",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f436ee152b95d90e7dd4a6657bedc5bd838c6390dab5032ef67970fcc54c914f",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:abfedbf8c75583b300830da990b1b3920440e592c797cb4ad68c87ca64025778",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:5a2c35b8eff287c5931235812c62e17d4eadb1ac93bee3f9ed5b464ed6e6fbbf",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2ece9384c3b75a66659ff6a36c771cfcff02539d05f1ead10167407d419692b0",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9899f5ee015b3b127680c9707ea654f07c8d39b348ef93f31f076ce12856115b",
+          "notes": "quality metric slot_coverage state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:721dcbd37403d8ac33958f397d6bf4513505d87791865807558449e5f7ee2785",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3c31363989042151db42ac1a9fe250e77289b50aa2082a212c6bcf92035ecdf8",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:ea5be53c9608d05fdf0b69f561d0f4365e0ccaae459f3fa3d4953c8e9f88a3b8",
+      "provenance_node_id": "ARTIFACT:sha256:2f8207663918e270c545c8337caae7b57044a74e8d20e7edf33c4283366c6c76",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:434eabcc5208ed86f768f0954e0f7f0c4c9840a6cf3e5553bf58a09ccf180f4e",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "slideshow-compose",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 145,
+        "processing_duration_ms": 12.077759998646798,
+        "cpu_time_ms": 9.044123999999876,
+        "peak_ram_bytes": 4194449,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "slot_coverage",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:869d19c51d9bdabd5dec5e9482f8b7a4f2b469b53b5e89e7d71bfddf22938812",
+      "proof_digest": "sha256:0af269c3d16516c6a61f8b11df34a6d402978893da6aa0dd5b7d35e77db5736b",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.compose",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.compose",
+        "attempt_id": "attempt-slideshow.compose",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.compose.compose.json",
+        "sha256": "sha256:434eabcc5208ed86f768f0954e0f7f0c4c9840a6cf3e5553bf58a09ccf180f4e",
+        "size_bytes": 145,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "slot_coverage"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:35961b26a60ea39d0b7283e193faf4be31599bce50054a95bee12b57a17bcd84",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:db4075451f300ccf1fedc601673685cdd654d4d3140afa30d37ed9494a029516",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e6e3c52bd04b30573d389172b1d6fc32a36fcf3ca612bf2bea7f7d06fc4c6789",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f436ee152b95d90e7dd4a6657bedc5bd838c6390dab5032ef67970fcc54c914f",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:abfedbf8c75583b300830da990b1b3920440e592c797cb4ad68c87ca64025778",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:5a2c35b8eff287c5931235812c62e17d4eadb1ac93bee3f9ed5b464ed6e6fbbf",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2ece9384c3b75a66659ff6a36c771cfcff02539d05f1ead10167407d419692b0",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9899f5ee015b3b127680c9707ea654f07c8d39b348ef93f31f076ce12856115b",
+          "notes": "quality metric slot_coverage state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:721dcbd37403d8ac33958f397d6bf4513505d87791865807558449e5f7ee2785",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3c31363989042151db42ac1a9fe250e77289b50aa2082a212c6bcf92035ecdf8",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:ea5be53c9608d05fdf0b69f561d0f4365e0ccaae459f3fa3d4953c8e9f88a3b8",
+      "provenance_node_id": "ARTIFACT:sha256:2f8207663918e270c545c8337caae7b57044a74e8d20e7edf33c4283366c6c76",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:434eabcc5208ed86f768f0954e0f7f0c4c9840a6cf3e5553bf58a09ccf180f4e",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "slideshow-compose",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 145,
+        "processing_duration_ms": 12.077759998646798,
+        "cpu_time_ms": 9.044123999999876,
+        "peak_ram_bytes": 4194449,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "slot_coverage",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:869d19c51d9bdabd5dec5e9482f8b7a4f2b469b53b5e89e7d71bfddf22938812",
+      "proof_digest": "sha256:0af269c3d16516c6a61f8b11df34a6d402978893da6aa0dd5b7d35e77db5736b",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.render",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.render",
+        "attempt_id": "attempt-slideshow.render",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.render.render.json",
+        "sha256": "sha256:312a33b8167c797b828eea93602fc6e923c5754c9a193f47118a3f4d9f7b862c",
+        "size_bytes": 91,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "frame_arithmetic_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:42c818a6ef4243b91da467fefd1c8bf637048d6dc5dc430ced556c09688f8f8e",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0504a747524d00b403414515fcc00ef9e9925d9c063f5fade63dd685bd61fa68",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:febed4e7fba905b18378481752ef83e6243b3d87c7e3f0b645b5542cca02fde8",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:143f238eaa38dc36c1440fe9ab90fb60f5c41bcd259e7707c7f4e03c3ef7dca6",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9f35d3023ff62608b6b263b357387a3158a5e82961c634d0447efabbc57c5a3e",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:70703d4f9705b957935af1fd51c974e904186871fd9ff483ffa33b6b3db0f055",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:04f0210d495df8939d15b1b8acfd862eabbba7b17915d146ebc8e7c930bca231",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:92642c41f4ec4f336ddd457b36f40f3ea8e75aeffe18ffccb0d21d9fa74dee6c",
+          "notes": "quality metric frame_arithmetic_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:499ec93b7be18713964901e9ae8ebd80ea37ac184b0429e2d0fdb1e0516d4895",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0d630d9098888a91e8be385a80e4b66d1e4cc6fe0016d22825408dbc12e83bc3",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:601cf6c2f25c72a1c53822db76b48eee91cd4b2b7410f682c9533d07c451e6eb",
+      "provenance_node_id": "ARTIFACT:sha256:83882f5389d47d492d14b2090b4924d8b5a1816529db601a6f35c487bcf5806a",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:312a33b8167c797b828eea93602fc6e923c5754c9a193f47118a3f4d9f7b862c",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "slideshow-render",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 91,
+        "processing_duration_ms": 12.037720000080299,
+        "cpu_time_ms": 9.421405999999966,
+        "peak_ram_bytes": 4194395,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "frame_arithmetic_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:b765987bf9ef34ae4c863f41d2b6c4835b89436ab7a99c6054ccbbcf4ce6088e",
+      "proof_digest": "sha256:074aff55a7daf8b295fcf287241c331b7312736b94e1e0244710cefb51d7f4e1",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.render",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.render",
+        "attempt_id": "attempt-slideshow.render",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.render.render.json",
+        "sha256": "sha256:312a33b8167c797b828eea93602fc6e923c5754c9a193f47118a3f4d9f7b862c",
+        "size_bytes": 91,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "frame_arithmetic_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:42c818a6ef4243b91da467fefd1c8bf637048d6dc5dc430ced556c09688f8f8e",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0504a747524d00b403414515fcc00ef9e9925d9c063f5fade63dd685bd61fa68",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:febed4e7fba905b18378481752ef83e6243b3d87c7e3f0b645b5542cca02fde8",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:143f238eaa38dc36c1440fe9ab90fb60f5c41bcd259e7707c7f4e03c3ef7dca6",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:9f35d3023ff62608b6b263b357387a3158a5e82961c634d0447efabbc57c5a3e",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:70703d4f9705b957935af1fd51c974e904186871fd9ff483ffa33b6b3db0f055",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:04f0210d495df8939d15b1b8acfd862eabbba7b17915d146ebc8e7c930bca231",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:92642c41f4ec4f336ddd457b36f40f3ea8e75aeffe18ffccb0d21d9fa74dee6c",
+          "notes": "quality metric frame_arithmetic_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:499ec93b7be18713964901e9ae8ebd80ea37ac184b0429e2d0fdb1e0516d4895",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:0d630d9098888a91e8be385a80e4b66d1e4cc6fe0016d22825408dbc12e83bc3",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:601cf6c2f25c72a1c53822db76b48eee91cd4b2b7410f682c9533d07c451e6eb",
+      "provenance_node_id": "ARTIFACT:sha256:83882f5389d47d492d14b2090b4924d8b5a1816529db601a6f35c487bcf5806a",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:312a33b8167c797b828eea93602fc6e923c5754c9a193f47118a3f4d9f7b862c",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "slideshow-render",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 91,
+        "processing_duration_ms": 12.037720000080299,
+        "cpu_time_ms": 9.421405999999966,
+        "peak_ram_bytes": 4194395,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "frame_arithmetic_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:b765987bf9ef34ae4c863f41d2b6c4835b89436ab7a99c6054ccbbcf4ce6088e",
+      "proof_digest": "sha256:074aff55a7daf8b295fcf287241c331b7312736b94e1e0244710cefb51d7f4e1",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.scan_assets",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.scan_assets",
+        "attempt_id": "attempt-slideshow.scan_assets",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.scan_assets.scan.json",
+        "sha256": "sha256:8597bb1a272568ed0ce23ebda418b131973b4db8f58ca53fc294a010665a4a4b",
+        "size_bytes": 250,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "assets_indexed_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:41bf8f7f86597ae50efe0bac1d584f0d01e88cf9e1b0ac707d641be068ec3bf3",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:53b1773a72c761fbc5eba1f7deb1599a8b74feefa800ed8b8c76a039d7f12998",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f215cb5eb7b1d207605541066574adfec9a9b18e420747421b89a28738e7598e",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:697a1deabde0a4f5d1ddffc03dcd377470bf4ef268141b6682c5128c6cc7f589",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1230b1a802040796cb79730a52387ed971a70e16f4bf3766510d59422ccb2054",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f04d0cccc55c38351cad2bd81e03d3a7aa62acc1e213bac66e9f8335872d6169",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:63c02758005039d0592357c58e881170c9709fa2e5fbf52be5d4c513e5b75d44",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a41b25a2e9749b16db4d1379b3826dfd86f34a866f237775392ba77f3c73c35a",
+          "notes": "quality metric assets_indexed_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:047536da170bfab5f63198906d12543af38d5cf21c0f786a55afb10a5d61bb68",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d5f1cd779acc8d88a5ee49efaa22ecfdd8bd211e5cee506ae8bbbd3a1dde8cf1",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:44662b0c09320bf34ff88622a8963ad8a8ad78b1240d66113b47bc1cd7f8f222",
+      "provenance_node_id": "ARTIFACT:sha256:c3c9da4c9db873462ef343e71e74aa05eb844596fa8c4d4bb9fbceb5ac912e61",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:8597bb1a272568ed0ce23ebda418b131973b4db8f58ca53fc294a010665a4a4b",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "asset-scanner",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 250,
+        "processing_duration_ms": 12.189479999506148,
+        "cpu_time_ms": 9.1975150000001,
+        "peak_ram_bytes": 4194554,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "assets_indexed_ratio",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:eb2636af7361b06305210a7d986794861e03817463b6fe26d660784249bbfdb5",
+      "proof_digest": "sha256:b3fbaee28380b3b09da54c4a6aa3c0ce043c4f003708827f8032a29b0bdf9218",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.scan_assets",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.scan_assets",
+        "attempt_id": "attempt-slideshow.scan_assets",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.scan_assets.scan.json",
+        "sha256": "sha256:8597bb1a272568ed0ce23ebda418b131973b4db8f58ca53fc294a010665a4a4b",
+        "size_bytes": 250,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "assets_indexed_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:41bf8f7f86597ae50efe0bac1d584f0d01e88cf9e1b0ac707d641be068ec3bf3",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:53b1773a72c761fbc5eba1f7deb1599a8b74feefa800ed8b8c76a039d7f12998",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f215cb5eb7b1d207605541066574adfec9a9b18e420747421b89a28738e7598e",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:697a1deabde0a4f5d1ddffc03dcd377470bf4ef268141b6682c5128c6cc7f589",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1230b1a802040796cb79730a52387ed971a70e16f4bf3766510d59422ccb2054",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f04d0cccc55c38351cad2bd81e03d3a7aa62acc1e213bac66e9f8335872d6169",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:63c02758005039d0592357c58e881170c9709fa2e5fbf52be5d4c513e5b75d44",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a41b25a2e9749b16db4d1379b3826dfd86f34a866f237775392ba77f3c73c35a",
+          "notes": "quality metric assets_indexed_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:047536da170bfab5f63198906d12543af38d5cf21c0f786a55afb10a5d61bb68",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:d5f1cd779acc8d88a5ee49efaa22ecfdd8bd211e5cee506ae8bbbd3a1dde8cf1",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:44662b0c09320bf34ff88622a8963ad8a8ad78b1240d66113b47bc1cd7f8f222",
+      "provenance_node_id": "ARTIFACT:sha256:c3c9da4c9db873462ef343e71e74aa05eb844596fa8c4d4bb9fbceb5ac912e61",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:8597bb1a272568ed0ce23ebda418b131973b4db8f58ca53fc294a010665a4a4b",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "asset-scanner",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 250,
+        "processing_duration_ms": 12.189479999506148,
+        "cpu_time_ms": 9.1975150000001,
+        "peak_ram_bytes": 4194554,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "assets_indexed_ratio",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:eb2636af7361b06305210a7d986794861e03817463b6fe26d660784249bbfdb5",
+      "proof_digest": "sha256:b3fbaee28380b3b09da54c4a6aa3c0ce043c4f003708827f8032a29b0bdf9218",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.score_images",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.score_images",
+        "attempt_id": "attempt-slideshow.score_images",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.score_images.score.json",
+        "sha256": "sha256:0abe4f4be3a39c24b269809f59f5d84713077841a3c7f65057bde6b7ddbb3672",
+        "size_bytes": 123,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "score_normalized"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e62d2465b6821a8ca45e577619d7adc33bd4f66a5d6124127fd6b4642c22063a",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e63efac1985f67a0d09e0a7f6afb94de05504d2dbf87b809ded6cf5971fbb13a",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1f5e96f78ef2ef48b9a81443fc2b9acbd4a222674ef59c27d401ccd9ad1aa20a",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:40efb4f6d26010feb0a8858989108978d4ca9100bb1d873a59e3bf40f559e205",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4ca04e68d50e98fe488bc856f39c92eed64e5a8e3558d4590425b7ccee323737",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e3cf18446cba496f4697317f5425d2a5a323e9c67d517cbbdbd88736f5a52d52",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1792252b8a4a6fedc6151e77378a6e4851daf82317ce851ec4fef3a51c58eebe",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ceadfed597b66f608418861bd95a01ac366bb78fb5d6c067d5ac112d33360316",
+          "notes": "quality metric score_normalized state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4eb5a910219ef81915122a6648438cb8e8b848fdcadcf03998744a5d4079bae3",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6d1432e26a9d3a6347d99862d4d23f20cea7d5c3f92fd872b33d66e939ffdc08",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:cd49d4768613a171bdabdb3bc512af29b6de0dab40a3efeabef9445b3072b8f7",
+      "provenance_node_id": "ARTIFACT:sha256:66560467d135cdd722bb3fb22584ce048bd6aa4591119c492b4d59c49ac4da71",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:0abe4f4be3a39c24b269809f59f5d84713077841a3c7f65057bde6b7ddbb3672",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "image-scorer",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 123,
+        "processing_duration_ms": 12.344239999947604,
+        "cpu_time_ms": 9.546764999999846,
+        "peak_ram_bytes": 4194427,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "score_normalized",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:00a7d7aeb8efabe2fda87136a69f768d308a4a0735cce7175b3cbef430ddffae",
+      "proof_digest": "sha256:0612cc0654b2c3b3a972d0a43b2b681c8ace1bfd9eeecd38a0ecdd71f122bd37",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.score_images",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.score_images",
+        "attempt_id": "attempt-slideshow.score_images",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.score_images.score.json",
+        "sha256": "sha256:0abe4f4be3a39c24b269809f59f5d84713077841a3c7f65057bde6b7ddbb3672",
+        "size_bytes": 123,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "score_normalized"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e62d2465b6821a8ca45e577619d7adc33bd4f66a5d6124127fd6b4642c22063a",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e63efac1985f67a0d09e0a7f6afb94de05504d2dbf87b809ded6cf5971fbb13a",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1f5e96f78ef2ef48b9a81443fc2b9acbd4a222674ef59c27d401ccd9ad1aa20a",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:40efb4f6d26010feb0a8858989108978d4ca9100bb1d873a59e3bf40f559e205",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4ca04e68d50e98fe488bc856f39c92eed64e5a8e3558d4590425b7ccee323737",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e3cf18446cba496f4697317f5425d2a5a323e9c67d517cbbdbd88736f5a52d52",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1792252b8a4a6fedc6151e77378a6e4851daf82317ce851ec4fef3a51c58eebe",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ceadfed597b66f608418861bd95a01ac366bb78fb5d6c067d5ac112d33360316",
+          "notes": "quality metric score_normalized state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:4eb5a910219ef81915122a6648438cb8e8b848fdcadcf03998744a5d4079bae3",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:6d1432e26a9d3a6347d99862d4d23f20cea7d5c3f92fd872b33d66e939ffdc08",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:cd49d4768613a171bdabdb3bc512af29b6de0dab40a3efeabef9445b3072b8f7",
+      "provenance_node_id": "ARTIFACT:sha256:66560467d135cdd722bb3fb22584ce048bd6aa4591119c492b4d59c49ac4da71",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:0abe4f4be3a39c24b269809f59f5d84713077841a3c7f65057bde6b7ddbb3672",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "image-scorer",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 123,
+        "processing_duration_ms": 12.344239999947604,
+        "cpu_time_ms": 9.546764999999846,
+        "peak_ram_bytes": 4194427,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "score_normalized",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:00a7d7aeb8efabe2fda87136a69f768d308a4a0735cce7175b3cbef430ddffae",
+      "proof_digest": "sha256:0612cc0654b2c3b3a972d0a43b2b681c8ace1bfd9eeecd38a0ecdd71f122bd37",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.suggest_tone",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.suggest_tone",
+        "attempt_id": "attempt-slideshow.suggest_tone",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.suggest_tone.tone.json",
+        "sha256": "sha256:90d21042b93a2aacee17639af3ea5ea3742f4b84bc77211bb8debdad223d1637",
+        "size_bytes": 99,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "tone_assignment_coverage"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:551eac690aa7e375f4c4a40aeadb437f9649013bd7d0db2cf5fa3f6983633f9a",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fc716d34907a9c67ce55a120fdbd9785563cbd89218d89afbb36d358a575baa3",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:814367c9686d89092384ce97ca80f4b08eff4d89adc723a86866027504575804",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c7eef6c20d73b5a93b253658f4958c899e94e9f4d53059140dde2b5b8ea1dd83",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fb8ff2d52abd200cc92751f3d170fdd4cbaef166092d58f5480cca4c6dc72869",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ecc093c94a32a5df6ed50afd4ebf380e96a61ce7ca5760c8a6293a478db11e79",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:24d2d9a4fb765a2e43c64cf770e21276e4c75ab5bf783f47cdb686babc2d49a2",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8e919772c3f5e8642375dc1b4518515e288abf10b9f5ce2d2303bf1eb8073823",
+          "notes": "quality metric tone_assignment_coverage state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ac7a219c5cfd35fcdf87f531458d54ca1668d2d8026c184da1f1b50c71fdbae1",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c7a64ef782161e77365aa5f8ed3b8a06287db4faab9196ec52b9f66dcf6b270d",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:5fc833a1ecae021180a712c35a4ececf450bdf3dad85b7f3bb1de223e3f875ad",
+      "provenance_node_id": "ARTIFACT:sha256:b1d789ef97be77b78e331755f1106df6ccf2f235bb5780863445fbc2db337c85",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:90d21042b93a2aacee17639af3ea5ea3742f4b84bc77211bb8debdad223d1637",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "tone-suggester",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 99,
+        "processing_duration_ms": 11.73598900277284,
+        "cpu_time_ms": 9.064225000000148,
+        "peak_ram_bytes": 4194403,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "tone_assignment_coverage",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:38550bbc13c1d1b12c070eb6e280114836a0f7b00fd5b2257202a2b55cd0adfb",
+      "proof_digest": "sha256:fdc3a497a265bf1e8a4ce5af4f0403a8e5167e9ac17fe57e7148a948ebc24e7f",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "slideshow.suggest_tone",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:35Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-slideshow.suggest_tone",
+        "attempt_id": "attempt-slideshow.suggest_tone",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/slideshow.suggest_tone.tone.json",
+        "sha256": "sha256:90d21042b93a2aacee17639af3ea5ea3742f4b84bc77211bb8debdad223d1637",
+        "size_bytes": 99,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "tone_assignment_coverage"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:551eac690aa7e375f4c4a40aeadb437f9649013bd7d0db2cf5fa3f6983633f9a",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fc716d34907a9c67ce55a120fdbd9785563cbd89218d89afbb36d358a575baa3",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:814367c9686d89092384ce97ca80f4b08eff4d89adc723a86866027504575804",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c7eef6c20d73b5a93b253658f4958c899e94e9f4d53059140dde2b5b8ea1dd83",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fb8ff2d52abd200cc92751f3d170fdd4cbaef166092d58f5480cca4c6dc72869",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ecc093c94a32a5df6ed50afd4ebf380e96a61ce7ca5760c8a6293a478db11e79",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:24d2d9a4fb765a2e43c64cf770e21276e4c75ab5bf783f47cdb686babc2d49a2",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8e919772c3f5e8642375dc1b4518515e288abf10b9f5ce2d2303bf1eb8073823",
+          "notes": "quality metric tone_assignment_coverage state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:ac7a219c5cfd35fcdf87f531458d54ca1668d2d8026c184da1f1b50c71fdbae1",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:c7a64ef782161e77365aa5f8ed3b8a06287db4faab9196ec52b9f66dcf6b270d",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:5fc833a1ecae021180a712c35a4ececf450bdf3dad85b7f3bb1de223e3f875ad",
+      "provenance_node_id": "ARTIFACT:sha256:b1d789ef97be77b78e331755f1106df6ccf2f235bb5780863445fbc2db337c85",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:90d21042b93a2aacee17639af3ea5ea3742f4b84bc77211bb8debdad223d1637",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "tone-suggester",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 99,
+        "processing_duration_ms": 11.73598900277284,
+        "cpu_time_ms": 9.064225000000148,
+        "peak_ram_bytes": 4194403,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "tone_assignment_coverage",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:38550bbc13c1d1b12c070eb6e280114836a0f7b00fd5b2257202a2b55cd0adfb",
+      "proof_digest": "sha256:fdc3a497a265bf1e8a4ce5af4f0403a8e5167e9ac17fe57e7148a948ebc24e7f",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "timeline.reverse_segment",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-timeline.reverse_segment",
+        "attempt_id": "attempt-timeline.reverse_segment",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/timeline.reverse_segment.reverse.json",
+        "sha256": "sha256:66f3f35e06a987c37e7e418974b786ef4ae3befce17ba28ec7673a9a112adf0e",
+        "size_bytes": 100,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "duration_preserved_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8b9c67eb5dfd6256e36a91b1935e1920a80b167d63e2fede50263ce4fcec41c6",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:533026231e6fcfded571d1df030d5e858745684d2b95e6292c986616a536b174",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8c6ca2d31d0c4ebffa2e342d181a5c3083d2b971f9bd32268cef04ab7bb3b782",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3427bc87af7d567c3b38f40115863f11b2f7284ed327d745164282eb99f6a49d",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:75ff3d8939714d492187f3fed2e91a77b9f8ab0fd817e3f6b8b6c37a12a9a3c5",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b5375b33cc66262feb0e4d5a6c62e7b045868944ca0cbf1e4f70c104619e010f",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:5e1070136946cc72df71a10783c991d082e771c2228c4331df5090614b065966",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:98726d1bc61a91b44bfc728e5daa34161b2af3052d056de8b88d6dbbae29bf6d",
+          "notes": "quality metric duration_preserved_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8073373fd93570d012b147ea3988d48c4ecb06668fc3ff60f39371b83c7ee4c6",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f76d1b7f0e0d94175443fe51480a94e64bc62c6623ca26e81fa0a55396da1646",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:9440dbccd95808a25fca7bdf5637900a9004207809e8bf973bbbbe029ba4af91",
+      "provenance_node_id": "ARTIFACT:sha256:d63a79a79f4854ac66dfb8765e2704d2f10fad57328e2b82ab069cf66b89e227",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:66f3f35e06a987c37e7e418974b786ef4ae3befce17ba28ec7673a9a112adf0e",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "reverse-segment",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 100,
+        "processing_duration_ms": 14.723498999956064,
+        "cpu_time_ms": 11.64406200000001,
+        "peak_ram_bytes": 4194404,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "duration_preserved_ratio",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:dc73e8b75ad80eacd6f9d15ad6dff7fcd7d68cb9334e0cb2b1611cfb526b23d4",
+      "proof_digest": "sha256:48c0c523db19741fa749ae393085c22b5e3e63d10f8e091a6e9468ff056b764d",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "timeline.reverse_segment",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-timeline.reverse_segment",
+        "attempt_id": "attempt-timeline.reverse_segment",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/timeline.reverse_segment.reverse.json",
+        "sha256": "sha256:66f3f35e06a987c37e7e418974b786ef4ae3befce17ba28ec7673a9a112adf0e",
+        "size_bytes": 100,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "duration_preserved_ratio"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8b9c67eb5dfd6256e36a91b1935e1920a80b167d63e2fede50263ce4fcec41c6",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:533026231e6fcfded571d1df030d5e858745684d2b95e6292c986616a536b174",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8c6ca2d31d0c4ebffa2e342d181a5c3083d2b971f9bd32268cef04ab7bb3b782",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:3427bc87af7d567c3b38f40115863f11b2f7284ed327d745164282eb99f6a49d",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:75ff3d8939714d492187f3fed2e91a77b9f8ab0fd817e3f6b8b6c37a12a9a3c5",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b5375b33cc66262feb0e4d5a6c62e7b045868944ca0cbf1e4f70c104619e010f",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:5e1070136946cc72df71a10783c991d082e771c2228c4331df5090614b065966",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:98726d1bc61a91b44bfc728e5daa34161b2af3052d056de8b88d6dbbae29bf6d",
+          "notes": "quality metric duration_preserved_ratio state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:8073373fd93570d012b147ea3988d48c4ecb06668fc3ff60f39371b83c7ee4c6",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:f76d1b7f0e0d94175443fe51480a94e64bc62c6623ca26e81fa0a55396da1646",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:9440dbccd95808a25fca7bdf5637900a9004207809e8bf973bbbbe029ba4af91",
+      "provenance_node_id": "ARTIFACT:sha256:d63a79a79f4854ac66dfb8765e2704d2f10fad57328e2b82ab069cf66b89e227",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:66f3f35e06a987c37e7e418974b786ef4ae3befce17ba28ec7673a9a112adf0e",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "reverse-segment",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 100,
+        "processing_duration_ms": 14.723498999956064,
+        "cpu_time_ms": 11.64406200000001,
+        "peak_ram_bytes": 4194404,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "duration_preserved_ratio",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:dc73e8b75ad80eacd6f9d15ad6dff7fcd7d68cb9334e0cb2b1611cfb526b23d4",
+      "proof_digest": "sha256:48c0c523db19741fa749ae393085c22b5e3e63d10f8e091a6e9468ff056b764d",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "timeline.speed_ramp",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-timeline.speed_ramp",
+        "attempt_id": "attempt-timeline.speed_ramp",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/timeline.speed_ramp.ramp.json",
+        "sha256": "sha256:a2d6c5976bb495eeb0944f3cef9721e3027807e3651686e3677d17a76f52499c",
+        "size_bytes": 107,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "rate_integral_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dfb5d350934744b855b398b101a6fc89d08dc40735cc487de03686ada69d86c2",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:92b5f3809719fa9985b8c4e618571add407cc67e01747d4a7eb8536d3caf04eb",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:53b56d4472404ab1a16e8a0a09b78340b7d71abd29c3c56e5d96b7df8b806537",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:673a395511c04d6abd5d57a70a145351587fa1f79c1205f26fde61270ed47e1b",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:23b632b7b851ed699682274bbdb06b771d7a033ad9cdef6fff2d844c8905b0fd",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:65f5954c9d253c3c6d831983017b543840da04c93caf5e8b83127babf91a24b8",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:08c843dfcd8dc3bbf01866fb8474978a59dc87cf1e0de0d592554b981609ea1c",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:70763adad620809b054453906ba981eee6f8ab8999755632ff7e1c832d6dd1d9",
+          "notes": "quality metric rate_integral_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:99162cdb091911b17849d1606745f71a3ee02526653a53470bfeca9db0069bd1",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b16369ee5caa627929dc7425377bac44132ce5510b91b4692bd2f562957e2bc4",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:66033dd2559ed5df25577a4ed56ea8c13dd33e3b231fecd6a276cb0a352fe41b",
+      "provenance_node_id": "ARTIFACT:sha256:34acf3a8053f948f4b6636885affc926f4692ef65d1918ae9566c67beec87ea6",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:a2d6c5976bb495eeb0944f3cef9721e3027807e3651686e3677d17a76f52499c",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "speed-ramp",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 107,
+        "processing_duration_ms": 11.561719002202153,
+        "cpu_time_ms": 8.878523999999999,
+        "peak_ram_bytes": 4194411,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "rate_integral_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:21ac9c600c12651c356605d81ae2656a01cadfe0ba99a828b472b83397953b41",
+      "proof_digest": "sha256:e2171458b299bb273a5a3139b627e359fc93b5a11cb7d20226b188a4d407da9d",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "timeline.speed_ramp",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-timeline.speed_ramp",
+        "attempt_id": "attempt-timeline.speed_ramp",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/timeline.speed_ramp.ramp.json",
+        "sha256": "sha256:a2d6c5976bb495eeb0944f3cef9721e3027807e3651686e3677d17a76f52499c",
+        "size_bytes": 107,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "rate_integral_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:dfb5d350934744b855b398b101a6fc89d08dc40735cc487de03686ada69d86c2",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:92b5f3809719fa9985b8c4e618571add407cc67e01747d4a7eb8536d3caf04eb",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:53b56d4472404ab1a16e8a0a09b78340b7d71abd29c3c56e5d96b7df8b806537",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:673a395511c04d6abd5d57a70a145351587fa1f79c1205f26fde61270ed47e1b",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:23b632b7b851ed699682274bbdb06b771d7a033ad9cdef6fff2d844c8905b0fd",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:65f5954c9d253c3c6d831983017b543840da04c93caf5e8b83127babf91a24b8",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:08c843dfcd8dc3bbf01866fb8474978a59dc87cf1e0de0d592554b981609ea1c",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:70763adad620809b054453906ba981eee6f8ab8999755632ff7e1c832d6dd1d9",
+          "notes": "quality metric rate_integral_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:99162cdb091911b17849d1606745f71a3ee02526653a53470bfeca9db0069bd1",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:b16369ee5caa627929dc7425377bac44132ce5510b91b4692bd2f562957e2bc4",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:66033dd2559ed5df25577a4ed56ea8c13dd33e3b231fecd6a276cb0a352fe41b",
+      "provenance_node_id": "ARTIFACT:sha256:34acf3a8053f948f4b6636885affc926f4692ef65d1918ae9566c67beec87ea6",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:a2d6c5976bb495eeb0944f3cef9721e3027807e3651686e3677d17a76f52499c",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "speed-ramp",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 107,
+        "processing_duration_ms": 11.561719002202153,
+        "cpu_time_ms": 8.878523999999999,
+        "peak_ram_bytes": 4194411,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "rate_integral_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:21ac9c600c12651c356605d81ae2656a01cadfe0ba99a828b472b83397953b41",
+      "proof_digest": "sha256:e2171458b299bb273a5a3139b627e359fc93b5a11cb7d20226b188a4d407da9d",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "timeline.trim",
+      "kind": "runtime_execution",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-timeline.trim",
+        "attempt_id": "attempt-timeline.trim",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/timeline.trim.trim.json",
+        "sha256": "sha256:80ca1a32450b3bd204e29c710e0d8555c2ec3e5c4b57723dc4648dc607136518",
+        "size_bytes": 100,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "trim_window_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:10d3c402179b3efa39e1acdea657ea920ee03ec756943b4b467b47f6325fa728",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:88be70bf685a5aa1326289d04f9df2816d7fce89e6eab54d6e9c8869b953d11d",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:5df158a99e32c25db63b843d2d28fa039d0d5e48eede1231fa99f4e36a222712",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:cca988367e55c29d9ecf8e4cb6b440439231da6a84c54f2d4d3cdeff4fc0c9c6",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1a463d4219d44a8f5ae53c26f9ec0e0db393c154542c6e3d99806c37f801aba5",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e57982ffe87764716a4d23f966e736c2315e1f1d25f737626cf3e60174ea03d4",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:256732843e9cf0c3da248f71f11644e86a7d98980128f1e10f8b51e11e8134ff",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fa402e3cb5ef6000ffa533ba6e0430ca94a157389a9caa893773c9f7ee8418ba",
+          "notes": "quality metric trim_window_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a8438989fab035071eaead4cf3c26699fb0cd96a6b5df3c55ee9828cabdf4ea9",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2939f3cce001b59b5ef3015ed7c7b72b6e0ef0b803b948bcbbd2590af85bb60e",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:0d9c35d48f522fa051e398f76f69cee193a3266a402927072114b007f02fba32",
+      "provenance_node_id": "ARTIFACT:sha256:64c96488f5ef65daff152354122cfce84c993589dd07d564c93cc27fa67bb1ff",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:80ca1a32450b3bd204e29c710e0d8555c2ec3e5c4b57723dc4648dc607136518",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "trim",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 100,
+        "processing_duration_ms": 11.889388999406947,
+        "cpu_time_ms": 9.08581400000008,
+        "peak_ram_bytes": 4194404,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "trim_window_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:879cc984655183d7e33c6d2c92e6d7a6b69c5502b9c35c0d76ba6f92a1115d50",
+      "proof_digest": "sha256:0c80a2562817de91e6c4275438122a8070f723a2a3a54aff195a6768496cd992",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    },
+    {
+      "operation_id": "timeline.trim",
+      "kind": "artifact_evidence",
+      "recorded_at": "2026-11-30T16:43:36Z",
+      "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
+      "runtime_execution": {
+        "job_id": "certify-timeline.trim",
+        "attempt_id": "attempt-timeline.trim",
+        "attempt_epoch": 1,
+        "queue_engine": "InFlightSchemaInvariantStore",
+        "publish_engine": "AttemptScopedRenderPublisher"
+      },
+      "artifact_evidence": {
+        "path": "/tmp/nagar-l4-certification-87zfvng9/media/timeline.trim.trim.json",
+        "sha256": "sha256:80ca1a32450b3bd204e29c710e0d8555c2ec3e5c4b57723dc4648dc607136518",
+        "size_bytes": 100,
+        "artifact_kind": "OTIO_MANIFEST"
+      },
+      "production_like": {
+        "environment_fingerprint": "golden-certification-v1",
+        "cross_process_reproducible": true,
+        "quality_metric": "trim_window_exactness"
+      },
+      "gates_g1_g10": {
+        "G1_SURFACE_REACHABLE": {
+          "gate_id": "G1_SURFACE_REACHABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:10d3c402179b3efa39e1acdea657ea920ee03ec756943b4b467b47f6325fa728",
+          "notes": "the operation is named on the certified surface"
+        },
+        "G2_TYPED_IR_COMMAND_BUS": {
+          "gate_id": "G2_TYPED_IR_COMMAND_BUS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:88be70bf685a5aa1326289d04f9df2816d7fce89e6eab54d6e9c8869b953d11d",
+          "notes": "the operation carries a typed spec and runs through the command bus lane"
+        },
+        "G3_AUTH_AND_APPROVAL": {
+          "gate_id": "G3_AUTH_AND_APPROVAL",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:5df158a99e32c25db63b843d2d28fa039d0d5e48eede1231fa99f4e36a222712",
+          "notes": "the run is bound to the active approval key id"
+        },
+        "G4_QUEUE_REVISION_ATTEMPT": {
+          "gate_id": "G4_QUEUE_REVISION_ATTEMPT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:cca988367e55c29d9ecf8e4cb6b440439231da6a84c54f2d4d3cdeff4fc0c9c6",
+          "notes": "queued, claimed and revision-bound in one BEGIN IMMEDIATE transaction"
+        },
+        "G5_WORKER_ATOMIC_PUBLISH": {
+          "gate_id": "G5_WORKER_ATOMIC_PUBLISH",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:1a463d4219d44a8f5ae53c26f9ec0e0db393c154542c6e3d99806c37f801aba5",
+          "notes": "published atomically from the attempt staging directory"
+        },
+        "G6_INDEPENDENT_VERIFIER_PASS": {
+          "gate_id": "G6_INDEPENDENT_VERIFIER_PASS",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:e57982ffe87764716a4d23f966e736c2315e1f1d25f737626cf3e60174ea03d4",
+          "notes": "an independent re-measurement of the published bytes passed"
+        },
+        "G7_PASSPORT_PROVENANCE_LINKED": {
+          "gate_id": "G7_PASSPORT_PROVENANCE_LINKED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:256732843e9cf0c3da248f71f11644e86a7d98980128f1e10f8b51e11e8134ff",
+          "notes": "the revision-bound passport verified against the durable graph"
+        },
+        "G8_PRODUCTION_METRICS_RECORDED": {
+          "gate_id": "G8_PRODUCTION_METRICS_RECORDED",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:fa402e3cb5ef6000ffa533ba6e0430ca94a157389a9caa893773c9f7ee8418ba",
+          "notes": "quality metric trim_window_exactness state=PASS"
+        },
+        "G9_CRASH_REPLAY_TAMPER_RESILIENT": {
+          "gate_id": "G9_CRASH_REPLAY_TAMPER_RESILIENT",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:a8438989fab035071eaead4cf3c26699fb0cd96a6b5df3c55ee9828cabdf4ea9",
+          "notes": "the outbox replay is idempotent and the digests are recorded"
+        },
+        "G10_DEPLOYABLE_USER_OBSERVABLE": {
+          "gate_id": "G10_DEPLOYABLE_USER_OBSERVABLE",
+          "passed": true,
+          "epistemic_state": "PASS",
+          "evidence_digest": "sha256:2939f3cce001b59b5ef3015ed7c7b72b6e0ef0b803b948bcbbd2590af85bb60e",
+          "notes": "the run recorded a positive duration and memory footprint"
+        }
+      },
+      "passport_digest": "sha256:0d9c35d48f522fa051e398f76f69cee193a3266a402927072114b007f02fba32",
+      "provenance_node_id": "ARTIFACT:sha256:64c96488f5ef65daff152354122cfce84c993589dd07d564c93cc27fa67bb1ff",
+      "telemetry": {
+        "input_sha256": "sha256:f52155129646d54a0cade55afddaa11d769ac22ab566673c9b859ad9e17c8136",
+        "output_sha256": "sha256:80ca1a32450b3bd204e29c710e0d8555c2ec3e5c4b57723dc4648dc607136518",
+        "artifact_kind": "OTIO_MANIFEST",
+        "engine_id": "trim",
+        "engine_version": "3.13.0",
+        "renderer_version": "nagra-render-v1",
+        "model_sha256": null,
+        "environment_fingerprint": "golden-certification-v1",
+        "file_size_bytes": 100,
+        "processing_duration_ms": 11.889388999406947,
+        "cpu_time_ms": 9.08581400000008,
+        "peak_ram_bytes": 4194404,
+        "retry_count": 0,
+        "failure_rate": 0.0,
+        "quality_metric_name": "trim_window_exactness",
+        "quality_metric_value": 1.0,
+        "gum_expanded_uncertainty": 0.0,
+        "quality_threshold": 1.0,
+        "threshold_direction": "MIN",
+        "cross_process_reproducible": true,
+        "independent_verifier_verdict": "PASS",
+        "epistemic_state": "PASS"
+      },
+      "epistemic_state": "PASS",
+      "key_id": "nagar-l4-certification",
+      "hmac_signature": "hmac-sha256:879cc984655183d7e33c6d2c92e6d7a6b69c5502b9c35c0d76ba6f92a1115d50",
+      "proof_digest": "sha256:0c80a2562817de91e6c4275438122a8070f723a2a3a54aff195a6768496cd992",
+      "method": "scripts/certify_l4_operations.py (L4GoldenWorkflowCertifier.certify_all)"
+    }
+  ]
 }
