@@ -449,11 +449,11 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "W36_revision_pin_forgets_its_parent",
         ORCHESTRATOR,
-        '            "WHERE project_id = ? AND status = \'COMPLETED\' ORDER BY rowid DESC LIMIT 1",\n'
+        "            \"WHERE project_id = ? AND status = 'COMPLETED' ORDER BY rowid DESC LIMIT 1\",\n"
         "            (project_id,),\n"
         "        ).fetchone()\n"
         "        return GENESIS_PASSPORT_SHA256 if row is None else str(row[0])\n",
-        '            "WHERE project_id = ? AND status = \'COMPLETED\' ORDER BY rowid DESC LIMIT 1",\n'
+        "            \"WHERE project_id = ? AND status = 'COMPLETED' ORDER BY rowid DESC LIMIT 1\",\n"
         "            (project_id,),\n"
         "        ).fetchone()\n"
         "        return GENESIS_PASSPORT_SHA256\n",
