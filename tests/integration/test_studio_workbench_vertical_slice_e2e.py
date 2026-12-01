@@ -60,7 +60,7 @@ def _clip(clip_id: str, start: Fraction, duration: Fraction = Fraction(2)) -> Ti
 
 def test_vertical_slice_e2e(tmp_path) -> None:  # type: ignore[no-untyped-def]
     # 1. Storyboard delivery compiles and seals.
-    delivery = StoryboardDeliveryBridge().deliver_storyboard(
+    delivery = StoryboardDeliveryBridge(b"e2e-storyboard-signing-key-01").deliver_storyboard(
         "proj-e2e", (("asset-a", Fraction(1)), ("asset-b", Fraction(1)))
     )
     assert delivery.is_valid

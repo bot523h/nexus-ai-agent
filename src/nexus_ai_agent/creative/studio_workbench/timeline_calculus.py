@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from fractions import Fraction
@@ -262,6 +263,13 @@ class TimelineClip:
     fade_out: RationalTime
     crossfade_law: CrossfadeLaw
     sha256_digest: str
+    #: Ordered effect stack (order is semantics: blur-then-grade is not
+    #: grade-then-blur).  Only the parameter dictionaries inside an effect are
+    #: key-sorted.
+    effects: tuple[Any, ...] = ()
+    #: Optional real media file this clip decodes.  A path that exists but
+    #: cannot be decoded is refused, never silently replaced by a pattern.
+    source_path: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.clip_id, str) or not self.clip_id:
@@ -290,6 +298,15 @@ class TimelineClip:
             raise TypeError("crossfade_law must be a CrossfadeLaw")
         if not _is_hex_digest(self.sha256_digest):
             raise ValueError("sha256_digest must be 64 hex characters")
+        if not isinstance(self.effects, tuple):
+            raise TypeError("effects must be a tuple")
+        for effect in self.effects:
+            if not isinstance(effect, (str, Mapping)):
+                raise TypeError("each effect must be a string or a mapping")
+        if self.source_path is not None and (
+            not isinstance(self.source_path, str) or not self.source_path
+        ):
+            raise ValueError("source_path must be a non-empty string or None")
 
     @property
     def duration(self) -> RationalTime:

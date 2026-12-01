@@ -222,7 +222,7 @@ def _bench_lineage() -> Any:
                 session_id="session-a",
             )
         )
-    report = LineageReconciler().reconcile(nodes)
+    report = LineageReconciler().reconcile(nodes, signing_key=b"benchmark-lineage-key-0000001")
     if not report.is_consistent:
         raise RuntimeError("lineage reconciliation reported an inconsistency")
     return {"nodes": report.total_nodes, "signature": report.signature[:16]}

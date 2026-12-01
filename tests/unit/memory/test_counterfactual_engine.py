@@ -76,12 +76,39 @@ class TestCounterfactualEngine:
     def test_estimated(self) -> None:
         result = _engine().infer_counterfactual({"X": 1.0, "Y": 2.0}, {"X": 3.0}, "Y", 100)
         assert result.verdict is CounterfactualVerdict.ESTIMATED
-        assert result.mu_y == pytest.approx(7.0)
-        # Abduction: prior 1, unit noise -> gain 0.5, so the Joseph posterior
-        # for the observed Y is 0.5*1*0.5 + 0.5*1*0.5 = 0.5.  X is pinned by
-        # do(X=3), so no structural variance reaches Y on top of that.
-        assert result.sigma2_y == pytest.approx(0.5)
+        # Abduction against the *transfer* rows (M = [[1, 0], [2, 1]]) recovers
+        # the exact disturbances: eps_X = 1, eps_Y = Y - 2X = 0.  So the
+        # counterfactual is exactly 2 * 3 + 0.
+        assert result.mu_y == pytest.approx(6.0, abs=1e-4)
+        # The evidence pins both disturbances, so almost no structural variance
+        # reaches Y on top of the surgery (a tiny numerical ridge remains).
+        assert result.sigma2_y == pytest.approx(0.0, abs=1e-4)
         assert 0.0 <= result.pns_lower <= result.pns_upper <= 1.0
+
+    def test_pns_bounds_are_not_degenerate_when_the_treatment_raises_the_outcome(
+        self,
+    ) -> None:
+        """``p_1`` and ``p_0`` must come from two different regimes.
+
+        The pre-fix engine evaluated both tails with the *active* mean, so
+        ``pns_lower`` was identically zero no matter what the data said.
+        """
+        dag = CausalDAG(("T", "Y"), (("T", "Y"),))
+        scm = LinearGaussianSCM(
+            nodes=("T", "Y"),
+            coefficients={"T": {}, "Y": {"T": 1.0}},
+            noise_variances={"T": 1.0, "Y": 4.0},
+            topological_order=("T", "Y"),
+        )
+        engine = CounterfactualEngine(scm, dag)
+        result = engine.infer_counterfactual({}, {"T": 3.0}, "Y", 1000, threshold=1.0)
+        assert result.verdict is CounterfactualVerdict.ESTIMATED
+        assert result.mu_y == pytest.approx(3.0)
+        assert result.mu_y_baseline == pytest.approx(0.0)
+        assert result.p_active > result.p_baseline
+        assert result.pns_lower == pytest.approx(result.p_active - result.p_baseline)
+        assert result.pns_upper == pytest.approx(min(result.p_active, 1.0 - result.p_baseline))
+        assert result.pns_lower > 0.0
 
     def test_abstain_insufficient_evidence(self) -> None:
         result = _engine().infer_counterfactual({"X": 1.0}, {"X": 3.0}, "Y", 5)
@@ -143,3 +170,147 @@ class TestCounterfactualEngine:
         other_dag = CausalDAG(("A", "B"), (("A", "B"),))
         with pytest.raises(ValueError):
             CounterfactualEngine(scm, other_dag)
+
+
+class TestAnalyticCovariance:
+    """Finding 7: ``M_do P+ M_do^T``, cross terms included."""
+
+    def _diamond(self) -> tuple[CounterfactualEngine, dict[str, float]]:
+        coefficients = {"U": {}, "X1": {"U": 0.8}, "X2": {"U": -0.5}}
+        coefficients["Y"] = {"X1": 1.3, "X2": 0.7}
+        dag = CausalDAG(
+            ("U", "X1", "X2", "Y"),
+            (("U", "X1"), ("U", "X2"), ("X1", "Y"), ("X2", "Y")),
+        )
+        scm = LinearGaussianSCM(
+            nodes=("U", "X1", "X2", "Y"),
+            coefficients=coefficients,
+            noise_variances={"U": 1.0, "X1": 0.5, "X2": 0.9, "Y": 0.2},
+            topological_order=("U", "X1", "X2", "Y"),
+        )
+        return CounterfactualEngine(scm, dag), coefficients
+
+    def test_diamond_cross_covariance_is_included(self) -> None:
+        engine, coefficients = self._diamond()
+        n_samples = 1000
+        inflation = 1.0 + 1.0 / n_samples
+        var_u = 1.0 * inflation
+        var_e1 = 0.5 * inflation
+        var_e2 = 0.9 * inflation
+        var_ey = 0.2 * inflation
+        b1 = coefficients["Y"]["X1"]
+        b2 = coefficients["Y"]["X2"]
+        a1 = coefficients["X1"]["U"]
+        a2 = coefficients["X2"]["U"]
+        var_x1 = a1 * a1 * var_u + var_e1
+        var_x2 = a2 * a2 * var_u + var_e2
+        cov_x1x2 = a1 * a2 * var_u
+        expected = b1 * b1 * var_x1 + b2 * b2 * var_x2 + 2.0 * b1 * b2 * cov_x1x2 + var_ey
+        # The pre-fix recursion summed the diagonal variances only.
+        naive = b1 * b1 * var_x1 + b2 * b2 * var_x2 + var_ey
+        # The bug this pins is large enough that the two cannot be confused.
+        assert abs(expected - naive) > 0.5
+
+        result = engine.infer_counterfactual({}, {}, "Y", n_samples)
+        assert result.sigma2_y == pytest.approx(expected, rel=1e-12)
+
+    def test_matrix_identity_holds_under_evidence_and_surgery(self) -> None:
+        engine, _ = self._diamond()
+        n_samples = 500
+        evidence = {"U": 0.3}
+        posterior_mean, posterior_cov = engine.abduct(evidence, n_samples)
+        after_evidence = engine.infer_counterfactual(
+            evidence, {}, "Y", n_samples, adjustment_set={"U"}
+        )
+        plain_transfer = engine.transfer_matrix()
+        assert after_evidence.mu_y == pytest.approx(
+            float((plain_transfer @ posterior_mean)[3]), rel=1e-12
+        )
+        assert after_evidence.sigma2_y == pytest.approx(
+            float((plain_transfer @ posterior_cov @ plain_transfer.T)[3, 3]), rel=1e-12
+        )
+        # Surgery on X1: M_do cuts X1's row and column, so X1's disturbance can
+        # no longer leak into Y, but X1's *value* still propagates through it.
+        surgery = engine.transfer_matrix({"X1"})
+        after_surgery = engine.infer_counterfactual(
+            evidence, {"X1": 2.0}, "Y", n_samples, adjustment_set={"U"}
+        )
+        assert after_surgery.sigma2_y == pytest.approx(
+            float((surgery @ posterior_cov @ surgery.T)[3, 3]), rel=1e-12
+        )
+        assert surgery[1, 1] == 0.0
+        assert surgery[3, 1] == 0.0
+
+    def test_chain_z_to_x_to_y_matches_the_matrix_formula(self) -> None:
+        dag = CausalDAG(("Z", "X", "Y"), (("Z", "X"), ("X", "Y")))
+        scm = LinearGaussianSCM(
+            nodes=("Z", "X", "Y"),
+            coefficients={"Z": {}, "X": {"Z": 1.5}, "Y": {"X": -2.0}},
+            noise_variances={"Z": 1.0, "X": 0.25, "Y": 0.75},
+            topological_order=("Z", "X", "Y"),
+        )
+        engine = CounterfactualEngine(scm, dag)
+        n_samples = 200
+        evidence = {"Z": 1.0, "Y": 3.0}
+        mean, cov = engine.abduct(evidence, n_samples)
+        transfer = engine.transfer_matrix()
+        result = engine.infer_counterfactual(evidence, {}, "Y", n_samples)
+        assert result.mu_y == pytest.approx(float((transfer @ mean)[2]), rel=1e-12)
+        assert result.sigma2_y == pytest.approx(
+            float((transfer @ cov @ transfer.T)[2, 2]), rel=1e-12
+        )
+
+    def test_multi_treatment_unidentifiable_abstains(self) -> None:
+        """Finding 8: *every* treatment must pass the back-door check."""
+        dag = CausalDAG(
+            ("Z", "X", "W", "Y"),
+            (("Z", "X"), ("Z", "Y"), ("X", "Y"), ("W", "Y")),
+        )
+        scm = LinearGaussianSCM(
+            nodes=("Z", "X", "W", "Y"),
+            coefficients={"Z": {}, "X": {"Z": 1.0}, "W": {}, "Y": {"X": 1.0, "Z": 1.0, "W": 1.0}},
+            noise_variances={"Z": 1.0, "X": 1.0, "W": 1.0, "Y": 1.0},
+            topological_order=("Z", "X", "W", "Y"),
+        )
+        engine = CounterfactualEngine(scm, dag)
+        result = engine.infer_counterfactual({}, {"X": 1.0, "W": 2.0}, "Y", 100)
+        assert result.verdict is CounterfactualVerdict.UNIDENTIFIABLE
+        assert "X" in result.reason
+        identified = engine.infer_counterfactual(
+            {"Z": 1.0},
+            {"X": 1.0, "W": 2.0},
+            "Y",
+            100,
+            adjustment_set={"Z"},
+        )
+        assert identified.verdict is CounterfactualVerdict.ESTIMATED
+
+    def test_adjustment_values_join_the_abduction(self) -> None:
+        """Finding 5.4/5.5: observed adjustment variables condition the abduction."""
+        engine, _ = self._diamond()
+        without = engine.infer_counterfactual({}, {"X1": 1.0}, "Y", 200, adjustment_set={"U"})
+        with_values = engine.infer_counterfactual(
+            {},
+            {"X1": 1.0},
+            "Y",
+            200,
+            adjustment_set={"U"},
+            adjustment_values={"U": 1.0},
+        )
+        assert without.mu_y == pytest.approx(0.7 * 0.0 + 1.3 * 1.0)
+        assert with_values.mu_y == pytest.approx(0.7 * (-0.5) + 1.3 * 1.0)
+        assert with_values.sigma2_y < without.sigma2_y
+
+    def test_threshold_must_be_finite(self) -> None:
+        engine, _ = self._diamond()
+        with pytest.raises(ValueError, match="threshold must be finite"):
+            engine.infer_counterfactual({}, {"X1": 1.0}, "Y", 100, threshold=float("inf"))
+        with pytest.raises(ValueError, match="threshold must be a number"):
+            engine.infer_counterfactual({}, {"X1": 1.0}, "Y", 100, threshold=True)  # type: ignore[arg-type]
+
+    def test_abduct_rejects_a_non_positive_sample_count(self) -> None:
+        engine, _ = self._diamond()
+        with pytest.raises(ValueError, match="n_samples must be a positive int"):
+            engine.abduct({}, 0)
+        with pytest.raises(ValueError, match="unknown intervention node"):
+            engine.transfer_matrix({"nope"})

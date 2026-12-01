@@ -75,7 +75,52 @@ class TestEProcess:
             process.update(True, 0.5)  # type: ignore[arg-type]
         with pytest.raises(ValueError):
             process.update(0.5, True)  # type: ignore[arg-type]
-        with pytest.raises(ValueError):
-            process.update(1.0, -5.0)
+        # An out-of-interval betting fraction is clipped into the Ville band
+        # instead of being allowed to drive a factor non-positive.
+        assert process.update(1.0, -5.0) > 0.0
+        assert process.update(0.0, 50.0) > 0.0
+        assert process.clip_lambda(-5.0) == pytest.approx(-0.99 / 0.5)
+        assert process.clip_lambda(50.0) == pytest.approx(0.99 / 0.5)
+        with pytest.raises(ValueError, match="lam must be finite"):
+            process.clip_lambda(float("inf"))
+        with pytest.raises(ValueError, match="lam must be a number"):
+            process.clip_lambda(True)  # type: ignore[arg-type]
         with pytest.raises(ValueError):
             process.update(float("inf"), 0.5)
+
+    def test_predictable_lambda_uses_only_past_observations(self) -> None:
+        process = EProcess(mu0=0.3, alpha=0.1)
+        # With no history the fraction is a fixed, clipped default.
+        assert process.predictable_lambda() == pytest.approx(0.5)
+        for _ in range(20):
+            process.update(0.9)
+        assert process.observations == 20
+        # After seeing only high values, the plug-in fraction is positive.
+        assert process.predictable_lambda() > 0.0
+        assert process.is_rejected
+        for _ in range(20):
+            process.update(0.9)
+        # The automatic fraction keeps every factor strictly positive.
+        assert process.e_value > 0.0
+
+    def test_automatic_fraction_rejects_a_shifted_stream(self) -> None:
+        process = EProcess(mu0=0.5, alpha=0.05)
+        for _ in range(200):
+            process.update(1.0)
+        assert process.is_rejected
+        assert process.e_value >= process.threshold
+
+
+class TestBoundedSupport:
+    def test_empirical_bernstein_respects_its_bound(self) -> None:
+        sequence = EmpiricalBernsteinCS(alpha=0.05, bound=3.0)
+        assert sequence.bound == 3.0
+        for value in (0.0, 1.5, 3.0):
+            lower, upper = sequence.update(value)
+            assert 0.0 <= lower <= upper <= 3.0
+        with pytest.raises(ValueError, match=r"x must be in \[0, 3.0\]"):
+            sequence.update(3.5)
+        with pytest.raises(ValueError, match=r"x must be in \[0, 3.0\]"):
+            sequence.update(-0.1)
+        with pytest.raises(ValueError, match="bound must be finite"):
+            EmpiricalBernsteinCS(bound=float("inf"))

@@ -17,6 +17,7 @@ bytes that came back from disk, and the passport chain verifies.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -44,12 +45,16 @@ from nexus_ai_agent.creative.studio_workbench.timeline_calculus import (
 from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
     GENESIS_PASSPORT_SHA256,
     PIPELINE_STAGES,
+    RENDER_SOURCE_MODE_REAL,
+    RENDER_SOURCE_MODE_SYNTHETIC,
     Actor,
     ArtifactIntegrityError,
     ArtifactPassport,
     IdempotencyConflictError,
+    MediaDecodeError,
     SealRejectedError,
     WorkbenchOrchestrator,
+    WorkbenchValidationError,
     _build_manifest,
     _canonical_clip_fingerprint,
     _canonical_value,
@@ -59,11 +64,11 @@ from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
     _fade_weight,
     _frame_window,
     _plan_canvas,
-    _plan_frames,
     _plan_rational,
     _render_clip,
     _render_clips,
     _RenderClip,
+    _resolve_render_frames,
     _sample_window,
     _samples_per_frame,
     _strict_float,
@@ -142,9 +147,11 @@ class TestContentAddressedIdempotency:
             orchestrator.execute_vertical_slice("p", {}, (faded,), "key")
 
     def test_idempotency_conflict_when_render_options_change(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
-        orchestrator.execute_vertical_slice("p", {"frames": 2}, (_clip("clip-01"),), "key")
+        # A frame budget below the timeline's own length is refused outright (no
+        # silent truncation), so the two options compared here both cover it.
+        orchestrator.execute_vertical_slice("p", {"frames": 48}, (_clip("clip-01"),), "key")
         with pytest.raises(IdempotencyConflictError):
-            orchestrator.execute_vertical_slice("p", {"frames": 3}, (_clip("clip-01"),), "key")
+            orchestrator.execute_vertical_slice("p", {"frames": 49}, (_clip("clip-01"),), "key")
 
     def test_idempotency_conflict_when_canvas_or_rate_change(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
         orchestrator.execute_vertical_slice("p", {"resolution": [16, 9]}, (_clip("c"),), "key")
@@ -259,14 +266,25 @@ class TestCanonicalClipFingerprint:
         assert fingerprint["effects"] == ["blur", "grade"]
         assert fingerprint["metadata"] == {"camera": "A", "take": 2}
 
-    def test_effects_and_metadata_order_cannot_change_the_digest(self) -> None:
+    def test_effect_order_changes_the_digest_but_metadata_order_does_not(self) -> None:
+        # Effect application order is not commutative (blur-then-grade tints a
+        # sharp image; grade-then-blur blurs a graded one), so the sequence is
+        # part of the request.  Metadata is a set of facts, so its key order is
+        # not.
         forward = _canonical_clip_fingerprint(
             _StubClip("c", effects=("blur", "grade"), metadata=MappingProxyType({"a": 1, "b": 2}))
         )
         backward = _canonical_clip_fingerprint(
             _StubClip("c", effects=("grade", "blur"), metadata=MappingProxyType({"b": 2, "a": 1}))
         )
-        assert canonical_hash(forward) == canonical_hash(backward)
+        assert canonical_hash(forward) != canonical_hash(backward)
+        assert forward["effects"] == ["blur", "grade"]
+        assert backward["effects"] == ["grade", "blur"]
+        assert forward["metadata"] == backward["metadata"]
+        reordered_metadata = _canonical_clip_fingerprint(
+            _StubClip("c", effects=("blur", "grade"), metadata=MappingProxyType({"b": 2, "a": 1}))
+        )
+        assert canonical_hash(forward) == canonical_hash(reordered_metadata)
 
     def test_any_single_attribute_change_moves_the_digest(self) -> None:
         baseline = canonical_hash(_canonical_clip_fingerprint(_StubClip("c")))
@@ -354,16 +372,16 @@ class TestRealRenderPipeline:
         assert len(blob) == report.rendered_byte_size
         header, frames, audio = _decode_container(blob)
         assert header["version"] == 1
-        assert frames.shape == (6, 54, 96, 3)
-        assert audio.shape == (12000, 2)
+        assert frames.shape == (48, 54, 96, 3)
+        assert audio.shape == (96000, 2)
         assert frames.any() and audio.any()
 
     def test_metrics_are_measured_from_the_stored_bytes(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
         report = orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
         metrics = report.render_verification
-        assert metrics.frame_count == 6
+        assert metrics.frame_count == 48
         assert metrics.width == 96 and metrics.height == 54
-        assert metrics.audio_sample_count == 12000
+        assert metrics.audio_sample_count == 96000
         assert metrics.psnr_db > 40.0
         assert 0.0 < metrics.ssim <= 1.0
         assert metrics.mean_delta_e00 < 2.0
@@ -736,7 +754,7 @@ class TestPlanAndManifest:
         assert manifest.frame_rate == "24/1"
         assert manifest.audio_sample_rate == "48000/1"
         assert (manifest.canvas_width, manifest.canvas_height) == (96, 54)
-        assert _plan_frames({}) == 6
+        assert _resolve_render_frames({}, Fraction(1, 4), Fraction(24)) == 6
         assert manifest.sha256() == manifest.sha256()
         assert manifest.payload()["clips"][0]["clip_id"] == "c1"
 
@@ -744,7 +762,7 @@ class TestPlanAndManifest:
         assert _plan_canvas({"resolution": [32, 18]}) == (32, 18)
         assert _plan_canvas({"resolution": (32, 18)}) == (32, 18)
         assert _plan_canvas({"resolution": {"width": 32, "height": 18}}) == (32, 18)
-        assert _plan_frames({"frames": 2}) == 2
+        assert _resolve_render_frames({"frames": 8}, Fraction(1, 4), Fraction(24)) == 8
         assert _plan_rational({"frame_rate": Fraction(25)}, "frame_rate", Fraction(24)) == "25/1"
 
     def test_invalid_plans_fail_closed(self) -> None:
@@ -755,7 +773,7 @@ class TestPlanAndManifest:
         with pytest.raises(ValueError, match=r"plan.resolution\[1\] must be > 0"):
             _plan_canvas({"resolution": [32, 0]})
         with pytest.raises(ValueError, match=r"plan.frames must be > 0"):
-            _plan_frames({"frames": 0})
+            _resolve_render_frames({"frames": 0}, Fraction(1, 4), Fraction(24))
         with pytest.raises(ValueError, match=r"plan.frame_rate must be > 0"):
             _plan_rational({"frame_rate": -1}, "frame_rate", Fraction(24))
         with pytest.raises(TypeError, match="exact rational time"):
@@ -972,21 +990,30 @@ class TestActorGate:
 
 
 class TestSigningKeyResolution:
-    def test_explicit_str_key_is_domain_separated(self) -> None:
-        resolved = mod._resolve_signing_key(KEY)
-        assert resolved == hashlib.sha256(b"nexus-workbench-passport-v1:" + KEY.encode()).digest()
+    def _resolve(self, tmp_path: Path, key: Any) -> bytes:
+        made = WorkbenchOrchestrator(tmp_path / "l.db", cas_dir=tmp_path / "cas", signing_key=key)
+        try:
+            return made._signing_key
+        finally:
+            made.close()
 
-    def test_bytes_key_is_used_verbatim(self) -> None:
-        assert mod._resolve_signing_key(b"k" * 16) == b"k" * 16
-        assert mod._resolve_signing_key(bytearray(b"k" * 16)) == b"k" * 16
+    def test_explicit_str_key_is_domain_separated(self, tmp_path: Path) -> None:
+        assert (
+            self._resolve(tmp_path, KEY)
+            == hashlib.sha256(b"nexus-workbench-passport-v1:" + KEY.encode()).digest()
+        )
 
-    def test_invalid_keys_fail_closed(self) -> None:
-        with pytest.raises(ValueError, match="must not be empty"):
-            mod._resolve_signing_key("")
-        with pytest.raises(ValueError, match="at least 16 bytes"):
-            mod._resolve_signing_key(b"short")
+    def test_bytes_key_is_used_verbatim(self, tmp_path: Path) -> None:
+        assert self._resolve(tmp_path, b"k" * 16) == b"k" * 16
+        assert self._resolve(tmp_path, bytearray(b"k" * 16)) == b"k" * 16
+
+    def test_invalid_keys_fail_closed(self, tmp_path: Path) -> None:
+        with pytest.raises(mod.WorkbenchConfigurationError, match="must not be empty"):
+            self._resolve(tmp_path, "")
+        with pytest.raises(mod.WorkbenchConfigurationError, match="at least 16 bytes"):
+            self._resolve(tmp_path, b"short")
         with pytest.raises(TypeError, match="str, bytes, or None"):
-            mod._resolve_signing_key(42)  # type: ignore[arg-type]
+            self._resolve(tmp_path, 42)
 
     def test_environment_key_is_used(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(mod._KEY_ENV, KEY)
@@ -994,16 +1021,81 @@ class TestSigningKeyResolution:
         try:
             report = made.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
             assert made.verify_passport(report.passport) is True
-            assert made._signing_key == mod._resolve_signing_key(KEY)
+            assert (
+                made._signing_key
+                == hashlib.sha256(b"nexus-workbench-passport-v1:" + KEY.encode()).digest()
+            )
         finally:
             made.close()
 
-    def test_absent_key_is_generated_per_orchestrator(
+    def test_legacy_environment_variable_is_still_honoured(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv(mod._KEY_ENV, raising=False)
+        monkeypatch.setenv(mod._LEGACY_KEY_ENV, KEY)
+        made = WorkbenchOrchestrator(tmp_path / "l.db", cas_dir=tmp_path / "cas")
+        try:
+            assert (
+                made._signing_key
+                == hashlib.sha256(b"nexus-workbench-passport-v1:" + KEY.encode()).digest()
+            )
+        finally:
+            made.close()
+
+    def test_absent_key_persists_per_ledger(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(mod._KEY_ENV, raising=False)
+        monkeypatch.delenv(mod._LEGACY_KEY_ENV, raising=False)
         first = WorkbenchOrchestrator(tmp_path / "a.db", cas_dir=tmp_path / "a")
-        second = WorkbenchOrchestrator(tmp_path / "b.db", cas_dir=tmp_path / "b")
+        same_ledger = WorkbenchOrchestrator(tmp_path / "a.db", cas_dir=tmp_path / "a")
+        other_ledger = WorkbenchOrchestrator(tmp_path / "b.db", cas_dir=tmp_path / "b")
+        try:
+            assert len(first._signing_key) == 32
+            # Restarting against the same ledger reuses the sealed key; a
+            # different ledger gets its own.
+            assert same_ledger._signing_key == first._signing_key
+            assert other_ledger._signing_key != first._signing_key
+            key_file = tmp_path / "a.signing.key"
+            assert key_file.is_file()
+            assert (key_file.stat().st_mode & 0o777) == 0o600
+            assert key_file.read_bytes() == first._signing_key
+        finally:
+            first.close()
+            same_ledger.close()
+            other_ledger.close()
+
+    def test_production_requires_a_configured_key(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(mod._KEY_ENV, raising=False)
+        monkeypatch.delenv(mod._LEGACY_KEY_ENV, raising=False)
+        monkeypatch.setenv(mod._ENV_NAME, "production")
+        with pytest.raises(mod.WorkbenchConfigurationError, match="required in production"):
+            WorkbenchOrchestrator(tmp_path / "p.db")
+        monkeypatch.delenv(mod._ENV_NAME)
+        with pytest.raises(mod.WorkbenchConfigurationError, match="required in production"):
+            WorkbenchOrchestrator(tmp_path / "p.db", require_configured_key=True)
+        allowed = WorkbenchOrchestrator(tmp_path / "p.db", signing_key=KEY)
+        try:
+            assert allowed._signing_key
+        finally:
+            allowed.close()
+
+    def test_a_corrupt_key_file_fails_closed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(mod._KEY_ENV, raising=False)
+        monkeypatch.delenv(mod._LEGACY_KEY_ENV, raising=False)
+        (tmp_path / "c.signing.key").write_bytes(b"too-short")
+        with pytest.raises(mod.WorkbenchConfigurationError, match="expected 32"):
+            WorkbenchOrchestrator(tmp_path / "c.db")
+
+    def test_in_memory_ledger_uses_a_per_process_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(mod._KEY_ENV, raising=False)
+        monkeypatch.delenv(mod._LEGACY_KEY_ENV, raising=False)
+        first = WorkbenchOrchestrator(":memory:")
+        second = WorkbenchOrchestrator(":memory:")
         try:
             assert len(first._signing_key) == 32
             assert first._signing_key != second._signing_key
@@ -1073,3 +1165,300 @@ class TestTimelineStillCompiles:
         )
         manifest = _build_manifest("p", {}, RationalTimeline(clips).clips)
         assert [fingerprint["clip_id"] for fingerprint in manifest.clip_fingerprints] == ["a", "b"]
+
+
+# --------------------------------------------------------------------------- #
+# P0/P1 AUDIT REMEDIATION — the 12 falsifiable findings
+# --------------------------------------------------------------------------- #
+def _lawed(clip: TimelineClip, law: CrossfadeLaw) -> TimelineClip:
+    return dataclasses.replace(clip, crossfade_law=law)
+
+
+def _effected(clip: TimelineClip, effects: tuple[Any, ...]) -> TimelineClip:
+    return dataclasses.replace(clip, effects=effects)
+
+
+class TestAuditRemediationIdempotency:
+    def test_crossfade_law_change_conflicts(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        """Finding 1: the law changes every transition sample, so it is bound."""
+        orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "key-law")
+        equal_power = _lawed(_clip("c1"), CrossfadeLaw.EQUAL_POWER_CONSTANT_LOUDNESS)
+        with pytest.raises(IdempotencyConflictError):
+            orchestrator.execute_vertical_slice("p", {}, (equal_power,), "key-law")
+
+    def test_crossfade_law_changes_the_rendered_artifact(self, tmp_path: Path) -> None:
+        linear = WorkbenchOrchestrator(tmp_path / "l.db", cas_dir=tmp_path / "l", signing_key=KEY)
+        power = WorkbenchOrchestrator(tmp_path / "p.db", cas_dir=tmp_path / "p", signing_key=KEY)
+        try:
+            with_fades = _clip("c1", Fraction(0), Fraction(2), fade_in=Fraction(1))
+            first = linear.execute_vertical_slice("p", {}, (with_fades,), "k")
+            second = power.execute_vertical_slice(
+                "p", {}, (_lawed(with_fades, CrossfadeLaw.EQUAL_POWER_CONSTANT_LOUDNESS),), "k"
+            )
+        finally:
+            linear.close()
+            power.close()
+        assert first.rendered_artifact_sha256 != second.rendered_artifact_sha256
+
+    def test_effect_order_conflicts_and_changes_the_artifact(self, tmp_path: Path) -> None:
+        """Finding 2: effect order is semantics, in the digest *and* the bytes."""
+        forward = WorkbenchOrchestrator(tmp_path / "f.db", cas_dir=tmp_path / "f", signing_key=KEY)
+        backward = WorkbenchOrchestrator(tmp_path / "b.db", cas_dir=tmp_path / "b", signing_key=KEY)
+        first = _effected(_clip("c1"), ({"kind": "gain", "db": -6.0}, {"kind": "invert"}))
+        swapped = _effected(_clip("c1"), ({"kind": "invert"}, {"kind": "gain", "db": -6.0}))
+        try:
+            report_a = forward.execute_vertical_slice("p", {}, (first,), "k")
+            report_b = backward.execute_vertical_slice("p", {}, (swapped,), "k")
+            assert report_a.rendered_artifact_sha256 != report_b.rendered_artifact_sha256
+            assert report_a.payload_hash != report_b.payload_hash
+            with pytest.raises(IdempotencyConflictError):
+                forward.execute_vertical_slice("p", {}, (swapped,), "k")
+        finally:
+            forward.close()
+            backward.close()
+
+
+class TestFullPassportVerification:
+    def test_a_fresh_orchestrator_on_the_same_ledger_verifies(self, tmp_path: Path) -> None:
+        """Finding 3: restarting must not invalidate a sealed passport."""
+        first = WorkbenchOrchestrator(tmp_path / "ledger.db", cas_dir=tmp_path / "cas")
+        try:
+            first.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        finally:
+            first.close()
+        restarted = WorkbenchOrchestrator(tmp_path / "ledger.db", cas_dir=tmp_path / "cas")
+        try:
+            report = restarted.verify_full_artifact_passport("p", "k")
+            assert report.valid is True
+            assert report.reason == "OK"
+            assert all(ok for _, ok in report.checks)
+            assert [name for name, _ in report.checks] == [
+                "passport_recorded",
+                "signature",
+                "stage_receipts",
+                "merkle_root",
+                "previous_passport",
+                "cas_artifact",
+                "revision_binding",
+            ]
+            assert restarted.verify_sealed_passport("p", "k") is True
+        finally:
+            restarted.close()
+
+    def test_unknown_passport_is_reported_not_guessed(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        report = orchestrator.verify_full_artifact_passport("p", "missing")
+        assert report.valid is False
+        assert report.reason == "PASSPORT_MISSING"
+        with pytest.raises(ValueError, match="project_id"):
+            orchestrator.verify_full_artifact_passport("", "k")
+        with pytest.raises(ValueError, match="idempotency_key"):
+            orchestrator.verify_full_artifact_passport("p", "")
+
+    def test_cas_corruption_and_deletion_are_detected(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        """Finding 4: a passport is not valid if the bytes it names are gone."""
+        report = orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        artifact = orchestrator.cas_path_for(report.rendered_artifact_sha256)
+        payload = bytearray(artifact.read_bytes())
+        payload[10] ^= 0xFF
+        artifact.write_bytes(bytes(payload))
+        corrupted = orchestrator.verify_full_artifact_passport("p", "k")
+        assert corrupted.valid is False
+        assert corrupted.reason == "CAS_ARTIFACT_CORRUPTED"
+
+        artifact.unlink()
+        missing = orchestrator.verify_full_artifact_passport("p", "k")
+        assert missing.valid is False
+        assert missing.reason == "CAS_ARTIFACT_MISSING"
+
+    def test_cas_size_mismatch_is_detected(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        report = orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        artifact = orchestrator.cas_path_for(report.rendered_artifact_sha256)
+        artifact.write_bytes(artifact.read_bytes()[:-1])
+        assert orchestrator.verify_full_artifact_passport("p", "k").reason == (
+            "CAS_ARTIFACT_SIZE_MISMATCH"
+        )
+
+    def test_a_symlinked_cas_entry_is_refused(self, orchestrator, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+        report = orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        artifact = orchestrator.cas_path_for(report.rendered_artifact_sha256)
+        target = tmp_path / "elsewhere.bin"
+        target.write_bytes(artifact.read_bytes())
+        artifact.unlink()
+        artifact.symlink_to(target)
+        assert orchestrator.verify_full_artifact_passport("p", "k").reason == (
+            "CAS_ARTIFACT_CORRUPTED"
+        )
+
+    def test_tampered_passport_and_receipts_are_detected(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        report = orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        conn = orchestrator._connect()
+        stored = json.loads(
+            conn.execute(
+                "SELECT passport_json FROM workbench_passports WHERE idempotency_key = 'k'"
+            ).fetchone()[0]
+        )
+        tampered = dict(stored)
+        tampered["revision_pin"] = "f" * 64
+        conn.execute(
+            "UPDATE workbench_passports SET passport_json = ? WHERE idempotency_key = 'k'",
+            (json.dumps(tampered),),
+        )
+        conn.commit()
+        assert orchestrator.verify_full_artifact_passport("p", "k").reason == (
+            "PASSPORT_DIGEST_MISMATCH"
+        )
+
+        conn.execute(
+            "UPDATE workbench_passports SET passport_json = ? WHERE idempotency_key = 'k'",
+            (json.dumps(stored),),
+        )
+        conn.execute(
+            "DELETE FROM workbench_steps_v2 WHERE idempotency_key = 'k' AND stage = 'decision'"
+        )
+        conn.commit()
+        assert orchestrator.verify_full_artifact_passport("p", "k").reason == (
+            "STAGE_RECEIPTS_INCOMPLETE"
+        )
+        assert report.passport is not None
+
+    def test_a_wrong_signing_key_is_detected(self, orchestrator, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+        orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        stranger = WorkbenchOrchestrator(
+            tmp_path / "ledger.db", cas_dir=tmp_path / "cas", signing_key=b"x" * 32
+        )
+        try:
+            assert stranger.verify_full_artifact_passport("p", "k").reason == "SIGNATURE_INVALID"
+        finally:
+            stranger.close()
+
+    def test_a_broken_predecessor_chain_is_detected(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k1")
+        orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k2")
+        conn = orchestrator._connect()
+        conn.execute(
+            "UPDATE workbench_passports SET passport_json = '{}' WHERE idempotency_key = 'k1'"
+        )
+        conn.commit()
+        assert orchestrator.verify_full_artifact_passport("p", "k2").reason == (
+            "PREVIOUS_PASSPORT_INVALID"
+        )
+
+    def test_a_genesis_passport_with_no_predecessor_is_valid(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        report = orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        assert report.passport.prev_passport_sha256 == GENESIS_PASSPORT_SHA256
+        assert orchestrator.verify_full_artifact_passport("p", "k").valid is True
+
+
+class TestRealMediaPipeline:
+    def _wav(self, path: Path, *, samples: int = 4800, rate: int = 48000) -> None:
+        import math
+        import wave as wave_module
+
+        frames = bytearray()
+        for index in range(samples):
+            value = int(20000 * math.sin(2.0 * math.pi * 440.0 * index / rate))
+            frames += value.to_bytes(2, "little", signed=True) * 2
+        with wave_module.open(str(path), "wb") as handle:
+            handle.setnchannels(2)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(bytes(frames))
+
+    def test_real_media_file_is_decoded_and_reported_honestly(self, tmp_path: Path) -> None:
+        """Finding 10: a real file is decoded, and the report says so."""
+        source = tmp_path / "source.wav"
+        self._wav(source)
+        orchestrator = WorkbenchOrchestrator(
+            tmp_path / "l.db", cas_dir=tmp_path / "cas", signing_key=KEY
+        )
+        try:
+            clip = dataclasses.replace(_clip("c1"), source_path=str(source))
+            report = orchestrator.execute_vertical_slice("p", {"resolution": [8, 8]}, (clip,), "k")
+            metrics = report.render_verification
+            assert metrics.render_source_mode == RENDER_SOURCE_MODE_REAL
+            assert metrics.real_media_clip_count == 1
+            assert metrics.synthetic_clip_count == 0
+            # The standard export is decodable and complete: no truncation.
+            import wave as wave_module
+
+            wav_path = orchestrator.wav_path_for(metrics.rendered_wav_sha256)
+            with wave_module.open(str(wav_path), "rb") as handle:
+                assert handle.getframerate() == 48000
+                assert handle.getnframes() == metrics.audio_sample_count
+                assert handle.getnchannels() == 2
+                assert len(handle.readframes(handle.getnframes())) > 0
+        finally:
+            orchestrator.close()
+
+    def test_synthetic_render_is_labelled_synthetic(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        report = orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
+        assert report.render_verification.render_source_mode == RENDER_SOURCE_MODE_SYNTHETIC
+        assert report.render_verification.synthetic_clip_count == 1
+
+    def test_undecodable_media_fails_closed(self, tmp_path: Path) -> None:
+        broken = tmp_path / "broken.wav"
+        broken.write_bytes(b"not a wave file")
+        orchestrator = WorkbenchOrchestrator(
+            tmp_path / "l.db", cas_dir=tmp_path / "cas", signing_key=KEY
+        )
+        try:
+            clip = dataclasses.replace(_clip("c1"), source_path=str(broken))
+            with pytest.raises(MediaDecodeError):
+                orchestrator.execute_vertical_slice("p", {}, (clip,), "k")
+            # The failed attempt leaves neither a reservation nor a CAS blob.
+            assert orchestrator.get_report("k", "p") is None
+            assert not any((tmp_path / "cas").glob("*.wbx"))
+        finally:
+            orchestrator.close()
+
+    def test_a_symlinked_media_file_is_refused(self, tmp_path: Path) -> None:
+        target = tmp_path / "real.wav"
+        self._wav2(target)
+        link = tmp_path / "link.wav"
+        link.symlink_to(target)
+        orchestrator = WorkbenchOrchestrator(
+            tmp_path / "l.db", cas_dir=tmp_path / "cas", signing_key=KEY
+        )
+        try:
+            clip = dataclasses.replace(_clip("c1"), source_path=str(link))
+            with pytest.raises(MediaDecodeError, match="symlink"):
+                orchestrator.execute_vertical_slice("p", {}, (clip,), "k")
+        finally:
+            orchestrator.close()
+
+    def _wav2(self, path: Path) -> None:
+        self._wav(path)
+
+
+class TestResourceBounds:
+    def test_oversized_canvas_is_refused_before_allocation(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        with pytest.raises(WorkbenchValidationError, match="pixel cap"):
+            orchestrator.execute_vertical_slice(
+                "p", {"resolution": [16384, 16384]}, (_clip("c1"),), "k"
+            )
+        # A dimension outside the canvas rails is refused too.
+        with pytest.raises(WorkbenchValidationError, match="outside 1..3840"):
+            orchestrator.execute_vertical_slice("p", {"resolution": [3841, 1]}, (_clip("c1"),), "k")
+        with pytest.raises(WorkbenchValidationError, match="outside 1..3840"):
+            orchestrator.execute_vertical_slice("p", {"resolution": [9000, 1]}, (_clip("c1"),), "k")
+
+    def test_too_many_clips_are_refused(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        clips = tuple(_clip(f"c{i}", Fraction(0)) for i in range(500))
+        with pytest.raises(WorkbenchValidationError, match=r"clip count 500 is outside"):
+            orchestrator.execute_vertical_slice("p", {}, clips, "k")
+
+    def test_a_truncating_frame_budget_is_refused(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        with pytest.raises(WorkbenchValidationError, match="would truncate"):
+            orchestrator.execute_vertical_slice("p", {"frames": 6}, (_clip("c1"),), "k")
+
+    def test_a_timeline_longer_than_the_cap_is_refused(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        with pytest.raises(WorkbenchValidationError, match="exceeds the 300s cap"):
+            orchestrator.execute_vertical_slice(
+                "p", {}, (_clip("c1", Fraction(0), Fraction(400)),), "k"
+            )
+
+    def test_a_canvas_beyond_the_pixel_cap_is_refused(self, orchestrator) -> None:  # type: ignore[no-untyped-def]
+        with pytest.raises(WorkbenchValidationError, match="pixel cap"):
+            orchestrator.execute_vertical_slice(
+                "p", {"resolution": [3000, 3000]}, (_clip("c1"),), "k"
+            )

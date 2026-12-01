@@ -69,6 +69,17 @@ jobs:
             printf '::warning title=mypy::%s error line(s) in total\n' "$(grep -cE ': error:' mypy.log || true)"
             exit 1
           fi
+      # The three Stage 5 memory modules this wave rewrote are held to
+      # ``--strict`` on top of the repo-wide run: they carry the audit's causal
+      # and anytime-valid guarantees, so an untyped ``Any`` leaking through
+      # them is a finding, not a style preference.  Scoped to those paths so the
+      # pre-existing codebase is not forced to change in this PR.
+      - name: mypy --strict (Stage 5 memory remediation surface)
+        run: |
+          mypy --strict \
+            src/nexus_ai_agent/memory/counterfactual_engine.py \
+            src/nexus_ai_agent/memory/lineage_reconciler.py \
+            src/nexus_ai_agent/memory/sequential_inference.py
       # Dependency truth (audit A-05): undeclared imports / unused declarations
       # are a red build. Optional integrations are allow-listed in pyproject.
       # Same annotation treatment as mypy.

@@ -431,8 +431,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "W34_idempotency_hash_comparison_inverted",
         ORCHESTRATOR,
-        "                if row[0] != request_sha256:\n",
-        "                if row[0] == request_sha256:\n",
+        "                if str(row[0]) != request_sha256:\n",
+        "                if str(row[0]) == request_sha256:\n",
         "a replay with a different request digest must conflict; inverting the "
         "comparison makes every replay conflict and every conflict replay",
         _wb("test_workbench_semantic_hardening.py", "TestContentAddressedIdempotency"),
@@ -449,10 +449,14 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "W36_revision_pin_forgets_its_parent",
         ORCHESTRATOR,
-        "            parent_revision_id = (\n"
-        "                GENESIS_PASSPORT_SHA256 if parent_row is None else str(parent_row[0])\n"
-        "            )\n",
-        "            parent_revision_id = GENESIS_PASSPORT_SHA256\n",
+        '            "WHERE project_id = ? AND status = \'COMPLETED\' ORDER BY rowid DESC LIMIT 1",\n'
+        "            (project_id,),\n"
+        "        ).fetchone()\n"
+        "        return GENESIS_PASSPORT_SHA256 if row is None else str(row[0])\n",
+        '            "WHERE project_id = ? AND status = \'COMPLETED\' ORDER BY rowid DESC LIMIT 1",\n'
+        "            (project_id,),\n"
+        "        ).fetchone()\n"
+        "        return GENESIS_PASSPORT_SHA256\n",
         "every pinned revision must name its predecessor; a constant parent severs "
         "the revision hash chain, so a re-pin claims to be the first revision",
         _wb("test_workbench_semantic_hardening.py", "TestContentAddressedIdempotency"),
@@ -460,8 +464,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "W37_actor_authority_gate_disabled",
         ORCHESTRATOR,
-        "            if not resolved_actor.may_seal:\n",
-        "            if False:\n",
+        "        if not actor.may_seal:\n",
+        "        if False:\n",
         "Law R31: a gated claim is published only when the gate answers True. "
         "Sealing for an inactive or read-only actor publishes an acceptance "
         "that no authority ever granted",
@@ -600,8 +604,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "M14_abduction_skipped",
         COUNTERFACTUAL,
-        "        if observed:\n",
-        "        if False:\n",
+        "        posterior_mean: np.ndarray = gain @ residual\n",
+        "        posterior_mean: np.ndarray = np.zeros_like(residual)\n",
         "without abduction the counterfactual keeps the prior noise and "
         "ignores the evidence it is conditioned on",
         _mem("test_counterfactual_engine.py", "TestCounterfactualEngine"),
@@ -626,8 +630,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "M17_unidentifiable_path_accepted",
         COUNTERFACTUAL,
-        "                if not mutilated.is_d_separated(treatment, outcome, set()):\n",
-        "                if False:\n",
+        "            if not mutilated.is_d_separated(treatment, outcome, set()):\n",
+        "            if False:\n",
         "an open back-door path without an adjustment set makes the effect "
         "unidentifiable; answering anyway is the cardinal causal sin",
         _mem("test_counterfactual_engine.py", "TestCounterfactualEngine"),
@@ -635,8 +639,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "M18_adjustment_set_not_verified",
         COUNTERFACTUAL,
-        "            elif not self._dag.is_valid_backdoor_set(treatment, outcome, set(adjustment_set)):\n",
-        "            elif False:\n",
+        "        if not self._dag.is_valid_backdoor_set(treatment, outcome, set(adjustment_set)):\n",
+        "        if False:\n",
         "a caller-supplied adjustment set must satisfy the back-door criterion "
         "before it is trusted",
         _mem("test_counterfactual_engine.py", "TestCounterfactualEngine"),
@@ -656,8 +660,12 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "M20_orphan_detection_disabled",
         LINEAGE,
-        "                if parent is None:\n",
-        "                if False:\n",
+        "                parent = by_id.get(parent_id)\n"
+        "                if parent is None:\n"
+        "                    orphans.append(node.node_id)\n",
+        "                parent = by_id.get(parent_id)\n"
+        "                if False:\n"
+        "                    orphans.append(node.node_id)\n",
         "a parent that is absent from the reconciled set is an orphan; silence "
         "here reports a broken DAG as consistent",
         _mem("test_lineage_reconciler.py", "TestLineageReconciler"),
@@ -683,8 +691,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "M23_consistency_ignores_orphans",
         LINEAGE,
-        "        is_consistent = not orphans_t and not inversions_t and not mismatches_t\n",
-        "        is_consistent = not inversions_t and not mismatches_t\n",
+        "        is_consistent = not orphans_t and not inversions_t and not mismatches_t and not cycles_t\n",
+        "        is_consistent = not inversions_t and not mismatches_t and not cycles_t\n",
         "a report can be consistent only when orphans, inversions and digest "
         "mismatches are all empty",
         _mem("test_lineage_reconciler.py", "TestLineageReconciler"),
@@ -743,8 +751,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "M29_e_process_factor_uses_plus_mu0",
         SEQUENTIAL,
-        "        factor = 1.0 + lam_f * (value - self._mu0)\n",
-        "        factor = 1.0 + lam_f * (value + self._mu0)\n",
+        "        factor = 1.0 + fraction * (value - self._mu0)\n",
+        "        factor = 1.0 + fraction * (value + self._mu0)\n",
         "the e-factor is 1 + lam(X - mu0); a plus makes every null observation evidence against H0",
         _mem("test_sequential_inference.py", "TestEProcess"),
     ),
@@ -778,8 +786,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "M33_eb_lower_bound_not_clamped",
         SEQUENTIAL,
-        "        return (max(0.0, self._mean - radius), min(1.0, self._mean + radius))\n",
-        "        return (self._mean - radius, min(1.0, self._mean + radius))\n",
+        "        return (max(0.0, self._mean - radius), min(self._bound, self._mean + radius))\n",
+        "        return (self._mean - radius, min(self._bound, self._mean + radius))\n",
         "observations live in [0, 1]; a bound outside the support is not a "
         "statement about any admissible data",
         _mem("test_sequential_inference.py", "TestEmpiricalBernsteinCS"),

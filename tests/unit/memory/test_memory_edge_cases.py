@@ -133,8 +133,10 @@ class TestCounterfactualWithoutEvidence:
         result = engine.infer_counterfactual({}, {"X": 3.0}, "Y", 100)
         assert result.verdict is CounterfactualVerdict.ESTIMATED
         # No evidence means no abduction: mu_Y = 2 * 3 = 6 with the prior noise.
+        # The surgery also removes eps_X, so only Var(eps_Y) remains -- inflated
+        # by 1 + 1/n because the posterior is estimated from n = 100 samples.
         assert result.mu_y == pytest.approx(6.0)
-        assert result.sigma2_y == pytest.approx(1.0)
+        assert result.sigma2_y == pytest.approx(1.0 * (1.0 + 1.0 / 100))
 
 
 class TestStrategyMemoryGuards:

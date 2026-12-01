@@ -1,15 +1,23 @@
 """Pearl's 3-step structural counterfactual engine (Wave 4).
 
-Implements abduction (regularized linear-Gaussian Joseph-form covariance
-update), action (graph surgery ``M_{do(X=x)}``), and prediction
-(topological propagation of the structural equations) for a linear-Gaussian
-SCM, with Probability of Necessity and Sufficiency (PNS) bounds.
+Implements abduction (Joseph-form linear-Gaussian posterior over the exogenous
+noise), action (graph surgery ``M_{do(X=x)}``), and prediction (topological
+propagation of the structural equations) for a linear-Gaussian SCM, with
+Fréchet–Tian–Pearl Probability-of-Necessity-and-Sufficiency bounds.
 
-Epistemic honesty (Invariant 8): when the sample size is below
-``min_samples`` or the back-door adjustment set does not exist
-(``UNIDENTIFIABLE``), the engine returns
-``CounterfactualVerdict.ABSTAIN_INSUFFICIENT_EVIDENCE`` instead of a
-fabricated estimate.
+The algebra is matrix-exact.  Writing the structural model as
+``X = B X + eps`` with ``B`` strictly lower triangular in topological order, the
+total-effect transfer matrix is ``M = (I - B)^{-1}``, so ``X = M eps``.  Observing
+an *endogenous* variable ``X_i`` is therefore a linear observation of the noise
+vector with row ``M_i`` — not the unit vector ``e_i`` — and the posterior
+covariance of the outcome after surgery is ``M_do P+ M_do^T``, which carries
+every cross-covariance term (``2 beta_i beta_j Cov(X_i, X_j)``) exactly instead
+of the diagonal-only sum a recursive variance propagation produces.
+
+Epistemic honesty (Invariant 8): when the sample size is below ``min_samples``
+or any treatment is not back-door identifiable, the engine returns
+``CounterfactualVerdict.ABSTAIN_INSUFFICIENT_EVIDENCE`` / ``UNIDENTIFIABLE``
+instead of a fabricated estimate.
 """
 
 from __future__ import annotations
@@ -23,6 +31,13 @@ from types import MappingProxyType
 import numpy as np
 
 from nexus_ai_agent.memory.causal_graph import CausalDAG
+
+#: Evidence in a structural counterfactual is *exact*: ``X_i = x_i`` determines
+#: the disturbances, it does not measure them with the structural noise.  The
+#: Kalman update therefore uses a numerical ridge (scaled to the observed noise
+#: variances, so the units match) instead of ``R = diag(sigma^2)``, which would
+#: bias every counterfactual toward the observational mean.
+_ABDUCTION_RIDGE = 1e-6
 
 __all__ = [
     "CounterfactualEngine",
@@ -42,7 +57,13 @@ class CounterfactualVerdict(str, Enum):
 
 @dataclass(frozen=True)
 class CounterfactualResult:
-    """Counterfactual outcome distribution and PNS bounds."""
+    """Counterfactual outcome distribution and PNS bounds.
+
+    ``mu_y``/``sigma2_y`` describe ``Y`` under the *active* intervention and
+    ``mu_y_baseline``/``sigma2_y_baseline`` the same outcome under the baseline
+    regime, so ``p_active`` and ``p_baseline`` are two genuinely different tail
+    probabilities and the Tian–Pearl bounds are non-degenerate.
+    """
 
     verdict: CounterfactualVerdict
     mu_y: float
@@ -51,6 +72,10 @@ class CounterfactualResult:
     pns_upper: float
     n_samples: int
     reason: str
+    mu_y_baseline: float = 0.0
+    sigma2_y_baseline: float = 0.0
+    p_active: float = 0.0
+    p_baseline: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -129,8 +154,54 @@ class CounterfactualEngine:
         self._dag = dag
         self._min_samples = min_samples
 
+    # ------------------------------------------------------------ algebra --
+
+    def _index(self) -> dict[str, int]:
+        return {node: i for i, node in enumerate(self._scm.topological_order)}
+
+    def structural_matrix(self) -> np.ndarray:
+        """``B`` with ``B[i, j]`` the coefficient of parent ``j`` in node ``i``."""
+        index = self._index()
+        dim = len(index)
+        matrix = np.zeros((dim, dim), dtype=np.float64)
+        for node in self._scm.topological_order:
+            row = index[node]
+            for parent, coefficient in self._scm.coefficients[node].items():
+                matrix[row, index[parent]] = float(coefficient)
+        return matrix
+
+    def transfer_matrix(self, intervened: frozenset[str] | set[str] | None = None) -> np.ndarray:
+        """``M_do``: how exogenous noise reaches every variable after surgery.
+
+        ``do(X_k = x)`` does two things to the transfer matrix, and both matter:
+
+        * the structural equation of ``X_k`` is cut (row ``k`` of ``B`` becomes
+          zero), because the intervention replaces it;
+        * the disturbance ``eps_k`` stops existing, so column ``k`` is zeroed as
+          well.  Keeping it would leave ``eps_k`` flowing into ``X_k``'s
+          descendants -- the surgery would leak the very variance it removes.
+        """
+        matrix = self.structural_matrix()
+        index = self._index()
+        if intervened:
+            for node in sorted(intervened):
+                if node not in index:
+                    raise ValueError(f"unknown intervention node {node!r}")
+                matrix[index[node], :] = 0.0
+        identity = np.eye(matrix.shape[0], dtype=np.float64)
+        # ``B`` is strictly triangular, so ``I - B`` is unit triangular and this
+        # inverse is exact up to floating-point rounding.
+        transfer: np.ndarray = np.linalg.inv(identity - matrix)
+        if intervened:
+            for node in sorted(intervened):
+                row = index[node]
+                transfer[row, :] = 0.0
+                transfer[:, row] = 0.0
+        return transfer
+
+    @staticmethod
     def _joseph_update(
-        self, prior_cov: np.ndarray, observation: np.ndarray, noise_cov: np.ndarray
+        prior_cov: np.ndarray, observation: np.ndarray, noise_cov: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
         """Joseph-form posterior: (I-KH) P (I-KH)^T + K R K^T (PSD-guaranteed)."""
         dim = prior_cov.shape[0]
@@ -142,6 +213,84 @@ class CounterfactualEngine:
         posterior = 0.5 * (posterior + posterior.T)
         return posterior, gain
 
+    def abduct(
+        self,
+        evidence: Mapping[str, float],
+        n_samples: int,
+        adjustment_values: Mapping[str, float] | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Posterior ``(mean, covariance)`` of the exogenous noise vector.
+
+        The observation matrix is built from the *transfer* matrix rows of the
+        observed endogenous variables (``H[i] = M[index(i), :]``), because
+        observing ``X_i`` observes a linear combination of every upstream
+        disturbance.  The finite-sample estimate of that posterior carries
+        ``1/sqrt(n)`` error, so the prior is inflated by ``1 + 1/n``.
+        """
+        if isinstance(n_samples, bool) or not isinstance(n_samples, int) or n_samples <= 0:
+            raise ValueError("n_samples must be a positive int")
+        index = self._index()
+        order = list(self._scm.topological_order)
+        dim = len(order)
+        variances = np.diag([self._scm.noise_variances[node] for node in order])
+        prior_cov = variances * (1.0 + 1.0 / float(n_samples))
+        conditioned: dict[str, float] = {
+            node: float(value) * 1.0 for node, value in evidence.items()
+        }
+        for node, value in (adjustment_values or {}).items():
+            conditioned[node] = float(value)
+        if not conditioned:
+            return np.zeros(dim, dtype=np.float64), prior_cov
+        observed = sorted(conditioned, key=lambda node: index[node])
+        transfer = self.transfer_matrix()
+        observation = np.vstack([transfer[index[node], :] for node in observed])
+        noise_cov = (
+            np.diag([self._scm.noise_variances[node] for node in observed]) * _ABDUCTION_RIDGE
+        )
+        posterior_cov, gain = self._joseph_update(prior_cov, observation, noise_cov)
+        residual = np.array([conditioned[node] for node in observed], dtype=np.float64)
+        posterior_mean: np.ndarray = gain @ residual
+        return posterior_mean, posterior_cov
+
+    def predict(
+        self,
+        posterior_mean: np.ndarray,
+        posterior_cov: np.ndarray,
+        intervention: Mapping[str, float],
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Propagate the abducted posterior through the mutilated model."""
+        index = self._index()
+        order = list(self._scm.topological_order)
+        dim = len(order)
+        means = np.zeros(dim, dtype=np.float64)
+        for node in order:
+            row = index[node]
+            if node in intervention:
+                means[row] = float(intervention[node])
+                continue
+            value = float(posterior_mean[row])
+            for parent, coefficient in self._scm.coefficients[node].items():
+                value += float(coefficient) * float(means[index[parent]])
+            means[row] = value
+        transfer = self.transfer_matrix(set(intervention))
+        covariance = transfer @ posterior_cov @ transfer.T
+        covariance = 0.5 * (covariance + covariance.T)
+        return means, covariance
+
+    # ------------------------------------------------------------ queries --
+
+    def _treatment_is_identifiable(
+        self, treatment: str, outcome: str, adjustment_set: set[str] | None
+    ) -> tuple[bool, str]:
+        if adjustment_set is None:
+            mutilated = self._dag.without_outgoing(treatment)
+            if not mutilated.is_d_separated(treatment, outcome, set()):
+                return False, "back-door path open and no adjustment set provided"
+            return True, ""
+        if not self._dag.is_valid_backdoor_set(treatment, outcome, set(adjustment_set)):
+            return False, "adjustment set does not satisfy the back-door criterion"
+        return True, ""
+
     def infer_counterfactual(
         self,
         evidence: Mapping[str, float],
@@ -149,8 +298,18 @@ class CounterfactualEngine:
         outcome: str,
         n_samples: int,
         adjustment_set: set[str] | None = None,
+        adjustment_values: Mapping[str, float] | None = None,
+        baseline_intervention: Mapping[str, float] | None = None,
+        threshold: float = 0.0,
     ) -> CounterfactualResult:
-        """Run abduction -> action -> prediction for ``do(intervention)``."""
+        """Run abduction -> action -> prediction for ``do(intervention)``.
+
+        ``p_active`` is ``P(Y_{do(intervention)} > threshold)`` and
+        ``p_baseline`` the same tail probability under ``baseline_intervention``
+        (defaulting to ``do(T = 0)`` for a single treatment, else the
+        un-intervened regime), giving the exact Tian–Pearl bounds
+        ``max(0, p1 - p0)`` and ``min(p1, 1 - p0)``.
+        """
         if outcome not in self._scm.nodes:
             raise ValueError(f"unknown outcome {outcome!r}")
         for node in list(evidence) + list(intervention):
@@ -158,6 +317,10 @@ class CounterfactualEngine:
                 raise ValueError(f"unknown node {node!r}")
         if isinstance(n_samples, bool) or not isinstance(n_samples, int) or n_samples < 0:
             raise ValueError("n_samples must be a non-negative int")
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+            raise ValueError("threshold must be a number")
+        if not math.isfinite(float(threshold)):
+            raise ValueError("threshold must be finite")
         if n_samples < self._min_samples:
             return CounterfactualResult(
                 verdict=CounterfactualVerdict.ABSTAIN_INSUFFICIENT_EVIDENCE,
@@ -168,21 +331,11 @@ class CounterfactualEngine:
                 n_samples=n_samples,
                 reason=f"n_samples={n_samples} below min_samples={self._min_samples}",
             )
-        treatment = next(iter(intervention), None)
-        if treatment is not None:
-            if adjustment_set is None:
-                mutilated = self._dag.without_outgoing(treatment)
-                if not mutilated.is_d_separated(treatment, outcome, set()):
-                    return CounterfactualResult(
-                        verdict=CounterfactualVerdict.UNIDENTIFIABLE,
-                        mu_y=0.0,
-                        sigma2_y=0.0,
-                        pns_lower=0.0,
-                        pns_upper=0.0,
-                        n_samples=n_samples,
-                        reason="back-door path open and no adjustment set provided",
-                    )
-            elif not self._dag.is_valid_backdoor_set(treatment, outcome, set(adjustment_set)):
+        for treatment in sorted(intervention):
+            identifiable, reason = self._treatment_is_identifiable(
+                treatment, outcome, adjustment_set
+            )
+            if not identifiable:
                 return CounterfactualResult(
                     verdict=CounterfactualVerdict.UNIDENTIFIABLE,
                     mu_y=0.0,
@@ -190,51 +343,35 @@ class CounterfactualEngine:
                     pns_lower=0.0,
                     pns_upper=0.0,
                     n_samples=n_samples,
-                    reason="adjustment set does not satisfy the back-door criterion",
+                    reason=f"treatment {treatment!r}: {reason}",
                 )
-        # Step 1 (Abduction): Joseph-form posterior over exogenous noise.
-        nodes = list(self._scm.topological_order)
-        index = {node: i for i, node in enumerate(nodes)}
-        dim = len(nodes)
-        prior_cov = np.diag([self._scm.noise_variances[node] for node in nodes])
-        observed = sorted(evidence, key=lambda node: index[node])
-        if observed:
-            obs_matrix = np.zeros((len(observed), dim))
-            for row, node in enumerate(observed):
-                obs_matrix[row, index[node]] = 1.0
-            noise_cov = np.diag([self._scm.noise_variances[node] for node in observed])
-            posterior_cov, gain = self._joseph_update(prior_cov, obs_matrix, noise_cov)
-            residual = np.array([float(evidence[node]) for node in observed])
-            posterior_mean = gain @ residual
-        else:
-            posterior_cov = prior_cov
-            posterior_mean = np.zeros(dim)
-        # Step 2 (Action): surgery — intervened nodes are fixed, incoming edges cut.
-        # Step 3 (Prediction): propagate structural equations in topological order.
-        means = np.zeros(dim)
-        variances = np.zeros(dim)
-        for node in nodes:
-            i = index[node]
-            if node in intervention:
-                means[i] = float(intervention[node])
-                variances[i] = 0.0
-                continue
-            mean = float(posterior_mean[i])
-            variance = float(posterior_cov[i, i])
-            for parent, coeff in self._scm.coefficients[node].items():
-                mean += float(coeff) * float(means[index[parent]])
-                variance += (float(coeff) ** 2) * float(variances[index[parent]])
-            means[i] = mean
-            variances[i] = max(variance, 0.0)
+        posterior_mean, posterior_cov = self.abduct(evidence, n_samples, adjustment_values)
+        means, covariance = self.predict(posterior_mean, posterior_cov, intervention)
+        index = self._index()
         mu_y = float(means[index[outcome]])
-        sigma2_y = float(variances[index[outcome]])
-        # PNS bounds (Tian–Pearl) for the dichotomized outcome at the evidence value.
-        threshold = float(evidence.get(outcome, mu_y))
-        sigma = math.sqrt(sigma2_y) if sigma2_y > 0.0 else 1e-9
-        p_yx = 1.0 - _normal_cdf((threshold - mu_y) / sigma)
-        p_y = 1.0 - _normal_cdf((threshold - mu_y) / sigma)
-        pns_lower = max(0.0, p_yx - p_y)
-        pns_upper = min(1.0, p_yx)
+        sigma2_y = float(max(covariance[index[outcome], index[outcome]], 0.0))
+
+        if baseline_intervention is None:
+            if len(intervention) == 1:
+                treatment = next(iter(intervention))
+                baseline: Mapping[str, float] = {treatment: 0.0}
+            else:
+                baseline = {}
+        else:
+            baseline = dict(baseline_intervention)
+        baseline_means, baseline_covariance = self.predict(posterior_mean, posterior_cov, baseline)
+        mu_y_baseline = float(baseline_means[index[outcome]])
+        sigma2_y_baseline = float(max(baseline_covariance[index[outcome], index[outcome]], 0.0))
+
+        p_active = 1.0 - _normal_cdf(
+            (float(threshold) - mu_y) / (math.sqrt(sigma2_y) if sigma2_y > 0.0 else 1e-9)
+        )
+        p_baseline = 1.0 - _normal_cdf(
+            (float(threshold) - mu_y_baseline)
+            / (math.sqrt(sigma2_y_baseline) if sigma2_y_baseline > 0.0 else 1e-9)
+        )
+        pns_lower = max(0.0, p_active - p_baseline)
+        pns_upper = min(p_active, 1.0 - p_baseline)
         return CounterfactualResult(
             verdict=CounterfactualVerdict.ESTIMATED,
             mu_y=mu_y,
@@ -243,4 +380,8 @@ class CounterfactualEngine:
             pns_upper=float(pns_upper),
             n_samples=n_samples,
             reason="estimated via Pearl 3-step SCM inference",
+            mu_y_baseline=mu_y_baseline,
+            sigma2_y_baseline=sigma2_y_baseline,
+            p_active=float(p_active),
+            p_baseline=float(p_baseline),
         )

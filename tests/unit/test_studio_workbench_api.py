@@ -204,7 +204,11 @@ class TestWorkbenchApi:
         assert response.status_code == 200
         body = response.json()
         assert body["verdict"] == "estimated"
-        assert body["mu_y"] == pytest.approx(7.0)
+        # Transfer-row abduction recovers the exact disturbances (eps_X = 1,
+        # eps_Y = 0), so the counterfactual is exactly 2 * 3.
+        assert body["mu_y"] == pytest.approx(6.0, abs=1e-4)
+        assert body["mu_y_baseline"] == pytest.approx(0.0, abs=1e-4)
+        assert 0.0 <= body["pns_lower"] <= body["pns_upper"] <= 1.0
 
     def test_causal_counterfactual_abstain(self, client: TestClient) -> None:
         response = client.post(
@@ -223,3 +227,199 @@ class TestWorkbenchApi:
         )
         assert response.status_code == 200
         assert response.json()["verdict"] == "abstain_insufficient_evidence"
+
+
+class TestAuditRemediationApi:
+    """The P0/P1 audit's API-surface findings (Task 5.3)."""
+
+    def _execute(self, client: TestClient, **overrides: object) -> object:
+        body: dict[str, object] = {
+            "project_id": "proj-1",
+            "idempotency_key": "key-1",
+            "plan": {},
+            "clips": [_clip_payload()],
+        }
+        body.update(overrides)
+        return client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json=body,
+        )
+
+    def test_project_outside_the_allowlist_is_refused_before_any_write(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "allowed-project")
+        ledger = tmp_path / "ledger.db"
+        cas = tmp_path / "cas"
+        response = self._execute(client, project_id="forbidden-project")
+        assert response.status_code == 403
+        assert "not exposed" in response.json()["detail"]
+        # Fail-closed means *nothing* was created: no ledger row, no CAS blob.
+        assert not ledger.exists()
+        assert not cas.exists()
+
+    def test_a_project_inside_the_allowlist_still_runs(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-1")
+        response = self._execute(client)
+        assert response.status_code == 200, response.text
+
+    def test_role_escalation_from_a_bound_caller_is_refused(self, client: TestClient) -> None:
+        response = client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "X-Studio-Caller-Role": "viewer",
+            },
+            json={
+                "project_id": "proj-1",
+                "idempotency_key": "key-esc",
+                "plan": {},
+                "clips": [_clip_payload()],
+                "actor_role": "studio_admin",
+            },
+        )
+        assert response.status_code == 403
+        assert "bound to role" in response.json()["detail"]
+
+    def test_a_caller_bound_to_its_own_role_can_seal(self, client: TestClient) -> None:
+        response = client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "X-Studio-Caller-Role": "Studio_Admin",
+            },
+            json={
+                "project_id": "proj-1",
+                "idempotency_key": "key-ok",
+                "plan": {},
+                "clips": [_clip_payload()],
+                "actor_role": "studio_admin",
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["decision"] == "accept"
+
+    def test_a_read_only_bound_role_cannot_seal(self, client: TestClient) -> None:
+        response = client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "X-Studio-Caller-Role": "viewer",
+            },
+            json={
+                "project_id": "proj-1",
+                "idempotency_key": "key-viewer",
+                "plan": {},
+                "clips": [_clip_payload()],
+                "actor_role": "viewer",
+            },
+        )
+        assert response.status_code == 403
+        assert "may not seal" in response.json()["detail"]
+
+    def test_crossfade_law_change_conflicts_over_http(self, client: TestClient) -> None:
+        first = self._execute(client)
+        assert first.status_code == 200, first.text
+        second = self._execute(
+            client, clips=[_clip_payload() | {"crossfade_law": "equal_power_constant_loudness"}]
+        )
+        assert second.status_code == 409
+
+    def test_oversized_canvas_is_refused(self, client: TestClient) -> None:
+        response = self._execute(
+            client, plan={"resolution": [16384, 16384]}, idempotency_key="key-big"
+        )
+        assert response.status_code == 422
+
+    def test_configured_projects_is_used_when_importable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "alpha, beta")
+        assert api._configured_project_ids() == frozenset({"alpha", "beta"})
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "")
+        assert api._configured_project_ids() == frozenset()
+
+
+class TestComputationDiagnostic:
+    def test_every_engine_answers_with_a_distinct_measurement(self, client: TestClient) -> None:
+        response = client.get(
+            "/api/studio/v2/workbench/diagnose/computation",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["status"] == "ok"
+        assert payload["all_available"] is True
+        digests = [engine["measurement_sha256"] for engine in payload["engines"]]
+        assert len(digests) == 5
+        assert all(len(digest) == 64 for digest in digests)
+        assert len(set(digests)) == 5
+        assert all(engine["detail"] for engine in payload["engines"])
+
+
+class TestProjectScopeFallback:
+    def test_the_import_failure_falls_back_to_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import sys
+
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        monkeypatch.setitem(sys.modules, "nexus_ai_agent.api.studio_web", None)
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", " one , two ,,")
+        assert api._configured_project_ids() == frozenset({"one", "two"})
+        assert api._enforce_project_scope("one") is None
+        with pytest.raises(Exception, match="not exposed"):
+            api._enforce_project_scope("three")
+
+    def test_an_unbound_or_blank_caller_role_is_not_an_escalation(self) -> None:
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        assert api._enforce_role_binding("studio_admin", None) == "studio_admin"
+        assert api._enforce_role_binding("studio_admin", "   ") == "studio_admin"
+        assert api._enforce_role_binding("Studio_Admin", " studio_admin ") == "studio_admin"
+
+
+class TestExecutionErrorMapping:
+    def _post(self, client: TestClient, key: str = "key-map") -> object:
+        return client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={
+                "project_id": "proj-1",
+                "idempotency_key": key,
+                "plan": {},
+                "clips": [_clip_payload()],
+            },
+        )
+
+    def test_an_in_flight_key_maps_to_409(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from nexus_ai_agent.creative.studio_workbench import workbench_orchestrator as wo
+
+        def explode(*args: object, **kwargs: object) -> object:
+            raise wo.IdempotencyInFlightError("already executing")
+
+        monkeypatch.setattr(wo.WorkbenchOrchestrator, "execute_vertical_slice", explode)
+        response = self._post(client)
+        assert response.status_code == 409
+        assert "already executing" in response.json()["detail"]
+
+    def test_a_configuration_failure_maps_to_503(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from nexus_ai_agent.creative.studio_workbench import workbench_orchestrator as wo
+
+        def explode(*args: object, **kwargs: object) -> object:
+            raise wo.WorkbenchConfigurationError("NEXUS_WORKBENCH_SIGNING_KEY is required")
+
+        monkeypatch.setattr(wo.WorkbenchOrchestrator, "execute_vertical_slice", explode)
+        response = self._post(client, key="key-503")
+        assert response.status_code == 503
+        assert "required" in response.json()["detail"]

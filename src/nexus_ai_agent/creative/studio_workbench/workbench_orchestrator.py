@@ -52,7 +52,7 @@ import sqlite3
 import stat
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
 from fractions import Fraction
@@ -64,14 +64,21 @@ __all__ = [
     "Actor",
     "ArtifactIntegrityError",
     "ArtifactPassport",
+    "FullPassportVerificationReport",
     "GENESIS_PASSPORT_SHA256",
     "IdempotencyConflictError",
+    "IdempotencyInFlightError",
+    "MediaDecodeError",
     "PIPELINE_STAGES",
+    "RENDER_SOURCE_MODE_REAL",
+    "RENDER_SOURCE_MODE_SYNTHETIC",
     "RenderVerification",
     "SealRejectedError",
     "TimelineManifest",
     "VerticalSliceReport",
+    "WorkbenchConfigurationError",
     "WorkbenchOrchestrator",
+    "WorkbenchValidationError",
     "canonical_hash",
     "rfc6962_merkle_root",
 ]
@@ -113,8 +120,43 @@ SILENCE_LOUDNESS = -120.0
 
 _CONTAINER_MAGIC = b"NEXUS-WORKBENCH-CONTAINER-1\n"
 _ARTIFACT_SUFFIX = ".wbx"
-_KEY_ENV = "NEXUS_WORKBENCH_PASSPORT_KEY"
+_WAV_SUFFIX = ".wav"
+#: ``NEXUS_WORKBENCH_SIGNING_KEY`` is the documented name; the older
+#: ``NEXUS_WORKBENCH_PASSPORT_KEY`` is still honoured so a deployment that
+#: already sets it keeps verifying the passports it sealed.
+_KEY_ENV = "NEXUS_WORKBENCH_SIGNING_KEY"
+_LEGACY_KEY_ENV = "NEXUS_WORKBENCH_PASSPORT_KEY"
 _KEY_DOMAIN = b"nexus-workbench-passport-v1:"
+_ENV_NAME = "NEXUS_ENV"
+_KEY_FILE_SUFFIX = ".signing.key"
+_KEY_BYTES = 32
+_MIN_KEY_BYTES = 16
+
+#: How the pixels/audio were produced.  Invariant 8: a synthetic test pattern
+#: must never be reported as user media decoding.
+RENDER_SOURCE_MODE_REAL = "REAL_MEDIA_FILE"
+RENDER_SOURCE_MODE_SYNTHETIC = "SYNTHETIC_DETERMINISTIC_PATTERN"
+
+#: Hard resource bounds, enforced before a single frame/audio array is
+#: allocated.  A request that exceeds them is refused, never truncated.
+MAX_CLIPS = 256
+MAX_CANVAS_WIDTH = 3840
+MAX_CANVAS_HEIGHT = 2160
+MAX_CANVAS_PIXELS = 8_294_400
+MAX_FRAMES = 1800
+MAX_DURATION_SECONDS = 300
+MIN_AUDIO_SAMPLE_RATE = 8_000
+MAX_AUDIO_SAMPLE_RATE = 96_000
+#: Frame/audio planes are ``float64``; 1 800 frames of 4K RGB is ~90 GB, so the
+#: byte budget is the bound that actually protects the process.
+MAX_RENDER_BYTES = 512 * 1024 * 1024
+#: A single decoded source file may never exceed this size.
+MAX_MEDIA_BYTES = 256 * 1024 * 1024
+
+#: Crossfade law spellings (kept as strings so the render path never has to
+#: import the timeline module at module scope).
+_LINEAR_LAW = "linear_amplitude"
+_EQUAL_POWER_LAW = "equal_power_constant_loudness"
 
 
 class IdempotencyConflictError(ValueError):
@@ -123,6 +165,22 @@ class IdempotencyConflictError(ValueError):
 
 class ArtifactIntegrityError(ValueError):
     """A rendered artifact failed content addressing or container validation."""
+
+
+class WorkbenchConfigurationError(RuntimeError):
+    """The workbench cannot run safely with the configuration it was given."""
+
+
+class WorkbenchValidationError(ValueError):
+    """A request exceeded a hard resource bound; refused before allocation."""
+
+
+class MediaDecodeError(ValueError):
+    """A clip pointed at real media that could not be decoded exactly."""
+
+
+class IdempotencyInFlightError(RuntimeError):
+    """The same request is executing right now (reservation row IN_PROGRESS)."""
 
 
 class SealRejectedError(PermissionError):
@@ -222,6 +280,12 @@ _CLIP_RATIONAL_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 #: ``(fingerprint key, attribute aliases)`` for every scalar clip field.
+#:
+#: ``crossfade_law`` belongs here: it is not a rendering detail.  Switching a
+#: clip from ``LINEAR_AMPLITUDE`` to ``EQUAL_POWER_CONSTANT_LOUDNESS`` changes
+#: every sample in the transition, so a replay of the same ``idempotency_key``
+#: with the other law is a *different request* and must conflict, not replay.
+#: ``source_path`` binds the identity of a real media file for the same reason.
 _CLIP_SCALAR_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("asset_id", ("asset_id",)),
     ("asset_sha256", ("asset_sha256", "asset_digest", "source_digest", "sha256_digest")),
@@ -231,13 +295,20 @@ _CLIP_SCALAR_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("gain_db", ("gain_db",)),
     ("opacity", ("opacity",)),
     ("transform", ("transform",)),
+    ("crossfade_law", ("crossfade_law",)),
+    ("source_path", ("source_path", "media_path", "asset_path")),
 )
 
 #: ``(fingerprint key, attribute aliases)`` for order-insensitive collections.
-_CLIP_SORTED_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("effects", ("effects",)),
-    ("metadata", ("metadata",)),
-)
+_CLIP_SORTED_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (("metadata", ("metadata",)),)
+
+#: ``(fingerprint key, attribute aliases)`` for *ordered* collections.
+#:
+#: Effect application order is not commutative: ``["blur", "color_grade"]``
+#: blurs a graded image while ``["color_grade", "blur"]`` grades a blurred one.
+#: The sequence is therefore preserved exactly (only the parameter dictionaries
+#: *inside* an effect are key-sorted by ``_canonical_value``).
+_CLIP_ORDERED_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (("effects", ("effects",)),)
 
 
 def _canonical_sorted(value: Any, name: str) -> Any:
@@ -260,9 +331,10 @@ def _canonical_clip_fingerprint(clip: Any) -> dict[str, Any]:
     """Every semantically relevant property of ``clip``, canonically spelled.
 
     Two clips that differ in timing, source range, asset, track, rate, fades,
-    gain, opacity, transform, effects or metadata therefore produce different
-    fingerprints *even when their ``clip_id`` is identical* — which is exactly
-    what stops a moved or trimmed clip from replaying as an identical request.
+    gain, opacity, transform, crossfade law, effects (including their *order*)
+    or metadata therefore produce different fingerprints *even when their
+    ``clip_id`` is identical* — which is exactly what stops a moved, trimmed,
+    re-lawed or re-ordered clip from replaying as an identical request.
     """
     clip_id = getattr(clip, "clip_id", None)
     if not isinstance(clip_id, str) or not clip_id:
@@ -281,6 +353,10 @@ def _canonical_clip_fingerprint(clip: Any) -> dict[str, Any]:
         if found:
             fingerprint[name] = _exact_rational_text(value, f"{clip_id}.{name}")
     for name, aliases in _CLIP_SCALAR_FIELDS:
+        found, value = _first_present(clip, aliases)
+        if found and value is not None:
+            fingerprint[name] = _canonical_value(value, f"{clip_id}.{name}")
+    for name, aliases in _CLIP_ORDERED_FIELDS:
         found, value = _first_present(clip, aliases)
         if found and value is not None:
             fingerprint[name] = _canonical_value(value, f"{clip_id}.{name}")
@@ -306,7 +382,13 @@ class TimelineManifest:
         return {
             "audio_sample_rate": self.audio_sample_rate,
             "canvas": {"height": self.canvas_height, "width": self.canvas_width},
-            "clips": [dict(fingerprint) for fingerprint in self.clip_fingerprints],
+            # ``_freeze`` makes the stored fingerprints deeply immutable
+            # (MappingProxyType); the payload is the JSON-native projection of
+            # exactly the same values.
+            "clips": [
+                _canonical_value(dict(fingerprint), "clip")
+                for fingerprint in self.clip_fingerprints
+            ],
             "frame_rate": self.frame_rate,
             "project_id": self.project_id,
         }
@@ -345,9 +427,67 @@ def _plan_canvas(plan: Mapping[str, Any]) -> tuple[int, int]:
     )
 
 
-def _plan_frames(plan: Mapping[str, Any]) -> int:
-    value = plan.get("frames", DEFAULT_RENDER_FRAMES)
-    return _canvas_dimension(value, "plan.frames")
+def _resolve_render_frames(
+    plan: Mapping[str, Any], duration: Fraction, frame_rate: Fraction
+) -> int:
+    """Frames needed to render the whole timeline, or a fail-closed refusal.
+
+    The old default was a fixed six frames, which silently truncated anything
+    longer than a quarter second.  The budget is now the timeline's full
+    rational duration; an explicit ``plan["frames"]`` may raise it but never
+    lower it below what the timeline needs.
+    """
+    if duration <= 0:
+        raise WorkbenchValidationError("the compiled timeline has zero duration")
+    if duration > MAX_DURATION_SECONDS:
+        raise WorkbenchValidationError(
+            f"timeline duration {float(duration):.3f}s exceeds the {MAX_DURATION_SECONDS}s cap"
+        )
+    required = _ceil_fraction(duration * frame_rate)
+    requested = plan.get("frames")
+    if requested is None:
+        frames = required
+    else:
+        frames = _canvas_dimension(requested, "plan.frames")
+        if frames < required:
+            raise WorkbenchValidationError(
+                f"plan.frames={frames} would truncate a timeline that needs {required} frames"
+            )
+    if frames < 1 or frames > MAX_FRAMES:
+        raise WorkbenchValidationError(f"frame budget {frames} is outside 1..{MAX_FRAMES}")
+    return frames
+
+
+def _validate_render_budget(
+    clip_count: int, width: int, height: int, frames: int, sample_rate: int, frame_rate: Fraction
+) -> None:
+    """Refuse any request that would allocate more than the hard caps allow."""
+    if clip_count < 1 or clip_count > MAX_CLIPS:
+        raise WorkbenchValidationError(f"clip count {clip_count} is outside 1..{MAX_CLIPS}")
+    # The area bound is checked first: it is the memory bound, and it is the
+    # one a request can exceed while each dimension is still legal.
+    if width * height > MAX_CANVAS_PIXELS:
+        raise WorkbenchValidationError(
+            f"canvas {width}x{height} exceeds the {MAX_CANVAS_PIXELS}-pixel cap"
+        )
+    if width < 1 or width > MAX_CANVAS_WIDTH or height < 1 or height > MAX_CANVAS_HEIGHT:
+        raise WorkbenchValidationError(
+            f"canvas {width}x{height} is outside 1..{MAX_CANVAS_WIDTH} x 1..{MAX_CANVAS_HEIGHT}"
+        )
+    if frames < 1 or frames > MAX_FRAMES:
+        raise WorkbenchValidationError(f"frame count {frames} is outside 1..{MAX_FRAMES}")
+    if sample_rate < MIN_AUDIO_SAMPLE_RATE or sample_rate > MAX_AUDIO_SAMPLE_RATE:
+        raise WorkbenchValidationError(
+            f"sample rate {sample_rate} is outside {MIN_AUDIO_SAMPLE_RATE}..{MAX_AUDIO_SAMPLE_RATE}"
+        )
+    samples = _samples_per_frame(Fraction(sample_rate), frame_rate) * frames
+    video_bytes = frames * height * width * 3 * 8
+    audio_bytes = samples * 2 * 8
+    if video_bytes + audio_bytes > MAX_RENDER_BYTES:
+        raise WorkbenchValidationError(
+            f"render would allocate {video_bytes + audio_bytes} bytes; "
+            f"the cap is {MAX_RENDER_BYTES}"
+        )
 
 
 def _build_manifest(
@@ -438,6 +578,11 @@ class RenderVerification:
     true_peak_dbtp: float
     spectral_centroid_hz: float
     quality_ok: bool
+    render_source_mode: str
+    real_media_clip_count: int
+    synthetic_clip_count: int
+    rendered_wav_sha256: str
+    rendered_wav_byte_size: int
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -455,10 +600,15 @@ class RenderVerification:
             "mean_delta_e00": self.mean_delta_e00,
             "psnr_db": self.psnr_db,
             "quality_ok": self.quality_ok,
+            "real_media_clip_count": self.real_media_clip_count,
+            "render_source_mode": self.render_source_mode,
             "rendered_artifact_sha256": self.rendered_artifact_sha256,
             "rendered_byte_size": self.rendered_byte_size,
+            "rendered_wav_byte_size": self.rendered_wav_byte_size,
+            "rendered_wav_sha256": self.rendered_wav_sha256,
             "spectral_centroid_hz": self.spectral_centroid_hz,
             "ssim": self.ssim,
+            "synthetic_clip_count": self.synthetic_clip_count,
             "true_peak_dbtp": self.true_peak_dbtp,
             "width": self.width,
         }
@@ -477,6 +627,7 @@ class ArtifactPassport:
     revision_pin: str
     timeline_manifest_sha256: str
     rendered_artifact_sha256: str
+    rendered_byte_size: int
     render_verification_metrics_sha256: str
     prev_passport_sha256: str
     merkle_root_sha256: str
@@ -491,6 +642,7 @@ class ArtifactPassport:
             "project_id": self.project_id,
             "render_verification_metrics_sha256": self.render_verification_metrics_sha256,
             "rendered_artifact_sha256": self.rendered_artifact_sha256,
+            "rendered_byte_size": self.rendered_byte_size,
             "revision_pin": self.revision_pin,
             "timeline_manifest_sha256": self.timeline_manifest_sha256,
         }
@@ -507,6 +659,22 @@ class ArtifactPassport:
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> ArtifactPassport:
         return cls(**dict(payload))
+
+
+@dataclass(frozen=True)
+class FullPassportVerificationReport:
+    """Link-by-link verdict over a sealed artifact passport."""
+
+    valid: bool
+    reason: str
+    checks: tuple[tuple[str, bool], ...]
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "checks": [[name, ok] for name, ok in self.checks],
+            "reason": self.reason,
+            "valid": self.valid,
+        }
 
 
 @dataclass(frozen=True)
@@ -576,6 +744,23 @@ def _report_from_payload(
 
 
 @dataclass(frozen=True)
+class _MediaAsset:
+    """Decoded real media for one clip (frames, audio, or both).
+
+    ``mode`` records what was actually decoded so the report can never claim a
+    user media file when only a deterministic pattern was synthesized
+    (Constitutional Invariant 8).
+    """
+
+    frames: Any
+    audio: Any
+    frame_rate: Fraction
+    sample_rate: Fraction
+    mode: str
+    digest: str
+
+
+@dataclass(frozen=True)
 class _RenderClip:
     """One compiled clip projected onto the render/sample grid."""
 
@@ -586,6 +771,10 @@ class _RenderClip:
     gain: float
     tone_hz: float
     tint: tuple[float, float, float]
+    crossfade_law: str = _LINEAR_LAW
+    effects: tuple[Mapping[str, Any], ...] = ()
+    source_in: Fraction = Fraction(0)
+    media: _MediaAsset | None = None
 
 
 def _fraction_field(fingerprint: Mapping[str, Any], key: str, default: str) -> Fraction:
@@ -598,31 +787,150 @@ def _digest_seed(fingerprint: Mapping[str, Any]) -> bytes:
     return hashlib.sha256(str(raw).encode("utf-8")).digest()[:8]
 
 
-def _render_clip(fingerprint: Mapping[str, Any]) -> _RenderClip:
-    seed = _digest_seed(fingerprint)
-    gain_db = float(fingerprint.get("gain_db", 0.0))
-    return _RenderClip(
-        start=_fraction_field(fingerprint, "timeline_in", "0/1"),
-        duration=_fraction_field(fingerprint, "duration", "0/1"),
-        fade_in=_fraction_field(fingerprint, "fade_in", "0/1"),
-        fade_out=_fraction_field(fingerprint, "fade_out", "0/1"),
-        gain=10.0 ** (gain_db / 20.0),
-        tone_hz=180.0 + 12.0 * (seed[3] % 12),
-        tint=(
-            0.35 + 0.6 * seed[0] / 255.0,
-            0.35 + 0.6 * seed[1] / 255.0,
-            0.35 + 0.6 * seed[2] / 255.0,
-        ),
-    )
+def _effect_kind(effect: Any) -> str:
+    if isinstance(effect, str):
+        return effect
+    if isinstance(effect, Mapping):
+        for key in ("kind", "name", "type"):
+            value = effect.get(key)
+            if isinstance(value, str) and value:
+                return value
+    raise WorkbenchValidationError("an effect must be a string or a mapping with a kind")
 
 
-def _render_clips(manifest: TimelineManifest) -> tuple[_RenderClip, ...]:
-    clips = []
-    for fingerprint in manifest.clip_fingerprints:
-        clip = _render_clip(fingerprint)
-        if clip.duration > 0:
-            clips.append(clip)
-    return tuple(clips)
+def _normalise_effects(value: Any) -> tuple[Mapping[str, Any], ...]:
+    """Effects as an ordered tuple of frozen mappings (order is the semantics)."""
+    if value is None:
+        return ()
+    if isinstance(value, (str, Mapping)):
+        raise WorkbenchValidationError("effects must be a sequence of effects")
+    if not isinstance(value, (list, tuple)):
+        raise WorkbenchValidationError("effects must be a sequence of effects")
+    normalised: list[Mapping[str, Any]] = []
+    for effect in value:
+        kind = _effect_kind(effect)
+        params: dict[str, Any] = {}
+        if isinstance(effect, Mapping):
+            params = {
+                str(key): item
+                for key, item in effect.items()
+                if key not in ("kind", "name", "type")
+            }
+        normalised.append(MappingProxyType({"kind": kind, **params}))
+    return tuple(normalised)
+
+
+def _effect_float(effect: Mapping[str, Any], names: Sequence[str], default: float) -> float:
+    for name in names:
+        if name in effect:
+            value = effect[name]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise WorkbenchValidationError(f"effect parameter {name!r} must be a number")
+            number = float(value)
+            if not math.isfinite(number):
+                raise WorkbenchValidationError(f"effect parameter {name!r} must be finite")
+            return number
+    return default
+
+
+def _effect_radius(effect: Mapping[str, Any]) -> int:
+    if "radius" in effect:
+        value = effect["radius"]
+    elif "sigma" in effect:
+        value = effect["sigma"]
+    else:
+        value = 1
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise WorkbenchValidationError("blur radius must be a positive int")
+    if value > 32:
+        raise WorkbenchValidationError("blur radius must be <= 32")
+    return value
+
+
+def _box_blur(image: Any, radius: int) -> Any:
+    """Separable box blur with edge replication (deterministic, O(N))."""
+    import numpy as np
+
+    width = 2 * radius + 1
+    output = np.asarray(image, dtype=np.float64)
+    for axis in (0, 1):
+        pad = [(0, 0)] * output.ndim
+        pad[axis] = (radius, radius)
+        padded = np.pad(output, pad, mode="edge")
+        cumulative = np.cumsum(padded, axis=axis)
+        lead_shape = list(cumulative.shape)
+        lead_shape[axis] = 1
+        cumulative = np.concatenate([np.zeros(lead_shape, dtype=np.float64), cumulative], axis=axis)
+        length = output.shape[axis]
+        upper = np.take(cumulative, np.arange(width, width + length), axis=axis)
+        lower = np.take(cumulative, np.arange(0, length), axis=axis)
+        output = (upper - lower) / float(width)
+    return output
+
+
+def _apply_effects(
+    frames: Any, audio: Any, effects: Sequence[Mapping[str, Any]]
+) -> tuple[Any, Any]:
+    """Apply the effect stack to ``frames``/``audio`` in the given order."""
+    import numpy as np
+
+    video = None if frames is None else np.array(frames, dtype=np.float64, copy=True)
+    sound = None if audio is None else np.array(audio, dtype=np.float64, copy=True)
+    for effect in effects:
+        kind = str(effect["kind"])
+        if kind == "gain":
+            factor = 10.0 ** (_effect_float(effect, ("db", "gain_db", "value"), 0.0) / 20.0)
+            if video is not None:
+                video *= factor
+            if sound is not None:
+                sound *= factor
+        elif kind in {"exposure", "luma_lift"}:
+            if video is not None:
+                video += _effect_float(effect, ("stops", "value", "lift"), 0.5) * 0.05
+        elif kind == "blur":
+            if video is not None:
+                video = _box_blur(video, _effect_radius(effect))
+        elif kind in {"saturation", "chroma_scale"}:
+            if video is not None:
+                factor = _effect_float(effect, ("factor", "value"), 1.0)
+                luma = video.mean(axis=-1, keepdims=True)
+                video = luma + factor * (video - luma)
+        elif kind == "invert":
+            if video is not None:
+                video = 1.0 - video
+            if sound is not None:
+                sound = -sound
+        else:
+            raise WorkbenchValidationError(f"unknown effect {kind!r}")
+    if video is not None:
+        video = np.clip(video, 0.0, 1.0)
+    if sound is not None:
+        sound = np.clip(sound, -1.0, 1.0)
+    return video, sound
+
+
+def _law_curve(law: str, progress: float) -> float:
+    """Gain curve for ``progress`` in [0, 1].
+
+    ``EQUAL_POWER_CONSTANT_LOUDNESS`` is ``sin(pi/2 * u)`` for a fade-in and its
+    complement ``cos(pi/2 * u)`` for a fade-out, so an overlapping pair sums to
+    ``g_out^2 + g_in^2 == 1`` (ITU-R BS.1770 energy is preserved); the linear
+    law ramps amplitude instead.
+    """
+    clamped = min(max(progress, 0.0), 1.0)
+    if law == _EQUAL_POWER_LAW:
+        return math.sin(0.5 * math.pi * clamped)
+    return clamped
+
+
+def _clip_layer(clip: _RenderClip, xx: Any, yy: Any) -> Any:
+    """Deterministic RGB layer for one clip (asset-derived tint, linear ramps)."""
+    import numpy as np
+
+    red = clip.tint[0] * (0.35 + 0.65 * xx)
+    green = clip.tint[1] * (0.35 + 0.65 * yy)
+    blue = clip.tint[2] * (0.35 + 0.65 * (1.0 - xx))
+    return np.stack(np.broadcast_arrays(red, green, blue), axis=-1)
 
 
 def _ceil_fraction(value: Fraction) -> int:
@@ -641,24 +949,429 @@ def _sample_window(clip: _RenderClip, sample_rate: Fraction, total: int) -> tupl
     return (max(first, 0), min(last, total))
 
 
+def _samples_per_frame(sample_rate: Fraction, frame_rate: Fraction) -> int:
+    return max(int(sample_rate / frame_rate), 1)
+
+
+def _law_curve_array(law: str, progress: Any) -> Any:
+    """Vectorised :func:`_law_curve`."""
+    import numpy as np
+
+    clamped = np.clip(progress, 0.0, 1.0)
+    if law == _EQUAL_POWER_LAW:
+        return np.sin(0.5 * np.pi * clamped)
+    return clamped
+
+
 def _fade_weight(clip: _RenderClip, offset: Fraction) -> float:
+    """Scalar fade weight at ``offset`` (the per-sample envelope's 1-D twin)."""
     weight = 1.0
     if clip.fade_in > 0 and offset < clip.fade_in:
-        weight *= float(offset / clip.fade_in)
+        weight *= _law_curve(clip.crossfade_law, float(offset / clip.fade_in))
     remaining = clip.duration - offset
     if clip.fade_out > 0 and remaining < clip.fade_out:
-        weight *= float(remaining / clip.fade_out)
+        weight *= _law_curve(clip.crossfade_law, float(remaining / clip.fade_out))
     return weight * clip.gain
 
 
-def _clip_layer(clip: _RenderClip, xx: Any, yy: Any) -> Any:
-    """Deterministic RGB layer for one clip (asset-derived tint, linear ramps)."""
+def _fade_envelope(clip: _RenderClip, offsets: Any) -> Any:
+    """Per-sample/per-frame gain envelope (fade law, fades, static gain)."""
     import numpy as np
 
-    red = clip.tint[0] * (0.35 + 0.65 * xx)
-    green = clip.tint[1] * (0.35 + 0.65 * yy)
-    blue = clip.tint[2] * (0.35 + 0.65 * (1.0 - xx))
-    return np.stack(np.broadcast_arrays(red, green, blue), axis=-1)
+    weight = np.ones_like(offsets, dtype=np.float64)
+    if clip.fade_in > 0:
+        weight = weight * _law_curve_array(clip.crossfade_law, offsets / float(clip.fade_in))
+    if clip.fade_out > 0:
+        remaining = float(clip.duration) - offsets
+        weight = weight * _law_curve_array(clip.crossfade_law, remaining / float(clip.fade_out))
+    return weight * clip.gain
+
+
+def _image_from_array(array: Any, name: str) -> Any:
+    """Canonical ``(frames, height, width, 3)`` float64 image stack in [0, 1]."""
+    import numpy as np
+
+    data = np.asarray(array)
+    if data.ndim == 2:
+        data = data[np.newaxis, :, :, np.newaxis]
+    elif data.ndim == 3:
+        if data.shape[-1] in (1, 3, 4):
+            data = data[np.newaxis, ...]
+        else:
+            data = data[..., np.newaxis]
+    elif data.ndim != 4:
+        raise MediaDecodeError(f"{name} is not an image or image stack")
+    if data.shape[-1] == 1:
+        data = np.repeat(data, 3, axis=-1)
+    elif data.shape[-1] == 4:
+        data = data[..., :3]
+    elif data.shape[-1] != 3:
+        raise MediaDecodeError(f"{name} does not have 1, 3 or 4 channels")
+    if data.shape[0] < 1 or data.shape[1] < 1 or data.shape[2] < 1:
+        raise MediaDecodeError(f"{name} has an empty image dimension")
+    if np.issubdtype(data.dtype, np.integer):
+        scale = float(np.iinfo(data.dtype).max)
+        data = data.astype(np.float64) / scale
+    else:
+        data = data.astype(np.float64)
+        peak = float(data.max()) if data.size else 0.0
+        if peak > 1.5:
+            data = data / 255.0
+    return np.clip(data, 0.0, 1.0)
+
+
+def _audio_from_array(array: Any, name: str) -> Any:
+    """Canonical ``(samples, 2)`` float64 stereo buffer in [-1, 1]."""
+    import numpy as np
+
+    data = np.asarray(array)
+    if data.ndim == 1:
+        data = data[:, np.newaxis]
+    elif data.ndim != 2 or data.shape[1] not in (1, 2):
+        raise MediaDecodeError(f"{name} is not a mono or stereo audio buffer")
+    if data.shape[0] < 1:
+        raise MediaDecodeError(f"{name} has no audio samples")
+    if np.issubdtype(data.dtype, np.integer):
+        info = np.iinfo(data.dtype)
+        data = data.astype(np.float64) / (float(info.max) + 1.0)
+    else:
+        data = data.astype(np.float64)
+    if data.shape[1] == 1:
+        data = np.repeat(data, 2, axis=1)
+    return np.clip(data, -1.0, 1.0)
+
+
+def _read_media_bytes(path: Path) -> bytes:
+    """Read a real media file without following symlinks, capped in size."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise MediaDecodeError(f"cannot open media file {path.name!r}: {exc.strerror}") from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise MediaDecodeError(f"media file {path.name!r} is not a regular file")
+        if info.st_size > MAX_MEDIA_BYTES:
+            raise WorkbenchValidationError(
+                f"media file {path.name!r} is {info.st_size} bytes; the cap is {MAX_MEDIA_BYTES}"
+            )
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(descriptor, 1 << 20)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def _media_from_wav(payload: bytes, digest: str) -> _MediaAsset:
+    import io
+    import wave as wave_module
+
+    import numpy as np
+
+    try:
+        with wave_module.open(io.BytesIO(payload), "rb") as handle:
+            channels = handle.getnchannels()
+            width = handle.getsampwidth()
+            rate = handle.getframerate()
+            frame_count = handle.getnframes()
+            raw = handle.readframes(frame_count)
+    except (wave_module.Error, EOFError) as exc:
+        raise MediaDecodeError(f"WAV payload is not decodable: {exc}") from exc
+    if width == 1:
+        samples = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
+    elif width == 2:
+        samples = np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768.0
+    elif width == 4:
+        samples = np.frombuffer(raw, dtype="<i4").astype(np.float64) / 2147483648.0
+    else:
+        raise MediaDecodeError(f"WAV sample width {width} bytes is not supported")
+    if channels not in (1, 2) or samples.size % channels != 0:
+        raise MediaDecodeError(f"WAV channel count {channels} is not supported")
+    if samples.size == 0:
+        raise MediaDecodeError("WAV payload carries no samples")
+    audio = samples.reshape(-1, channels)
+    return _MediaAsset(
+        frames=None,
+        audio=_audio_from_array(audio, "wav"),
+        frame_rate=DEFAULT_FRAME_RATE,
+        sample_rate=Fraction(rate),
+        mode=RENDER_SOURCE_MODE_REAL,
+        digest=digest,
+    )
+
+
+def _pnm_header(payload: bytes) -> tuple[bytes, int, int, int, int]:
+    """Parse a binary PPM/PGM header, returning (magic, width, height, maxval, offset)."""
+    offset = 0
+    tokens: list[bytes] = []
+    while len(tokens) < 4:
+        while offset < len(payload) and payload[offset : offset + 1].isspace():
+            offset += 1
+        if offset < len(payload) and payload[offset : offset + 1] == b"#":
+            while offset < len(payload) and payload[offset : offset + 1] != b"\n":
+                offset += 1
+            continue
+        start = offset
+        while offset < len(payload) and not payload[offset : offset + 1].isspace():
+            offset += 1
+        if start == offset:
+            raise MediaDecodeError("PNM header is truncated")
+        tokens.append(payload[start:offset])
+    offset += 1  # exactly one whitespace byte precedes the raster
+    magic = tokens[0]
+    if magic not in (b"P5", b"P6"):
+        raise MediaDecodeError(f"PNM magic {magic!r} is not supported")
+    try:
+        width = int(tokens[1])
+        height = int(tokens[2])
+        maxval = int(tokens[3])
+    except ValueError as exc:
+        raise MediaDecodeError("PNM header carries a non-integer dimension") from exc
+    if width < 1 or height < 1 or maxval < 1 or maxval > 255:
+        raise MediaDecodeError("PNM header carries an unsupported dimension or maxval")
+    return magic, width, height, maxval, offset
+
+
+def _media_from_pnm(payload: bytes, digest: str) -> _MediaAsset:
+    import numpy as np
+
+    magic, width, height, maxval, offset = _pnm_header(payload)
+    channels = 3 if magic == b"P6" else 1
+    expected = width * height * channels
+    raster = payload[offset : offset + expected]
+    if len(raster) != expected:
+        raise MediaDecodeError("PNM raster is truncated")
+    data = np.frombuffer(raster, dtype=np.uint8).reshape(height, width, channels)
+    if maxval != 255:
+        data = (data.astype(np.uint16) * 255 // maxval).astype(np.uint8)
+    return _MediaAsset(
+        frames=_image_from_array(data, "pnm"),
+        audio=None,
+        frame_rate=DEFAULT_FRAME_RATE,
+        sample_rate=Fraction(DEFAULT_AUDIO_SAMPLE_RATE),
+        mode=RENDER_SOURCE_MODE_REAL,
+        digest=digest,
+    )
+
+
+def _media_from_npy(payload: bytes, digest: str) -> _MediaAsset:
+    import io
+
+    import numpy as np
+
+    try:
+        array = np.load(io.BytesIO(payload), allow_pickle=False)
+    except (ValueError, OSError) as exc:
+        raise MediaDecodeError(f"npy payload is not decodable: {exc}") from exc
+    if not isinstance(array, np.ndarray):
+        raise MediaDecodeError("npy payload is not a single array")
+    looks_like_audio = array.ndim == 1 or (array.ndim == 2 and array.shape[1] in (1, 2))
+    if looks_like_audio:
+        return _MediaAsset(
+            frames=None,
+            audio=_audio_from_array(array, "npy"),
+            frame_rate=DEFAULT_FRAME_RATE,
+            sample_rate=Fraction(DEFAULT_AUDIO_SAMPLE_RATE),
+            mode=RENDER_SOURCE_MODE_REAL,
+            digest=digest,
+        )
+    return _MediaAsset(
+        frames=_image_from_array(array, "npy"),
+        audio=None,
+        frame_rate=DEFAULT_FRAME_RATE,
+        sample_rate=Fraction(DEFAULT_AUDIO_SAMPLE_RATE),
+        mode=RENDER_SOURCE_MODE_REAL,
+        digest=digest,
+    )
+
+
+def _media_from_png(payload: bytes, digest: str) -> _MediaAsset:
+    import io
+
+    import numpy as np
+
+    try:
+        from PIL import Image
+    except ModuleNotFoundError as exc:  # pragma: no cover - Pillow is a declared dependency
+        raise MediaDecodeError("PNG decoding needs Pillow, which is not installed") from exc
+    try:
+        with Image.open(io.BytesIO(payload)) as image:
+            array = np.array(image.convert("RGB"))
+    except (OSError, ValueError) as exc:
+        raise MediaDecodeError(f"PNG payload is not decodable: {exc}") from exc
+    return _MediaAsset(
+        frames=_image_from_array(array, "png"),
+        audio=None,
+        frame_rate=DEFAULT_FRAME_RATE,
+        sample_rate=Fraction(DEFAULT_AUDIO_SAMPLE_RATE),
+        mode=RENDER_SOURCE_MODE_REAL,
+        digest=digest,
+    )
+
+
+def _media_from_container(payload: bytes, digest: str) -> _MediaAsset:
+    import numpy as np
+
+    header, frames, audio = _decode_container(payload)
+    return _MediaAsset(
+        frames=_image_from_array(frames.astype(np.uint8), "workbench container"),
+        audio=_audio_from_array(audio, "workbench container"),
+        frame_rate=Fraction(int(header["frame_rate"])),
+        sample_rate=Fraction(int(header["audio_sample_rate"])),
+        mode=RENDER_SOURCE_MODE_REAL,
+        digest=digest,
+    )
+
+
+def _decode_media_file(path: Path) -> _MediaAsset:
+    """Decode a real media file exactly, or fail closed with the reason."""
+    if not isinstance(path, Path):
+        raise TypeError("media path must be a pathlib.Path")
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise MediaDecodeError(f"media file {path.name!r} does not exist") from exc
+    if stat.S_ISLNK(info.st_mode):
+        raise MediaDecodeError(f"media file {path.name!r} is a symlink; refusing to follow it")
+    if not stat.S_ISREG(info.st_mode):
+        raise MediaDecodeError(f"media file {path.name!r} is not a regular file")
+    payload = _read_media_bytes(path)
+    digest = hashlib.sha256(payload).hexdigest()
+    suffix = path.suffix.lower()
+    if suffix == ".wav":
+        return _media_from_wav(payload, digest)
+    if suffix in {".ppm", ".pgm", ".pnm"}:
+        return _media_from_pnm(payload, digest)
+    if suffix == ".npy":
+        return _media_from_npy(payload, digest)
+    if suffix == ".png":
+        return _media_from_png(payload, digest)
+    if suffix == _ARTIFACT_SUFFIX:
+        return _media_from_container(payload, digest)
+    raise MediaDecodeError(f"media file {path.name!r} has an unsupported extension {suffix!r}")
+
+
+def _render_clip(fingerprint: Mapping[str, Any]) -> _RenderClip:
+    seed = _digest_seed(fingerprint)
+    gain_db = float(fingerprint.get("gain_db", 0.0))
+    source_path = fingerprint.get("source_path")
+    media = (
+        _decode_media_file(Path(source_path))
+        if isinstance(source_path, str) and source_path
+        else None
+    )
+    return _RenderClip(
+        start=_fraction_field(fingerprint, "timeline_in", "0/1"),
+        duration=_fraction_field(fingerprint, "duration", "0/1"),
+        fade_in=_fraction_field(fingerprint, "fade_in", "0/1"),
+        fade_out=_fraction_field(fingerprint, "fade_out", "0/1"),
+        gain=10.0 ** (gain_db / 20.0),
+        tone_hz=180.0 + 12.0 * (seed[3] % 12),
+        tint=(
+            0.35 + 0.6 * seed[0] / 255.0,
+            0.35 + 0.6 * seed[1] / 255.0,
+            0.35 + 0.6 * seed[2] / 255.0,
+        ),
+        crossfade_law=str(fingerprint.get("crossfade_law", _LINEAR_LAW)),
+        effects=_normalise_effects(fingerprint.get("effects")),
+        source_in=_fraction_field(fingerprint, "source_in", "0/1"),
+        media=media,
+    )
+
+
+def _render_clips(manifest: TimelineManifest) -> tuple[_RenderClip, ...]:
+    clips = []
+    for fingerprint in manifest.clip_fingerprints:
+        clip = _render_clip(fingerprint)
+        if clip.duration > 0:
+            clips.append(clip)
+    return tuple(clips)
+
+
+def _resample_video(frames: Any, width: int, height: int) -> Any:
+    """Nearest-neighbour resample of ``(n, h, w, c)`` to ``(n, height, width, c)``."""
+    import numpy as np
+
+    stack = np.asarray(frames)
+    source_h, source_w = stack.shape[1], stack.shape[2]
+    rows = (np.arange(height) * source_h // height).astype(int)
+    columns = (np.arange(width) * source_w // width).astype(int)
+    return stack[:, rows][:, :, columns]
+
+
+def _resample_audio(audio: Any, target: int) -> Any:
+    """Nearest-neighbour resample of ``(n, c)`` audio to ``target`` samples."""
+    import numpy as np
+
+    source = np.asarray(audio)
+    if source.shape[0] == target:
+        return source
+    indexes = (np.arange(target) * source.shape[0] // target).astype(int)
+    return source[indexes]
+
+
+def _clip_frame_stack(
+    clip: _RenderClip,
+    xx: Any,
+    yy: Any,
+    *,
+    width: int,
+    height: int,
+    frame_rate: Fraction,
+    frames: int,
+) -> Any:
+    """``(frames, height, width, 3)`` layer for one clip with its effects applied."""
+    import numpy as np
+
+    if clip.media is not None and clip.media.frames is not None:
+        source = _resample_video(clip.media.frames, width, height)
+        positions = (
+            float(clip.source_in)
+            + np.arange(frames, dtype=np.float64) / float(frame_rate)
+            - float(clip.start)
+        ) * float(clip.media.frame_rate)
+        indexes = np.floor(positions).astype(int) % source.shape[0]
+        stack = source[indexes]
+    elif clip.media is not None:
+        # An audio-only clip still contributes its deterministic luma preview.
+        stack = np.broadcast_to(
+            _clip_layer(clip, xx, yy).astype(np.float64), (frames, height, width, 3)
+        )
+    else:
+        stack = np.broadcast_to(
+            _clip_layer(clip, xx, yy).astype(np.float64), (frames, height, width, 3)
+        ).copy()
+    rendered, _ = _apply_effects(stack, None, clip.effects)
+    return rendered
+
+
+def _clip_audio_block(clip: _RenderClip, first: int, last: int, sample_rate: Fraction) -> Any:
+    """``(last-first, 2)`` audio block for one clip with its effects applied."""
+    import numpy as np
+
+    count = last - first
+    rate = float(sample_rate)
+    local = np.arange(first, last, dtype=np.float64) / rate - float(clip.start)
+    if clip.media is not None and clip.media.audio is not None:
+        source = clip.media.audio
+        offset = int(clip.source_in * clip.media.sample_rate)
+        positions = (offset + np.arange(count, dtype=np.int64)) % source.shape[0]
+        block = source[positions]
+    else:
+        block = np.stack(
+            [
+                0.35 * np.sin(2.0 * np.pi * clip.tone_hz * local),
+                0.35 * np.sin(2.0 * np.pi * clip.tone_hz * 1.005 * local),
+            ],
+            axis=1,
+        )
+    _, rendered = _apply_effects(None, block, clip.effects)
+    return rendered
 
 
 def _synthesize_frames(
@@ -677,15 +1390,15 @@ def _synthesize_frames(
     output = np.zeros((frames, height, width, 3), dtype=np.float64)
     for clip in clips:
         first, last = _frame_window(clip, frame_rate, frames)
-        layer = _clip_layer(clip, xx, yy)
-        for index in range(first, last):
-            offset = Fraction(index, 1) / frame_rate - clip.start
-            output[index] += _fade_weight(clip, offset) * layer
+        if last <= first:
+            continue
+        stack = _clip_frame_stack(
+            clip, xx, yy, width=width, height=height, frame_rate=frame_rate, frames=frames
+        )
+        offsets = np.arange(frames, dtype=np.float64) / float(frame_rate) - float(clip.start)
+        weights = _fade_envelope(clip, offsets).reshape(frames, 1, 1, 1)
+        output += weights * stack
     return np.clip(output, 0.0, 1.0)
-
-
-def _samples_per_frame(sample_rate: Fraction, frame_rate: Fraction) -> int:
-    return max(int(sample_rate / frame_rate), 1)
 
 
 def _synthesize_audio(
@@ -705,17 +1418,40 @@ def _synthesize_audio(
         first, last = _sample_window(clip, sample_rate, total)
         if last <= first:
             continue
-        local = np.arange(first, last, dtype=np.float64) / rate - float(clip.start)
-        envelope = np.ones_like(local)
-        if clip.fade_in > 0:
-            envelope = np.minimum(envelope, np.clip(local / float(clip.fade_in), 0.0, 1.0))
-        if clip.fade_out > 0:
-            remaining = float(clip.start + clip.duration) - (np.arange(first, last) / rate)
-            envelope = np.minimum(envelope, np.clip(remaining / float(clip.fade_out), 0.0, 1.0))
-        amplitude = 0.35 * clip.gain * envelope
-        stereo[first:last, 0] += amplitude * np.sin(2.0 * np.pi * clip.tone_hz * local)
-        stereo[first:last, 1] += amplitude * np.sin(2.0 * np.pi * clip.tone_hz * 1.005 * local)
+        block = _clip_audio_block(clip, first, last, sample_rate)
+        offsets = np.arange(first, last, dtype=np.float64) / rate - float(clip.start)
+        stereo[first:last] += _fade_envelope(clip, offsets).reshape(-1, 1) * block
     return np.clip(stereo, -1.0, 1.0)
+
+
+def _encode_wav(sample_rate: int, audio: Any) -> bytes:
+    """Standard RIFF/WAVE bytes for the rendered audio (``wave``/ffmpeg readable)."""
+    import io
+    import wave as wave_module
+
+    import numpy as np
+
+    pcm = np.round(np.asarray(audio, dtype=np.float64) * 32767.0).astype("<i2")
+    buffer = io.BytesIO()
+    with wave_module.open(buffer, "wb") as handle:
+        handle.setnchannels(int(pcm.shape[1]))
+        handle.setsampwidth(2)
+        handle.setframerate(int(sample_rate))
+        handle.setnframes(int(pcm.shape[0]))
+        handle.writeframes(pcm.tobytes(order="C"))
+    return buffer.getvalue()
+
+
+def _wav_frame_count(payload: bytes) -> int:
+    """Re-open a WAV payload with the standard reader and count its frames."""
+    import io
+    import wave as wave_module
+
+    try:
+        with wave_module.open(io.BytesIO(payload), "rb") as handle:
+            return int(handle.getnframes())
+    except (wave_module.Error, EOFError) as exc:
+        raise ArtifactIntegrityError(f"the WAV export is not decodable: {exc}") from exc
 
 
 def _encode_container(header: Mapping[str, Any], frames: Any, audio: Any) -> bytes:
@@ -792,28 +1528,68 @@ def _strict_float(value: Any, *, sentinel: float, name: str) -> float:
     return number
 
 
-def _resolve_signing_key(signing_key: Any) -> bytes:
-    """Resolve the passport signing key (explicit, environment, or per-process).
-
-    No constant ever stands in for a secret: when neither an explicit key nor
-    ``NEXUS_WORKBENCH_PASSPORT_KEY`` is supplied, a fresh per-orchestrator key is
-    generated and passports are verifiable by the orchestrator that sealed them.
-    """
-    if signing_key is None:
-        signing_key = os.environ.get(_KEY_ENV) or None
-    if signing_key is None:
-        return secrets.token_bytes(32)
+def _normalise_signing_key(signing_key: Any) -> bytes:
+    """Normalise an explicit or configured key to signing bytes."""
     if isinstance(signing_key, str):
         raw = signing_key.encode("utf-8")
         if not raw:
-            raise ValueError("signing key must not be empty")
+            raise WorkbenchConfigurationError("signing key must not be empty")
         return hashlib.sha256(_KEY_DOMAIN + raw).digest()
     if isinstance(signing_key, (bytes, bytearray)):
-        raw = bytes(signing_key)
-        if len(raw) < 16:
-            raise ValueError("signing key must carry at least 16 bytes")
-        return raw
+        material = bytes(signing_key)
+        if len(material) < _MIN_KEY_BYTES:
+            raise WorkbenchConfigurationError("signing key must carry at least 16 bytes")
+        return material
     raise TypeError("signing key must be str, bytes, or None")
+
+
+def _key_file_path(db_path: Path) -> Path:
+    return db_path.with_suffix(_KEY_FILE_SUFFIX)
+
+
+def _load_or_create_key_file(db_path: Path) -> bytes:
+    """Load (or atomically create) the durable per-ledger signing key.
+
+    A random per-instance key would make every ``verify_sealed_passport`` after
+    a restart fail, so a local ledger keeps its key beside itself.  The file is
+    created ``O_CREAT | O_EXCL`` with mode ``0o600`` and ``fsync``-ed, so two
+    processes racing to open the same fresh ledger end up sharing one key
+    instead of silently sealing half the passports with a key the other half
+    cannot verify.
+    """
+    if str(db_path) == ":memory:":
+        # An in-memory ledger cannot outlive the process, so there is nothing to
+        # persist; the key still never comes from a constant.
+        return secrets.token_bytes(_KEY_BYTES)
+    key_path = _key_file_path(db_path)
+    try:
+        existing = key_path.read_bytes()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None:
+        return _validated_key_file(key_path, existing)
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    material = secrets.token_bytes(_KEY_BYTES)
+    try:
+        descriptor = os.open(key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return _validated_key_file(key_path, key_path.read_bytes())
+    try:
+        os.write(descriptor, material)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    os.chmod(key_path, 0o600)
+    return material
+
+
+def _validated_key_file(key_path: Path, payload: bytes) -> bytes:
+    if len(payload) != _KEY_BYTES:
+        raise WorkbenchConfigurationError(
+            f"signing key file {key_path.name!r} carries {len(payload)} bytes; "
+            f"expected {_KEY_BYTES}"
+        )
+    return payload
 
 
 class WorkbenchOrchestrator:
@@ -825,11 +1601,46 @@ class WorkbenchOrchestrator:
         *,
         cas_dir: str | Path | None = None,
         signing_key: str | bytes | None = None,
+        require_configured_key: bool = False,
     ) -> None:
         self._db_path = str(db_path)
         self._cas_dir = None if cas_dir is None else str(cas_dir)
-        self._signing_key = _resolve_signing_key(signing_key)
         self._conn: sqlite3.Connection | None = None
+        self._attempt_artifacts: list[str] = []
+        self._signing_key = self._resolve_signing_key(
+            signing_key,
+            Path(self._db_path),
+            require_configured_key=require_configured_key,
+        )
+
+    def _resolve_signing_key(
+        self,
+        signing_key: bytes | str | None,
+        db_path: Path,
+        *,
+        require_configured_key: bool = False,
+    ) -> bytes:
+        """Resolve the passport signing key, fail-closed in production.
+
+        Order: an explicitly supplied key, then the environment
+        (``NEXUS_WORKBENCH_SIGNING_KEY``, then the legacy
+        ``NEXUS_WORKBENCH_PASSPORT_KEY``), then -- unless production or
+        ``require_configured_key`` demands a real secret -- the durable per-ledger
+        key file.  A key that silently changes between two ``db_path`` instances
+        would make every sealed passport unverifiable after a restart, which is
+        exactly the bug this ordering closes.
+        """
+        if signing_key is not None:
+            return _normalise_signing_key(signing_key)
+        for name in (_KEY_ENV, _LEGACY_KEY_ENV):
+            configured = os.environ.get(name)
+            if configured:
+                return _normalise_signing_key(configured)
+        if require_configured_key or os.environ.get(_ENV_NAME) == "production":
+            raise WorkbenchConfigurationError(
+                f"{_KEY_ENV} is required in production (no signing key was supplied)"
+            )
+        return _load_or_create_key_file(db_path)
 
     def _connect(self) -> sqlite3.Connection:
         if self._conn is not None:
@@ -851,8 +1662,16 @@ class WorkbenchOrchestrator:
             "revision_pin TEXT NOT NULL, "
             "report_json TEXT NOT NULL, "
             "created_at TEXT NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'COMPLETED', "
             "PRIMARY KEY (project_id, idempotency_key))"
         )
+        # A ledger created before reservations existed keeps working: the column
+        # is added in place and every pre-existing row is a completed run.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(workbench_runs_v2)")}
+        if "status" not in columns:
+            conn.execute(
+                "ALTER TABLE workbench_runs_v2 ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED'"
+            )
         conn.execute(
             "CREATE TABLE IF NOT EXISTS workbench_steps_v2 ("
             "project_id TEXT NOT NULL, "
@@ -898,26 +1717,40 @@ class WorkbenchOrchestrator:
 
     def _cas_directory(self) -> Path:
         if self._cas_dir is None:
-            self._cas_dir = tempfile.mkdtemp(prefix="nexus-workbench-cas-")
+            # The CAS lives beside its ledger, not in a fresh temp directory:
+            # a restarted orchestrator must still find (and re-verify) the
+            # artifacts its own passports name.
+            self._cas_dir = (
+                tempfile.mkdtemp(prefix="nexus-workbench-cas-")
+                if self._db_path == ":memory:"
+                else str(Path(self._db_path).with_suffix(".cas"))
+            )
         directory = Path(self._cas_dir)
         directory.mkdir(parents=True, exist_ok=True)
         if directory.is_symlink():
             raise ArtifactIntegrityError("CAS directory must not be a symlink")
         return directory
 
-    def cas_path_for(self, digest: str) -> Path:
-        """The CAS location of ``digest`` (whether or not it has been written)."""
+    def _cas_path(self, digest: str, suffix: str) -> Path:
         if (
             not isinstance(digest, str)
             or len(digest) != 64
             or not all(character in "0123456789abcdef" for character in digest)
         ):
             raise ValueError("digest must be 64 lowercase hex characters")
-        return self._cas_directory() / f"{digest}{_ARTIFACT_SUFFIX}"
+        return self._cas_directory() / f"{digest}{suffix}"
 
-    def _store_artifact(self, digest: str, payload: bytes) -> Path:
+    def cas_path_for(self, digest: str) -> Path:
+        """The CAS location of ``digest`` (whether or not it has been written)."""
+        return self._cas_path(digest, _ARTIFACT_SUFFIX)
+
+    def wav_path_for(self, digest: str) -> Path:
+        """The CAS location of the standard WAV export of ``digest``."""
+        return self._cas_path(digest, _WAV_SUFFIX)
+
+    def _store_blob(self, digest: str, payload: bytes, *, suffix: str) -> Path:
         """Atomically store ``payload`` under ``digest``, re-verifying any peer."""
-        destination = self.cas_path_for(digest)
+        destination = self._cas_path(digest, suffix)
         if os.path.lexists(destination):
             info = os.lstat(destination)
             if not stat.S_ISREG(info.st_mode):
@@ -939,7 +1772,33 @@ class WorkbenchOrchestrator:
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise
+        self._fsync_directory(destination.parent)
         return destination
+
+    def _store_artifact(self, digest: str, payload: bytes) -> Path:
+        return self._store_blob(digest, payload, suffix=_ARTIFACT_SUFFIX)
+
+    @staticmethod
+    def _fsync_directory(directory: Path) -> None:
+        """``fsync`` a directory so a rename survives a crash.
+
+        ``os.replace`` is atomic, but the *directory entry* is only durable once
+        the directory itself is flushed; without this a power loss can leave the
+        database pointing at a CAS path that no longer exists.
+        """
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def _discard_artifact(self, digest: str) -> None:
+        """Remove a CAS entry written by a failed attempt (best effort)."""
+        for suffix in (_ARTIFACT_SUFFIX, _WAV_SUFFIX):
+            try:
+                self._cas_path(digest, suffix).unlink(missing_ok=True)
+            except (OSError, ValueError):
+                continue
 
     # ------------------------------------------------------------- render --
 
@@ -959,6 +1818,7 @@ class WorkbenchOrchestrator:
         frame_rate = Fraction(manifest.frame_rate)
         sample_rate = Fraction(manifest.audio_sample_rate)
         clips = _render_clips(manifest)
+        real_clips = sum(1 for clip in clips if clip.media is not None)
         reference = _synthesize_frames(
             clips,
             width=manifest.canvas_width,
@@ -970,6 +1830,15 @@ class WorkbenchOrchestrator:
             clips, sample_rate=sample_rate, frame_rate=frame_rate, frames=frames
         )
         samples = _samples_per_frame(sample_rate, frame_rate) * frames
+        # The artifact also ships a *standard* export: the wbx container is the
+        # content-addressed record, the WAV is what ffmpeg/``wave`` can read.
+        wav_bytes = _encode_wav(int(sample_rate), audio_reference)
+        wav_digest = hashlib.sha256(wav_bytes).hexdigest()
+        if _wav_frame_count(wav_bytes) != samples:
+            raise ArtifactIntegrityError(
+                "the WAV export does not carry every rendered sample (truncation)"
+            )
+        self._store_blob(wav_digest, wav_bytes, suffix=_WAV_SUFFIX)
         header = {
             "audio_sample_rate": manifest.audio_sample_rate,
             "channels": 2,
@@ -985,6 +1854,7 @@ class WorkbenchOrchestrator:
         )
         digest = hashlib.sha256(container).hexdigest()
         artifact_path = self._store_artifact(digest, container)
+        self._attempt_artifacts.append(digest)
         stored = artifact_path.read_bytes()
         if hashlib.sha256(stored).hexdigest() != digest:
             raise ArtifactIntegrityError("stored artifact no longer matches its content address")
@@ -1049,6 +1919,15 @@ class WorkbenchOrchestrator:
                 audio_delta.cand_centroid_hz, sentinel=0.0, name="spectral_centroid_hz"
             ),
             quality_ok=quality_ok,
+            render_source_mode=(
+                RENDER_SOURCE_MODE_REAL
+                if clips and real_clips == len(clips)
+                else RENDER_SOURCE_MODE_SYNTHETIC
+            ),
+            real_media_clip_count=real_clips,
+            synthetic_clip_count=len(clips) - real_clips,
+            rendered_wav_sha256=wav_digest,
+            rendered_wav_byte_size=len(wav_bytes),
         )
 
     # ----------------------------------------------------------- passport --
@@ -1073,6 +1952,43 @@ class WorkbenchOrchestrator:
             hashlib.sha256,
         ).hexdigest()
 
+    def _stage_receipts(
+        self,
+        *,
+        project_id: str,
+        plan_digest: str,
+        revision_pin: str,
+        timeline_digest: str,
+        render: RenderVerification,
+        decision: str,
+        parent_revision_id: str,
+        manifest_sha256: str,
+    ) -> list[dict[str, Any]]:
+        """The seven stage receipts, in :data:`PIPELINE_STAGES` order."""
+        metrics_sha256 = canonical_hash(render.to_payload())
+        return [
+            _stage_receipt("project", canonical_hash({"project_id": project_id})),
+            _stage_receipt("plan", plan_digest),
+            _stage_receipt("revision_pin", revision_pin),
+            _stage_receipt("compile", timeline_digest),
+            _stage_receipt(
+                "render_verify",
+                render.rendered_artifact_sha256,
+                metrics=render.to_payload(),
+            ),
+            _stage_receipt(
+                "passport_seal",
+                canonical_hash(
+                    {
+                        "metrics": metrics_sha256,
+                        "parent_revision_id": parent_revision_id,
+                        "timeline_manifest_sha256": manifest_sha256,
+                    }
+                ),
+            ),
+            _stage_receipt("decision", canonical_hash({"decision": decision})),
+        ]
+
     def _seal(
         self,
         conn: sqlite3.Connection,
@@ -1081,6 +1997,7 @@ class WorkbenchOrchestrator:
         revision_pin: str,
         manifest_sha256: str,
         artifact_sha256: str,
+        artifact_byte_size: int,
         metrics_sha256: str,
         receipts: Sequence[Mapping[str, Any]],
     ) -> ArtifactPassport:
@@ -1098,22 +2015,13 @@ class WorkbenchOrchestrator:
             revision_pin=revision_pin,
             timeline_manifest_sha256=manifest_sha256,
             rendered_artifact_sha256=artifact_sha256,
+            rendered_byte_size=artifact_byte_size,
             render_verification_metrics_sha256=metrics_sha256,
             prev_passport_sha256=previous,
             merkle_root_sha256=self._merkle_root_for(receipts),
             hmac_sha256_signature="",
         )
-        return ArtifactPassport(
-            passport_id=unsigned.passport_id,
-            project_id=unsigned.project_id,
-            revision_pin=unsigned.revision_pin,
-            timeline_manifest_sha256=unsigned.timeline_manifest_sha256,
-            rendered_artifact_sha256=unsigned.rendered_artifact_sha256,
-            render_verification_metrics_sha256=unsigned.render_verification_metrics_sha256,
-            prev_passport_sha256=unsigned.prev_passport_sha256,
-            merkle_root_sha256=unsigned.merkle_root_sha256,
-            hmac_sha256_signature=self._sign(unsigned),
-        )
+        return replace(unsigned, hmac_sha256_signature=self._sign(unsigned))
 
     def verify_passport(self, passport: ArtifactPassport) -> bool:
         """True iff the HMAC over the passport's unsigned payload verifies."""
@@ -1121,17 +2029,73 @@ class WorkbenchOrchestrator:
             raise TypeError("passport must be an ArtifactPassport")
         return hmac.compare_digest(self._sign(passport), passport.hmac_sha256_signature)
 
-    def verify_sealed_passport(self, project_id: str, idempotency_key: str) -> bool:
-        """Re-verify a sealed passport: Merkle root over stored receipts + HMAC."""
+    def _passport_row(self, project_id: str, idempotency_key: str) -> sqlite3.Row | None:
         conn = self._connect()
-        row = conn.execute(
-            "SELECT passport_json FROM workbench_passports "
-            "WHERE project_id = ? AND idempotency_key = ?",
-            (project_id, idempotency_key),
-        ).fetchone()
+        conn.row_factory = sqlite3.Row
+        try:
+            row: sqlite3.Row | None = conn.execute(
+                "SELECT * FROM workbench_passports WHERE project_id = ? AND idempotency_key = ?",
+                (project_id, idempotency_key),
+            ).fetchone()
+            return row
+        finally:
+            conn.row_factory = None
+
+    def verify_full_artifact_passport(
+        self, project_id: str, idempotency_key: str
+    ) -> FullPassportVerificationReport:
+        """Verify every link of a sealed passport, fail-closed.
+
+        Seven checks, all of which must hold: the stored passport digest, the
+        HMAC signature, the seven stage receipts and their RFC 6962 Merkle root,
+        the predecessor passport and *its* signature, the CAS artifact's physical
+        bytes (existence, no symlink, byte size, re-hashed content), and the
+        revision/manifest binding against the run row.
+        """
+        if not isinstance(project_id, str) or not project_id:
+            raise ValueError("project_id must be a non-empty string")
+        if not isinstance(idempotency_key, str) or not idempotency_key:
+            raise ValueError("idempotency_key must be a non-empty string")
+        checks: dict[str, bool] = dict.fromkeys(
+            (
+                "passport_recorded",
+                "signature",
+                "stage_receipts",
+                "merkle_root",
+                "previous_passport",
+                "cas_artifact",
+                "revision_binding",
+            ),
+            False,
+        )
+        reasons: dict[str, str] = {
+            "passport_recorded": "PASSPORT_MISSING",
+            "signature": "SIGNATURE_INVALID",
+            "stage_receipts": "STAGE_RECEIPTS_INCOMPLETE",
+            "merkle_root": "MERKLE_ROOT_MISMATCH",
+            "previous_passport": "PREVIOUS_PASSPORT_INVALID",
+            "cas_artifact": "CAS_ARTIFACT_MISSING",
+            "revision_binding": "REVISION_BINDING_MISMATCH",
+        }
+        row = self._passport_row(project_id, idempotency_key)
         if row is None:
-            return False
-        passport = ArtifactPassport.from_payload(json.loads(row[0]))
+            return self._verification_report(checks, "PASSPORT_MISSING")
+
+        def fail(name: str, reason: str | None = None) -> FullPassportVerificationReport:
+            return self._verification_report(checks, reason or reasons[name])
+
+        try:
+            passport = ArtifactPassport.from_payload(json.loads(str(row["passport_json"])))
+        except (TypeError, ValueError, KeyError):
+            return self._verification_report(checks, "PASSPORT_DIGEST_MISMATCH")
+        checks["passport_recorded"] = passport.sha256() == str(row["passport_sha256"])
+        if not checks["passport_recorded"]:
+            return fail("passport_recorded", "PASSPORT_DIGEST_MISMATCH")
+        checks["signature"] = self.verify_passport(passport)
+        if not checks["signature"]:
+            return fail("signature")
+
+        conn = self._connect()
         receipts = [
             json.loads(receipt_json)
             for (receipt_json,) in conn.execute(
@@ -1140,9 +2104,76 @@ class WorkbenchOrchestrator:
                 (project_id, idempotency_key),
             )
         ]
-        if self._merkle_root_for(receipts) != passport.merkle_root_sha256:
-            return False
-        return self.verify_passport(passport)
+        checks["stage_receipts"] = [str(receipt.get("stage")) for receipt in receipts] == list(
+            PIPELINE_STAGES
+        )
+        if not checks["stage_receipts"]:
+            return fail("stage_receipts")
+        checks["merkle_root"] = self._merkle_root_for(receipts) == passport.merkle_root_sha256
+        if not checks["merkle_root"]:
+            return fail("merkle_root")
+
+        if passport.prev_passport_sha256 == GENESIS_PASSPORT_SHA256:
+            checks["previous_passport"] = True
+        else:
+            previous_row = conn.execute(
+                "SELECT passport_json FROM workbench_passports "
+                "WHERE project_id = ? AND passport_sha256 = ?",
+                (project_id, passport.prev_passport_sha256),
+            ).fetchone()
+            if previous_row is None:
+                return fail("previous_passport", "PREVIOUS_PASSPORT_MISSING")
+            try:
+                previous = ArtifactPassport.from_payload(json.loads(str(previous_row[0])))
+            except (TypeError, ValueError, KeyError):
+                return fail("previous_passport", "PREVIOUS_PASSPORT_INVALID")
+            checks["previous_passport"] = self.verify_passport(previous)
+            if not checks["previous_passport"]:
+                return fail("previous_passport")
+
+        artifact = self.cas_path_for(passport.rendered_artifact_sha256)
+        try:
+            info = os.lstat(artifact)
+        except OSError:
+            return fail("cas_artifact", "CAS_ARTIFACT_MISSING")
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return fail("cas_artifact", "CAS_ARTIFACT_CORRUPTED")
+        if int(info.st_size) != passport.rendered_byte_size:
+            return fail("cas_artifact", "CAS_ARTIFACT_SIZE_MISMATCH")
+        if hashlib.sha256(artifact.read_bytes()).hexdigest() != passport.rendered_artifact_sha256:
+            return fail("cas_artifact", "CAS_ARTIFACT_CORRUPTED")
+        checks["cas_artifact"] = True
+
+        run_row = conn.execute(
+            "SELECT revision_pin, created_at FROM workbench_runs_v2 "
+            "WHERE project_id = ? AND idempotency_key = ?",
+            (project_id, idempotency_key),
+        ).fetchone()
+        if run_row is None:
+            return fail("revision_binding", "RUN_MISSING")
+        checks["revision_binding"] = (
+            str(run_row[0]) == passport.revision_pin
+            and str(row["revision_pin"]) == passport.revision_pin
+            and str(row["timeline_manifest_sha256"]) == passport.timeline_manifest_sha256
+        )
+        if not checks["revision_binding"]:
+            return fail("revision_binding")
+        return self._verification_report(checks, "OK")
+
+    @staticmethod
+    def _verification_report(
+        checks: Mapping[str, bool], reason: str
+    ) -> FullPassportVerificationReport:
+        ordered = tuple((name, bool(checks[name])) for name in checks)
+        return FullPassportVerificationReport(
+            valid=all(ok for _, ok in ordered),
+            reason=reason,
+            checks=ordered,
+        )
+
+    def verify_sealed_passport(self, project_id: str, idempotency_key: str) -> bool:
+        """True iff :meth:`verify_full_artifact_passport` validates every link."""
+        return self.verify_full_artifact_passport(project_id, idempotency_key).valid
 
     def _store_passport(
         self, conn: sqlite3.Connection, idempotency_key: str, passport: ArtifactPassport
@@ -1180,9 +2211,22 @@ class WorkbenchOrchestrator:
     ) -> VerticalSliceReport:
         """Run the full slice, or replay the stored report for a duplicate key.
 
+        The work runs in **three phases** so the SQLite write lock never covers a
+        render:
+
+        1. ``BEGIN IMMEDIATE``: Law R31 authority, the replay/conflict lookup and
+           an ``IN_PROGRESS`` reservation, then ``COMMIT``.
+        2. outside any transaction: compile, render, CAS write (with directory
+           ``fsync``) and measurement.  A failure discards the CAS entries this
+           attempt wrote and drops the reservation.
+        3. ``BEGIN IMMEDIATE``: authority again, chain the predecessor passport,
+           store the receipts and the sealed passport, mark the reservation
+           ``COMPLETED`` and ``COMMIT``.
+
         Raises :class:`IdempotencyConflictError` when the key is replayed with a
-        different request digest, and :class:`SealRejectedError` when the actor
-        may not seal.  Both refusals happen inside ``BEGIN IMMEDIATE``.
+        different request digest, :class:`IdempotencyInFlightError` when the same
+        request is still executing, and :class:`SealRejectedError` when the actor
+        may not seal.
         """
         if not isinstance(project_id, str) or not project_id:
             raise ValueError("project_id must be a non-empty string")
@@ -1200,7 +2244,19 @@ class WorkbenchOrchestrator:
 
         timeline = RationalTimeline(tuple(clips))
         manifest = _build_manifest(project_id, plan, timeline.clips)
-        render_options = {"frames": _plan_frames(plan)}
+        frame_rate = Fraction(manifest.frame_rate)
+        width, height = _plan_canvas(plan)
+        render_options = {
+            "frames": _resolve_render_frames(plan, timeline.total_duration.seconds, frame_rate)
+        }
+        _validate_render_budget(
+            len(clips),
+            width,
+            height,
+            render_options["frames"],
+            int(Fraction(manifest.audio_sample_rate)),
+            frame_rate,
+        )
         # The whole canonical plan is bound, so every render/scientific option a
         # caller adds (gamut target, tone map, frame budget) is covered by the
         # digest without a per-option allow-list that could silently miss one.
@@ -1221,43 +2277,70 @@ class WorkbenchOrchestrator:
             }
         )
 
+        # ---- Phase 1: authority, replay/conflict, reservation -----------
         conn = self._connect()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            # Law R31: a gated claim is published only when the gate answers
-            # True.  Authority is re-checked here, inside the write lock and
-            # before the replay lookup, so a revoked or read-only actor can
-            # never seal -- and never even observe -- a sealed acceptance.
-            if not resolved_actor.may_seal:
-                raise SealRejectedError(
-                    f"actor {resolved_actor.actor_id!r} ({resolved_actor.role}, "
-                    f"{resolved_actor.status}) may not seal a passport"
-                )
+            self._require_sealing_authority(resolved_actor)
             row = conn.execute(
-                "SELECT payload_hash, report_json FROM workbench_runs_v2 "
+                "SELECT payload_hash, report_json, status FROM workbench_runs_v2 "
                 "WHERE project_id = ? AND idempotency_key = ?",
                 (project_id, idempotency_key),
             ).fetchone()
             if row is not None:
-                if row[0] != request_sha256:
+                if str(row[0]) != request_sha256:
                     raise IdempotencyConflictError(
                         f"idempotency key {idempotency_key!r} replayed with a different "
                         f"timeline manifest for project {project_id!r}"
                     )
+                if str(row[2]) != "COMPLETED":
+                    raise IdempotencyInFlightError(
+                        f"idempotency key {idempotency_key!r} is already executing for "
+                        f"project {project_id!r}"
+                    )
                 conn.execute("COMMIT")
-                return _report_from_payload(json.loads(row[1]), idempotent_replay=True)
+                return _report_from_payload(json.loads(str(row[1])), idempotent_replay=True)
+            reservation_parent = self._parent_revision_id(conn, project_id)
+            conn.execute(
+                "INSERT INTO workbench_runs_v2 (project_id, idempotency_key, payload_hash, "
+                "parent_revision_id, revision_pin, report_json, created_at, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'IN_PROGRESS')",
+                (
+                    project_id,
+                    idempotency_key,
+                    request_sha256,
+                    reservation_parent,
+                    "",
+                    "{}",
+                    _utc_now(),
+                ),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
 
+        # ---- Phase 2: render outside the write lock ---------------------
+        self._attempt_artifacts = []
+        try:
             verification = timeline.verify_timeline_invariants()
             timeline_digest = verification.digest
             manifest_sha256 = manifest.sha256()
-            parent_row = conn.execute(
-                "SELECT revision_pin FROM workbench_runs_v2 WHERE project_id = ? "
-                "ORDER BY rowid DESC LIMIT 1",
-                (project_id,),
-            ).fetchone()
-            parent_revision_id = (
-                GENESIS_PASSPORT_SHA256 if parent_row is None else str(parent_row[0])
-            )
+            render = self._render_and_verify(manifest, render_options["frames"])
+            is_valid = verification.is_valid and render.quality_ok
+            decision = "accept" if is_valid else "reject"
+        except BaseException:
+            for digest in self._attempt_artifacts:
+                self._discard_artifact(digest)
+            self._attempt_artifacts = []
+            self._release_reservation(project_id, idempotency_key)
+            raise
+
+        # ---- Phase 3: authority again, chain, seal, persist -------------
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._require_sealing_authority(resolved_actor)
+            parent_revision_id = self._parent_revision_id(conn, project_id)
             revision_pin = canonical_hash(
                 {
                     "parent_revision_id": parent_revision_id,
@@ -1266,41 +2349,24 @@ class WorkbenchOrchestrator:
                     "timeline_manifest_sha256": manifest_sha256,
                 }
             )
-            render = self._render_and_verify(manifest, render_options["frames"])
-            metrics_sha256 = canonical_hash(render.to_payload())
-            is_valid = verification.is_valid and render.quality_ok
-            decision = "accept" if is_valid else "reject"
-
-            receipts = [
-                _stage_receipt("project", canonical_hash({"project_id": project_id})),
-                _stage_receipt("plan", plan_digest),
-                _stage_receipt("revision_pin", revision_pin),
-                _stage_receipt("compile", timeline_digest),
-                _stage_receipt(
-                    "render_verify",
-                    render.rendered_artifact_sha256,
-                    metrics=render.to_payload(),
-                ),
-                _stage_receipt(
-                    "passport_seal",
-                    canonical_hash(
-                        {
-                            "metrics": metrics_sha256,
-                            "parent_revision_id": parent_revision_id,
-                            "timeline_manifest_sha256": manifest_sha256,
-                        }
-                    ),
-                ),
-                _stage_receipt("decision", canonical_hash({"decision": decision})),
-            ]
-
+            receipts = self._stage_receipts(
+                project_id=project_id,
+                plan_digest=plan_digest,
+                revision_pin=revision_pin,
+                timeline_digest=timeline_digest,
+                render=render,
+                decision=decision,
+                parent_revision_id=parent_revision_id,
+                manifest_sha256=manifest_sha256,
+            )
             passport = self._seal(
                 conn,
                 project_id=project_id,
                 revision_pin=revision_pin,
                 manifest_sha256=manifest_sha256,
                 artifact_sha256=render.rendered_artifact_sha256,
-                metrics_sha256=metrics_sha256,
+                artifact_byte_size=render.rendered_byte_size,
+                metrics_sha256=canonical_hash(render.to_payload()),
                 receipts=receipts,
             )
             report = VerticalSliceReport(
@@ -1320,17 +2386,15 @@ class WorkbenchOrchestrator:
                 passport=passport,
             )
             conn.execute(
-                "INSERT INTO workbench_runs_v2 (project_id, idempotency_key, payload_hash, "
-                "parent_revision_id, revision_pin, report_json, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "UPDATE workbench_runs_v2 SET parent_revision_id = ?, revision_pin = ?, "
+                "report_json = ?, status = 'COMPLETED' "
+                "WHERE project_id = ? AND idempotency_key = ?",
                 (
-                    project_id,
-                    idempotency_key,
-                    request_sha256,
                     parent_revision_id,
                     revision_pin,
                     _canonical_text(_report_payload(report)),
-                    _utc_now(),
+                    project_id,
+                    idempotency_key,
                 ),
             )
             for receipt in receipts:
@@ -1346,7 +2410,42 @@ class WorkbenchOrchestrator:
                 )
             self._store_passport(conn, idempotency_key, passport)
             conn.execute("COMMIT")
-            return report
+        except Exception:
+            conn.execute("ROLLBACK")
+            for digest in self._attempt_artifacts:
+                self._discard_artifact(digest)
+            self._attempt_artifacts = []
+            self._release_reservation(project_id, idempotency_key)
+            raise
+        self._attempt_artifacts = []
+        return report
+
+    def _require_sealing_authority(self, actor: Actor) -> None:
+        """Law R31: only an ACTIVE, sealing role may publish a passport."""
+        if not actor.may_seal:
+            raise SealRejectedError(
+                f"actor {actor.actor_id!r} ({actor.role}, {actor.status}) may not seal a passport"
+            )
+
+    def _parent_revision_id(self, conn: sqlite3.Connection, project_id: str) -> str:
+        row = conn.execute(
+            "SELECT revision_pin FROM workbench_runs_v2 "
+            "WHERE project_id = ? AND status = 'COMPLETED' ORDER BY rowid DESC LIMIT 1",
+            (project_id,),
+        ).fetchone()
+        return GENESIS_PASSPORT_SHA256 if row is None else str(row[0])
+
+    def _release_reservation(self, project_id: str, idempotency_key: str) -> None:
+        """Drop an ``IN_PROGRESS`` reservation inside its own short transaction."""
+        conn = self._connect()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                "DELETE FROM workbench_runs_v2 WHERE project_id = ? AND idempotency_key = ? "
+                "AND status = 'IN_PROGRESS'",
+                (project_id, idempotency_key),
+            )
+            conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
             raise
@@ -1360,13 +2459,14 @@ class WorkbenchOrchestrator:
         conn = self._connect()
         if project_id is None:
             rows = conn.execute(
-                "SELECT report_json FROM workbench_runs_v2 WHERE idempotency_key = ?",
+                "SELECT report_json FROM workbench_runs_v2 "
+                "WHERE idempotency_key = ? AND status = 'COMPLETED'",
                 (idempotency_key,),
             ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT report_json FROM workbench_runs_v2 "
-                "WHERE idempotency_key = ? AND project_id = ?",
+                "WHERE idempotency_key = ? AND project_id = ? AND status = 'COMPLETED'",
                 (idempotency_key, project_id),
             ).fetchall()
         if not rows:
