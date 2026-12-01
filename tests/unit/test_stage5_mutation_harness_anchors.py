@@ -86,12 +86,21 @@ def test_ci_enforces_a_stage5_coverage_floor() -> None:
     assert "--cov-fail-under=99" in step["run"]
     for module in (
         "nexus_ai_agent.creative.studio_workbench.workbench_orchestrator",
-        "nexus_ai_agent.memory.counterfactual_engine",
+        "nexus_ai_agent.memory",
         "nexus_ai_agent.api.studio_workbench_api",
     ):
         assert f"--cov={module}" in step["run"]
-    # A package-level ``memory`` floor would measure three pre-Stage-5 0% modules.
-    assert "--cov=nexus_ai_agent.memory \\\n" not in step["run"]
+    # Sixteen modules: the memory *package* is requested so that
+    # ``memory/__init__.py`` (the lazy PEP 562 export table) is measured, and the
+    # three pre-Stage-5 0% modules are omitted by path instead of the floor
+    # being lowered to accommodate them.
+    assert "--cov-config=constraints/coverage-stage5.rc" in step["run"]
+    rc = (REPO / "constraints" / "coverage-stage5.rc").read_text(encoding="utf-8")
+    for legacy in ("memory/eval.py", "memory/long_term.py", "memory/riemannian_vector_fallback.py"):
+        assert legacy in rc
+    omitted = [line.strip() for line in rc.splitlines() if line.startswith("    ")]
+    assert "memory/__init__.py" not in omitted
+    assert len(omitted) == 3
 
 
 def test_every_anchor_occurs_exactly_once_and_parses(campaign: dict[str, Any]) -> None:
@@ -101,6 +110,28 @@ def test_every_anchor_occurs_exactly_once_and_parses(campaign: dict[str, Any]) -
         if count != 1:
             drift[f"{mutation.name}:{mutation.path.name}"] = count
     assert drift == {}, f"stage 5 anchors must occur exactly once: {drift}"
+
+
+def test_every_anchor_reports_the_line_it_starts_on(campaign: dict[str, Any]) -> None:
+    """The evidence record cites 75 anchors by ``file:line``, not just by text."""
+    for mutation in campaign["MUTATIONS"]:
+        line = campaign["anchor_line"](mutation)
+        source_lines = mutation.path.read_text(encoding="utf-8").splitlines()
+        assert 1 <= line <= len(source_lines), mutation.name
+        assert mutation.old.splitlines()[0] in source_lines[line - 1], mutation.name
+
+
+def test_the_anchor_table_lists_all_seventy_five(
+    campaign: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    campaign["print_anchor_table"]()
+    rows = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line[:3].strip().isdigit() and "::" in line
+    ]
+    assert len(rows) == 75
+    assert all(":" in row for row in rows)
 
 
 def test_every_mutant_differs_from_its_anchor_and_still_parses(campaign: dict[str, Any]) -> None:

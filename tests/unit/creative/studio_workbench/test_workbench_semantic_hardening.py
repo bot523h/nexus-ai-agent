@@ -1019,9 +1019,10 @@ class TestSigningKeyResolution:
         # digits: it must fall back to being a passphrase, not be truncated.
         text = ("zqxjkvbwmfpgldhtcrsny0123456789abc" * 2)[:64]
         assert len(text) == 64
-        assert self._resolve(tmp_path, text) == hashlib.sha256(
-            b"nexus-workbench-passport-v1:" + text.encode()
-        ).digest()
+        assert (
+            self._resolve(tmp_path, text)
+            == hashlib.sha256(b"nexus-workbench-passport-v1:" + text.encode()).digest()
+        )
 
     def test_invalid_keys_fail_closed(self, tmp_path: Path) -> None:
         with pytest.raises(mod.WorkbenchConfigurationError, match="must not be empty"):

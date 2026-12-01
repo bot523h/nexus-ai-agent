@@ -396,13 +396,6 @@ class TestProjectScopeFallback:
         with pytest.raises(Exception, match="not exposed"):
             api._enforce_project_scope("three")
 
-    def test_an_unbound_or_blank_caller_role_is_not_an_escalation(self) -> None:
-        from nexus_ai_agent.api import studio_workbench_api as api
-
-        assert api._enforce_role_binding("studio_admin", None) == "studio_admin"
-        assert api._enforce_role_binding("studio_admin", "   ") == "studio_admin"
-        assert api._enforce_role_binding("Studio_Admin", " studio_admin ") == "studio_admin"
-
 
 class TestExecutionErrorMapping:
     def _post(self, client: TestClient, key: str = "key-map") -> object:
@@ -429,6 +422,19 @@ class TestExecutionErrorMapping:
         response = self._post(client)
         assert response.status_code == 409
         assert "already executing" in response.json()["detail"]
+
+    def test_a_seal_rejection_maps_to_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from nexus_ai_agent.creative.studio_workbench import workbench_orchestrator as wo
+
+        def explode(*args: object, **kwargs: object) -> object:
+            raise wo.SealRejectedError("actor is suspended")
+
+        monkeypatch.setattr(wo.WorkbenchOrchestrator, "execute_vertical_slice", explode)
+        response = self._post(client, key="key-403")
+        assert response.status_code == 403
+        assert "suspended" in response.json()["detail"]
 
     def test_a_configuration_failure_maps_to_503(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -547,6 +553,83 @@ class TestServerBoundRoleAuthority:
         response = self._post(client)
         assert response.status_code == 503
         assert "NEXUS_STUDIO_ACTOR_ROLES_JSON" in response.json()["detail"]
+
+    def test_an_empty_role_claim_is_refused_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from fastapi import HTTPException
+
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        with pytest.raises(HTTPException) as excinfo:
+            api._canonical_role("   ")
+        assert excinfo.value.status_code == 403
+        assert "must not be empty" in excinfo.value.detail
+        # And through the route: an actor map that binds a blank role is a
+        # deployment error the caller must not be able to walk around.
+        monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"ops-blank": "  "}')
+        response = self._post(client, actor_id="ops-blank", key="key-blank-role")
+        assert response.status_code == 403
+        assert "must not be empty" in response.json()["detail"]
+
+    def test_an_actor_map_that_is_not_an_object_fails_closed_503(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '["studio_admin"]')
+        response = self._post(client)
+        assert response.status_code == 503
+        assert "must be a JSON object" in response.json()["detail"]
+
+    def test_an_unlisted_actor_falls_back_to_the_caller_role(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"someone-else": "studio_admin"}')
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
+        response = self._post(
+            client, actor_role="studio_operator", actor_id="unlisted", key="key-unlisted"
+        )
+        assert response.status_code == 200, response.text
+
+    def test_a_signed_body_claim_without_a_header_is_accepted(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
+        monkeypatch.setenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", "role-signing-secret-0001")
+        signature = api._role_signature("role-signing-secret-0001", "ops-2", "studio_admin")
+        accepted = self._post(
+            client,
+            headers={"X-Studio-Role-Signature": signature},
+            actor_role="studio_admin",
+            actor_id="ops-2",
+            key="key-body-signed",
+        )
+        assert accepted.status_code == 200, accepted.text
+        refused = self._post(
+            client,
+            headers={"X-Studio-Role-Signature": "1" * 64},
+            actor_role="studio_admin",
+            actor_id="ops-2",
+            key="key-body-forged",
+        )
+        assert refused.status_code == 403
+        assert "signature does not verify" in refused.json()["detail"]
+
+    def test_an_unreadable_setting_means_unsigned_only(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        def explode() -> object:
+            raise RuntimeError("settings unavailable")
+
+        import nexus_ai_agent.config.settings as settings_module
+
+        monkeypatch.delenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", raising=False)
+        monkeypatch.setattr(settings_module, "get_settings", explode)
+        assert api._role_signature_secret() is None
+        assert api._verify_role_signature("a", "studio_admin", "0" * 64) is False
 
     def test_the_authoritative_role_helper_is_the_only_authority(self) -> None:
         from fastapi import HTTPException

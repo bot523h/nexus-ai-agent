@@ -46,6 +46,7 @@ Usage::
     python scripts/run_stage5_workbench_memory_mutations.py             # 75/75
     python scripts/run_stage5_workbench_memory_mutations.py --list
     python scripts/run_stage5_workbench_memory_mutations.py --verify    # anchors only
+    python scripts/run_stage5_workbench_memory_mutations.py --anchors   # file:line of each
 
 Ids are stable labels, not ordinals: the workbench sequence is complete
 (``W01``-``W40``) while the memory sequence has three retired gaps (``M10``,
@@ -894,6 +895,34 @@ def audit_mutant_ids() -> list[str]:
     return problems
 
 
+def anchor_line(mutation: Mutation) -> int:
+    """1-based line the anchor starts on in the *current* tree.
+
+    The evidence record cites every probe by ``file:line`` as well as by text:
+    a reviewer can jump straight to the guard being attacked, and a drift in
+    line numbers after a refactor is visible instead of silent.
+    """
+    text = mutation.path.read_text(encoding="utf-8")
+    offset = text.find(mutation.old)
+    if offset < 0:
+        raise SystemExit(f"{mutation.name}: anchor no longer occurs in {mutation.path.name}")
+    return text.count("\n", 0, offset) + 1
+
+
+def print_anchor_table() -> None:
+    """Print every probe with the line number of its anchor."""
+    print(f"{'#':>3}  {'id':<4} {'anchor':<44} {'probe':<52} expected node")
+    for index, mutation in enumerate(MUTATIONS, 1):
+        location = f"{mutation.path.name}:{anchor_line(mutation)}"
+        print(
+            f"{index:3d}  {mutant_id(mutation):<4} {location:<44} "
+            f"{mutation.name:<52} {mutation.expected_node_ids[0]}"
+        )
+    print(
+        f"{len(MUTATIONS)} anchors across {len({anchor_line(m) for m in MUTATIONS})} distinct lines"
+    )
+
+
 def print_mutant_table() -> None:
     """Print every probe: ordinal, id, mutated module, probe name, expected node."""
     print(f"{'#':>3}  {'id':<4} {'module':<26} {'probe':<52} expected node")
@@ -1047,12 +1076,20 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument(
+        "--anchors",
+        action="store_true",
+        help="print every probe with the file:line of its anchor, then exit",
+    )
     args = parser.parse_args()
     id_problems = audit_mutant_ids()
     if id_problems:
         for problem in id_problems:
             print(f"  ID DRIFT {problem}", file=sys.stderr)
         return 5
+    if args.anchors:
+        print_anchor_table()
+        return 0
     if args.verify:
         return _verify_anchors()
     if args.list:

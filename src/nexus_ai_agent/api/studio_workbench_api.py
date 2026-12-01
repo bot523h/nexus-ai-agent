@@ -233,21 +233,6 @@ def _verify_role_signature(actor_id: str, role: str, signature: str) -> bool:
     return hmac.compare_digest(expected, signature.strip().lower())
 
 
-def _enforce_role_binding(declared_role: str, caller_role: str | None) -> str:
-    """Body claim vs. an (untrusted) header claim: they must agree exactly."""
-    if caller_role is None:
-        return declared_role
-    bound = caller_role.strip().lower()
-    if not bound:
-        return declared_role
-    if declared_role.strip().lower() != bound:
-        raise HTTPException(
-            status_code=403,
-            detail=(f"caller is bound to role {bound!r}; the request claims {declared_role!r}"),
-        )
-    return bound
-
-
 def _resolve_authoritative_role(
     actor_id: str,
     declared_role: str,

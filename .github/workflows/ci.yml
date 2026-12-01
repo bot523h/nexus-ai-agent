@@ -136,14 +136,17 @@ jobs:
       # ── Stage 5 coverage floor ──────────────────────────────────────────────
       # The PR #378 audit noted the Stage 5 surfaces had no enforced coverage
       # floor: the campaign could silently lose a branch and still be green.
-      # This step pins the 15 modules the Stage 5 waves actually ship at 99%
-      # line+branch (the focused local run reports 100%).  The gate is
-      # deliberately per-module rather than `--cov=src/nexus_ai_agent/memory`:
-      # that package also contains three PRE-EXISTING modules (eval, long_term,
-      # riemannian_vector_fallback) that predate Stage 5 and sit at 0%, so a
-      # package-level floor would either fail forever or be lowered until it
-      # measured nothing.  A floor that cannot distinguish the two is not a
-      # floor.
+      # This step pins the 16 modules the Stage 5 waves actually ship at 99%
+      # line+branch (the focused local run reports 100%).  They are the seven
+      # workbench modules, the eight Stage 5 memory modules (one of which is
+      # `memory/__init__.py`, the lazy PEP 562 export table) and the workbench
+      # API router.  That `__init__.py` is only reachable by requesting the
+      # `nexus_ai_agent.memory` *package*, so the package source is requested
+      # and `constraints/coverage-stage5.rc` omits the three PRE-EXISTING memory
+      # modules (eval, long_term, riemannian_vector_fallback) that predate
+      # Stage 5 and sit at 0%.  Omission by path keeps the floor honest: a
+      # package-level number that cannot distinguish the two would either fail
+      # forever or be lowered until it measured nothing.
       - name: Stage 5 workbench + memory coverage floor (99% line+branch)
         env:
           COVERAGE_FILE: /tmp/.coverage.stage5_workbench_memory
@@ -160,14 +163,9 @@ jobs:
             --cov=nexus_ai_agent.creative.studio_workbench.workbench_orchestrator \
             --cov=nexus_ai_agent.creative.studio_workbench.scientific_engine_bridge \
             --cov=nexus_ai_agent.creative.studio_workbench \
-            --cov=nexus_ai_agent.memory.causal_graph \
-            --cov=nexus_ai_agent.memory.causal_store \
-            --cov=nexus_ai_agent.memory.counterfactual_engine \
-            --cov=nexus_ai_agent.memory.lineage_reconciler \
-            --cov=nexus_ai_agent.memory.strategy_memory \
-            --cov=nexus_ai_agent.memory.sequential_inference \
-            --cov=nexus_ai_agent.memory.evaluation_harness \
+            --cov=nexus_ai_agent.memory \
             --cov=nexus_ai_agent.api.studio_workbench_api \
+            --cov-config=constraints/coverage-stage5.rc \
             --cov-branch --cov-report=term-missing --cov-fail-under=99
       # Raw job logs and artifacts live on a blob store that is not reachable
       # from every reviewer environment; the failing test ids are therefore

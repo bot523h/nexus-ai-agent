@@ -161,7 +161,9 @@ def _bench_vertical_slice(tmp_dir: Path) -> Any:
         _timeline_clip(f"c{index:04d}", Fraction(index) / 4, Fraction(1, 4)) for index in range(8)
     )
     orchestrator = WorkbenchOrchestrator(
-        tmp_dir / "bench.db", cas_dir=tmp_dir / "cas", signing_key="stage5-benchmark-signing-key-00000001"
+        tmp_dir / "bench.db",
+        cas_dir=tmp_dir / "cas",
+        signing_key="stage5-benchmark-signing-key-00000001",
     )
     key = f"bench-key-{next(_VERTICAL_SLICE_RUNS)}"
     try:

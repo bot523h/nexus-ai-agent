@@ -333,6 +333,16 @@ class TestNonFiniteModelParameters:
         with pytest.raises(ValueError, match="must be finite and > 0"):
             self._scm(variance)
 
+    @pytest.mark.parametrize("variance", [True, "1.0", None])
+    def test_a_non_numeric_noise_variance_is_refused(self, variance: object) -> None:
+        with pytest.raises(ValueError, match="must be > 0"):
+            LinearGaussianSCM(
+                nodes=("X", "Y"),
+                coefficients={"X": {}, "Y": {"X": 2.0}},
+                noise_variances={"X": 1.0, "Y": variance},  # type: ignore[dict-item]
+                topological_order=("X", "Y"),
+            )
+
     def test_a_nan_evidence_value_is_refused(self) -> None:
         with pytest.raises(ValueError, match="must be finite"):
             _engine().infer_counterfactual({"X": float("nan")}, {"X": 1.0}, "Y", 100)
