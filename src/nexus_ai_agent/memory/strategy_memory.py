@@ -79,7 +79,10 @@ class StrategyMemory:
         gain = (precision_inv @ context) / (float(context @ precision_inv @ context) + lam)
         residual = np.eye(self._dim) - np.outer(gain, context)
         posterior = residual @ precision_inv @ residual.T + lam * np.outer(gain, gain)
-        posterior = 0.5 * (posterior + posterior.T)
+        # ``np.asarray`` keeps the Joseph form's dtype explicit: mypy --strict
+        # otherwise sees the re-assignment as ``Any`` and the PSD guarantee
+        # would be typed as "anything at all".
+        posterior = np.asarray(0.5 * (posterior + posterior.T), dtype=np.float64)
         self._verify_psd(posterior)
         return posterior
 

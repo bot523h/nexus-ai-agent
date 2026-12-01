@@ -279,11 +279,14 @@ def _delta_e00(lab1: np.ndarray, lab2: np.ndarray) -> np.ndarray:
     s_c = 1.0 + 0.045 * c_bar_p
     s_h = 1.0 + 0.015 * c_bar_p * t
     r_t = -r_c * np.sin(np.radians(2.0 * delta_theta))
-    return np.sqrt(
-        (delta_lp / s_l) ** 2
-        + (delta_cp / s_c) ** 2
-        + (delta_hp / s_h) ** 2
-        + r_t * (delta_cp / s_c) * (delta_hp / s_h)
+    return np.asarray(
+        np.sqrt(
+            (delta_lp / s_l) ** 2
+            + (delta_cp / s_c) ** 2
+            + (delta_hp / s_h) ** 2
+            + r_t * (delta_cp / s_c) * (delta_hp / s_h)
+        ),
+        dtype=np.float64,
     )
 
 
