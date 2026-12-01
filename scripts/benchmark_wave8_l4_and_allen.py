@@ -311,6 +311,15 @@ def run_benchmark(*, trials: int = 3, iterations_per_trial: int = 1) -> dict[str
     head_sha, dirty = _git_state()
     per_workload: dict[str, list[TrialMeasurement]] = {name: [] for _, name, _ in WORKLOADS}
 
+    # Run 1 untimed warm-up pass per workload so cold module import / runtime
+    # registry / SQLite initialization does not skew Trial 1 of the N=3 run.
+    for _label, name, fn in WORKLOADS:
+        warmup_dir = Path(tempfile.mkdtemp(prefix=f"wave8_bench_warmup_{name}_"))
+        try:
+            fn(warmup_dir)
+        finally:
+            shutil.rmtree(warmup_dir, ignore_errors=True)
+
     for trial_idx in range(1, trials + 1):
         for _label, name, fn in WORKLOADS:
             workdir = Path(tempfile.mkdtemp(prefix=f"wave8_bench_t{trial_idx}_{name}_"))

@@ -56,10 +56,25 @@ sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 REPO = Path(__file__).resolve().parents[1]
-if str(REPO / "src") not in sys.path:
-    sys.path.insert(0, str(REPO / "src"))
-if str(REPO) not in sys.path:
-    sys.path.insert(0, str(REPO))
+_REPO_SRC = str(REPO / "src")
+_REPO_STR = str(REPO)
+# Strip any competing editable-install checkout src paths so detached CI worktrees
+# always import the mutated bytes under REPO/src rather than the main checkout.
+sys.path[:] = [
+    entry
+    for entry in sys.path
+    if not (
+        entry not in (_REPO_SRC, _REPO_STR)
+        and (Path(entry) / "nexus_ai_agent" / "__init__.py").is_file()
+    )
+]
+if _REPO_SRC in sys.path:
+    sys.path.remove(_REPO_SRC)
+if _REPO_STR in sys.path:
+    sys.path.remove(_REPO_STR)
+sys.path.insert(0, _REPO_STR)
+sys.path.insert(0, _REPO_SRC)
+os.environ["PYTHONPATH"] = _REPO_SRC + os.pathsep + _REPO_STR
 
 ORACLE = (
     REPO / "src/nexus_ai_agent/verification/l4_canary_and_replay/deterministic_replay_oracle.py"

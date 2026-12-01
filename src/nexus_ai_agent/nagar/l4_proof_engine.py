@@ -176,17 +176,17 @@ def _utc_now() -> str:
 
 
 def verify_covariance_psd(covariance: Sequence[Sequence[float]]) -> bool:
-    """Full n x n positive-semidefinite check via symmetric complete-pivoting LDL^T.
+    """Full n x n positive-semidefinite check via scale-normalized complete-pivoting LDL^T.
 
     Returns ``True`` iff the matrix is non-empty, square, finite, symmetric
-    within ``sym_tol``, and positive semidefinite (all eigenvalues >= 0,
-    including rank-deficient correlated covariance matrices).
+    within relative ``sym_tol``, and positive semidefinite across all finite
+    IEEE-754 magnitudes without overflow or scale-dependent false positives.
     """
     size = len(covariance)
     if size == 0:
         return False
-    matrix: list[list[float]] = []
-    max_abs_entry = 0.0
+    raw: list[list[float]] = []
+    scale = 0.0
     for row in covariance:
         if len(row) != size:
             return False
@@ -195,32 +195,42 @@ def verify_covariance_psd(covariance: Sequence[Sequence[float]]) -> bool:
             if isinstance(entry, bool) or not isinstance(entry, (int, float)):
                 return False
             val = float(entry)
-            if math.isnan(val) or math.isinf(val):
+            if not math.isfinite(val):
                 return False
-            if abs(val) > max_abs_entry:
-                max_abs_entry = abs(val)
+            if abs(val) > scale:
+                scale = abs(val)
             converted_row.append(val)
-        matrix.append(converted_row)
+        raw.append(converted_row)
 
-    sym_tol = 1.0e-9 * max(1.0, max_abs_entry)
+    if scale == 0.0:
+        return True
+
+    norm_matrix = [[raw[i][j] / scale for j in range(size)] for i in range(size)]
+    sym_tol = 1.0e-9
+    eps_tol = 1.0e-11
+    zero_block_tol = 1.0e-9
+    minor_tol = 1.0e-11
+
     for row_index in range(size):
         for column_index in range(row_index + 1, size):
-            if abs(matrix[row_index][column_index] - matrix[column_index][row_index]) > sym_tol:
+            if (
+                abs(norm_matrix[row_index][column_index] - norm_matrix[column_index][row_index])
+                > sym_tol
+            ):
                 return False
 
-    max_diag = max(abs(matrix[index][index]) for index in range(size))
-    eps_tol = 1.0e-11 * max(1.0, max_diag)
+    residual = [
+        [0.5 * (norm_matrix[i][j] + norm_matrix[j][i]) for j in range(size)] for i in range(size)
+    ]
     for index in range(size):
-        if matrix[index][index] < -eps_tol:
+        if residual[index][index] < -eps_tol:
             return False
-
-    residual = [row[:] for row in matrix]
-    zero_block_tol = max(eps_tol, 1.0e-9 * max(1.0, max_diag))
-    minor_tol = max(eps_tol, 1.0e-11 * (max(1.0, max_diag) ** 2))
 
     for k in range(size):
         p = max(range(k, size), key=lambda i: residual[i][i])
-        pivot_val = residual[p][p]
+        pivot = residual[p][p]
+        if pivot < -eps_tol:  # pragma: no cover
+            return False
         if p != k:
             residual[k], residual[p] = residual[p], residual[k]
             for row_idx in range(size):
@@ -228,21 +238,19 @@ def verify_covariance_psd(covariance: Sequence[Sequence[float]]) -> bool:
                     residual[row_idx][p],
                     residual[row_idx][k],
                 )
-        if pivot_val < -eps_tol:  # pragma: no cover
-            return False
-        if abs(pivot_val) <= eps_tol:
+        if abs(pivot) <= eps_tol:
             return all(
                 abs(residual[i][j]) <= zero_block_tol
                 for i in range(k, size)
                 for j in range(k, size)
             )
         for i in range(k + 1, size):
-            if residual[i][i] * pivot_val - residual[i][k] * residual[i][k] < -minor_tol:
+            if residual[i][i] * pivot - residual[i][k] * residual[i][k] < -minor_tol:
                 return False
         for i in range(k + 1, size):
-            factor = residual[i][k] / pivot_val
             for j in range(k + 1, size):
-                residual[i][j] -= factor * residual[k][j]
+                residual[i][j] -= (residual[i][k] * residual[j][k]) / pivot
+        for i in range(k + 1, size):
             residual[i][k] = 0.0
             residual[k][i] = 0.0
     return True

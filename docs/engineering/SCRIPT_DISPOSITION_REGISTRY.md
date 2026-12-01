@@ -61,7 +61,7 @@ Proves a guard is load-bearing: mutates source bytes, requires the named oracle 
 | `run_nef_federation_mutations.py` | `execution-core-mutations` | `python scripts/run_nef_federation_mutations.py` (`--report REPORT.json`) |
 | `run_w0_w3_l4_closure_mutations.py` | `execution-core-mutations` | `python scripts/run_w0_w3_l4_closure_mutations.py` (`--only M07`, `--list`) |
 | `run_wave4_studio_e2e_mutations.py` | — (manual) | `python scripts/run_wave4_studio_e2e_mutations.py` |
-| `run_wave8_l4_and_allen_mutations.py` | — (manual) | `python scripts/run_wave8_l4_and_allen_mutations.py` (`--only M01`, `--list`, `--subprocess`) |
+| `run_wave8_l4_and_allen_mutations.py` | `execution-core-mutations` | `python scripts/run_wave8_l4_and_allen_mutations.py` (`--only M01`, `--list`, `--subprocess`) |
 | `runtime_service_grant_guard_mutations.py` | — (manual) | `python scripts/runtime_service_grant_guard_mutations.py` |
 | `security_mutation_support.py` | — (manual) | shared runner module — imported by the `*_mutations.py` campaigns; not run directly |
 | `security_mutations_remote_key.py` | `remote-key-mutations` | `python scripts/security_mutations_remote_key.py` |
@@ -122,7 +122,7 @@ Release bookkeeping: version lock-step, lineage, tags, changelog.
 
 ## Not invoked by any workflow
 
-42 scripts run only on demand. That is a deliberate disposition for operator utilities and
+41 scripts run only on demand. That is a deliberate disposition for operator utilities and
 for benchmarks (their artifacts are committed under `docs/audits/benchmarks/` and `docs/benchmarks/`), and a *gap* for a
 mutation harness whose kill count is quoted as evidence: the plain test suite then guards that code,
 not the campaign. Wiring one is a two-line change in `.github/workflows/ci.yml` — the
@@ -131,7 +131,7 @@ then the tree-must-be-unchanged check).
 
 **CI_GATE** — `ci_parity.py`, `deploy_smoke.py`, `smoke_e2e.py`
 
-**MUTATION_HARNESS** — `asset_library_mutation_check.py`, `asset_library_mutations.py`, `execution_trace_mutations.py`, `llm_queue_mutations.py`, `mutate_omega_audio.py`, `retention_verdict_mutations.py`, `run_audio_engine_mutations.py`, `run_causal_graph_mutations.py`, `run_wave4_studio_e2e_mutations.py`, `run_wave8_l4_and_allen_mutations.py`, `runtime_service_grant_guard_mutations.py`, `shell_sandbox_mutations.py`, `task255_mutation_probes.py`, `w10x_scientific_mutations.py`, `w5_mutations.py`, `w6_mutations.py`
+**MUTATION_HARNESS** — `asset_library_mutation_check.py`, `asset_library_mutations.py`, `execution_trace_mutations.py`, `llm_queue_mutations.py`, `mutate_omega_audio.py`, `retention_verdict_mutations.py`, `run_audio_engine_mutations.py`, `run_causal_graph_mutations.py`, `run_wave4_studio_e2e_mutations.py`, `runtime_service_grant_guard_mutations.py`, `shell_sandbox_mutations.py`, `task255_mutation_probes.py`, `w10x_scientific_mutations.py`, `w5_mutations.py`, `w6_mutations.py`
 
 **BENCHMARK_HARNESS** — `bench_caption.py`, `bench_render.py`, `benchmark_causal_graph_analysis.py`, `benchmark_nef_federation.py`, `benchmark_w0_w3_l4_closure.py`, `benchmark_wave4_studio_e2e.py`, `benchmark_wave6_playground_marketplace.py`, `benchmark_wave8_l4_and_allen.py`, `omega_stage_a_benchmarks.py`, `p0_benchmark.py`, `w5_benchmark.py`
 

@@ -413,4 +413,3 @@ def test_scheduled_run_without_database_url_emits_explicit_warning(tmp_path: Pat
     assert res.returncode == 0
     assert "::warning" in res.stdout
     assert "mode=ci" in gh_out.read_text(encoding="utf-8")
-

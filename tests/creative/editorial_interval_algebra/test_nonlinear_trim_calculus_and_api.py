@@ -1304,4 +1304,3 @@ def test_studio_l4_certification_api_recovers_from_prepopulated_unset_settings_c
         )
     finally:
         ledger.close()
-
