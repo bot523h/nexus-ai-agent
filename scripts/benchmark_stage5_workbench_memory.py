@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import platform
 import statistics
@@ -141,6 +142,12 @@ def _bench_comparator() -> Any:
     return {"ops": len(ops), "psnr": round(float(delta.psnr_db), 4)}
 
 
+#: Each vertical-slice trial needs its own idempotency key: the ledger is
+#: durable across trials, so a repeated key would (correctly) replay the first
+#: trial's sealed report instead of executing a fresh slice.
+_VERTICAL_SLICE_RUNS = itertools.count(1)
+
+
 def _bench_vertical_slice(tmp_dir: Path) -> Any:
     from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
         WorkbenchOrchestrator,
@@ -152,20 +159,17 @@ def _bench_vertical_slice(tmp_dir: Path) -> Any:
     orchestrator = WorkbenchOrchestrator(
         tmp_dir / "bench.db", cas_dir=tmp_dir / "cas", signing_key="stage5-benchmark-key"
     )
+    key = f"bench-key-{next(_VERTICAL_SLICE_RUNS)}"
     try:
-        report = orchestrator.execute_vertical_slice(
-            "bench-project", {"steps": 7}, clips, "bench-key"
-        )
-        replay = orchestrator.execute_vertical_slice(
-            "bench-project", {"steps": 7}, clips, "bench-key"
-        )
+        report = orchestrator.execute_vertical_slice("bench-project", {"steps": 7}, clips, key)
+        replay = orchestrator.execute_vertical_slice("bench-project", {"steps": 7}, clips, key)
         # The slice now renders, stores, re-reads, measures and seals; a replay
         # must return the *stored* sealed report, marked as the replay.
         if report.idempotent_replay is not False or replay.idempotent_replay is not True:
             raise RuntimeError("vertical slice replay marker mismatch during benchmark")
         if replay.passport != report.passport or report.decision != "accept":
             raise RuntimeError("vertical slice replay mismatch during benchmark")
-        if not orchestrator.verify_sealed_passport("bench-project", "bench-key"):
+        if not orchestrator.verify_sealed_passport("bench-project", key):
             raise RuntimeError("sealed passport does not verify during benchmark")
         return {"decision": report.decision, "digest": report.timeline_digest[:16]}
     finally:
