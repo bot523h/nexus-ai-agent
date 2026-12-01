@@ -28,7 +28,17 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path) -> TestClient:  # type: ig
     # test's own directory so runs never inherit state from a previous run.
     monkeypatch.setenv("NEXUS_WORKBENCH_LEDGER", str(tmp_path / "ledger.db"))
     monkeypatch.setenv("NEXUS_WORKBENCH_CAS", str(tmp_path / "cas"))
-    monkeypatch.setenv("NEXUS_WORKBENCH_PASSPORT_KEY", "api-test-passport-key")
+    # A real deployment key: 32+ bytes with enough distinct values to clear the
+    # entropy floor the workbench now enforces on passport signing keys.
+    monkeypatch.setenv("NEXUS_WORKBENCH_PASSPORT_KEY", "api-test-passport-signing-key-9f3c1a7b")
+    # The deployment under test is not production and explicitly opts out of a
+    # required project allowlist; the fail-closed path is exercised explicitly by
+    # its own test rather than by leaking the runner's environment in here.
+    monkeypatch.setenv("NEXUS_ENV", "test")
+    monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "0")
+    monkeypatch.delenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", raising=False)
+    monkeypatch.delenv("NEXUS_STUDIO_CALLER_ROLE", raising=False)
+    monkeypatch.delenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", raising=False)
     from nexus_ai_agent.config.settings import get_settings
 
     get_settings.cache_clear()
@@ -110,7 +120,7 @@ class TestWorkbenchApi:
                 "clips": [_clip_payload()],
             },
         )
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         body = response.json()
         assert body["decision"] == "accept"
         assert body["is_valid"] is True
@@ -155,8 +165,11 @@ class TestWorkbenchApi:
         assert response.status_code == 409
         assert "different timeline manifest" in response.json()["detail"]
 
-    def test_read_only_role_is_403(self, client: TestClient) -> None:
-        response = self._execute(client, actor_role="viewer")
+    def test_read_only_role_is_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
+        response = self._execute(client, actor_role="studio_viewer")
         assert response.status_code == 403
         assert "may not seal" in response.json()["detail"]
 
@@ -282,9 +295,12 @@ class TestAuditRemediationApi:
             },
         )
         assert response.status_code == 403
-        assert "bound to role" in response.json()["detail"]
+        assert "server-bound role" in response.json()["detail"]
 
-    def test_a_caller_bound_to_its_own_role_can_seal(self, client: TestClient) -> None:
+    def test_a_caller_bound_to_its_own_role_can_seal(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_admin")
         response = client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers={
@@ -302,7 +318,10 @@ class TestAuditRemediationApi:
         assert response.status_code == 200, response.text
         assert response.json()["decision"] == "accept"
 
-    def test_a_read_only_bound_role_cannot_seal(self, client: TestClient) -> None:
+    def test_a_read_only_bound_role_cannot_seal(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
         response = client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers={
@@ -423,3 +442,241 @@ class TestExecutionErrorMapping:
         response = self._post(client, key="key-503")
         assert response.status_code == 503
         assert "required" in response.json()["detail"]
+
+
+class TestServerBoundRoleAuthority:
+    """P0-1: the caller's role comes from the server, never from a header."""
+
+    def _post(
+        self,
+        client: TestClient,
+        *,
+        headers: dict[str, str] | None = None,
+        actor_role: str = "studio_admin",
+        actor_id: str = "studio-session",
+        key: str = "key-role",
+    ) -> object:
+        merged = {"Authorization": f"Bearer {TOKEN}"}
+        merged.update(headers or {})
+        return client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers=merged,
+            json={
+                "project_id": "proj-1",
+                "idempotency_key": key,
+                "plan": {},
+                "clips": [_clip_payload()],
+                "actor_id": actor_id,
+                "actor_role": actor_role,
+            },
+        )
+
+    def test_api_rejects_client_header_role_spoofing_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
+        response = self._post(
+            client,
+            headers={"X-Studio-Caller-Role": "studio_admin"},
+            actor_role="studio_admin",
+        )
+        assert response.status_code == 403
+        assert "server-bound role" in response.json()["detail"]
+        # Fail-closed means nothing was written: no ledger, no CAS blob.
+        assert not (tmp_path / "ledger.db").exists()
+        assert not (tmp_path / "cas").exists()
+
+    def test_api_rejects_a_body_claim_above_the_server_role_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
+        response = self._post(client)  # body claims studio_admin, server says viewer
+        assert response.status_code == 403
+        assert "bound to role 'studio_viewer'" in response.json()["detail"]
+
+    def test_api_rejects_an_unknown_role_spelling_403(self, client: TestClient) -> None:
+        response = self._post(client, actor_role="root")
+        assert response.status_code == 403
+        assert "unknown Studio role" in response.json()["detail"]
+
+    def test_api_honours_a_server_signed_role_binding(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
+        monkeypatch.setenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", "role-signing-secret-0001")
+        signature = api._role_signature("role-signing-secret-0001", "ops-1", "studio_admin")
+        response = self._post(
+            client,
+            headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": signature},
+            actor_role="studio_admin",
+            actor_id="ops-1",
+            key="key-signed-ok",
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["decision"] == "accept"
+
+        forged = self._post(
+            client,
+            headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": "0" * 64},
+            actor_role="studio_admin",
+            actor_id="ops-1",
+            key="key-signed-bad",
+        )
+        assert forged.status_code == 403
+        assert "nor signed by the deployment" in forged.json()["detail"]
+
+    def test_api_accepts_a_per_actor_server_role_map(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
+        monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"ops-admin": "studio_admin"}')
+        response = self._post(
+            client,
+            actor_role="studio_admin",
+            actor_id="ops-admin",
+            key="key-map-ok",
+        )
+        assert response.status_code == 200, response.text
+
+    def test_a_malformed_actor_role_map_fails_closed_503(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", "{not json")
+        response = self._post(client)
+        assert response.status_code == 503
+        assert "NEXUS_STUDIO_ACTOR_ROLES_JSON" in response.json()["detail"]
+
+    def test_the_authoritative_role_helper_is_the_only_authority(self) -> None:
+        from fastapi import HTTPException
+
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        assert api._canonical_role("Admin") == "studio_admin"
+        assert api._canonical_role("studio_operator") == "studio_operator"
+        with pytest.raises(HTTPException):
+            api._canonical_role("owner")
+
+
+class TestFailClosedProjectAllowlist:
+    """P0-2: an unconfigured allowlist must not mean "expose everything"."""
+
+    def _post(self, client: TestClient, project_id: str = "proj-1") -> object:
+        return client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={
+                "project_id": project_id,
+                "idempotency_key": "key-scope",
+                "plan": {},
+                "clips": [_clip_payload()],
+            },
+        )
+
+    def test_api_fails_closed_when_project_allowlist_required_but_empty_503(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "")
+        monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "1")
+        response = self._post(client)
+        assert response.status_code == 503
+        assert "allowlist is not configured" in response.json()["detail"]
+        assert not (tmp_path / "ledger.db").exists()
+        assert not (tmp_path / "cas").exists()
+
+    def test_production_implies_a_required_allowlist(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "")
+        monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "")
+        monkeypatch.setenv("NEXUS_ENV", "production")
+        response = self._post(client)
+        assert response.status_code == 503
+
+    def test_an_explicit_opt_out_is_honoured(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "")
+        monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "0")
+        monkeypatch.setenv("NEXUS_ENV", "production")
+        assert self._post(client).status_code == 200
+
+    def test_a_configured_allowlist_still_rejects_unknown_projects_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-1")
+        monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "1")
+        assert self._post(client).status_code == 200
+        assert self._post(client, project_id="proj-2").status_code == 403
+
+
+class TestMediaSourceFence:
+    """P1-3/P1-4 surfaced over HTTP: an unreadable source is 403, a lying one 422."""
+
+    @staticmethod
+    def _wav(path: Path, *, frames: int = 4800) -> str:
+        import hashlib
+        import wave
+
+        with wave.open(str(path), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(48000)
+            handle.writeframes(b"\x00\x00" * frames)
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    @staticmethod
+    def _payload(source: Path, digest: str) -> dict[str, object]:
+        clip = _clip_payload() | {"source_path": str(source), "sha256_digest": digest}
+        return {
+            "project_id": "proj-1",
+            "idempotency_key": "media-key",
+            "plan": {"steps": 3},
+            "clips": [clip],
+        }
+
+    def test_a_source_outside_the_asset_roots_is_403(
+        self, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assets = tmp_path / "assets"
+        assets.mkdir()
+        outside = tmp_path / "outside.wav"
+        digest = self._wav(outside)
+        monkeypatch.setenv("NEXUS_WORKBENCH_ASSET_ROOTS", str(assets))
+        response = client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json=self._payload(outside, digest),
+        )
+        assert response.status_code == 403
+        assert "outside allowed asset roots" in response.json()["detail"]
+
+    def test_a_source_whose_declared_digest_lies_is_422(
+        self, client: TestClient, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "inside.wav"
+        self._wav(source)
+        payload = self._payload(source, "0" * 64)
+        response = client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json=payload,
+        )
+        assert response.status_code == 422
+        assert "does not match declared" in response.json()["detail"]
+
+    def test_a_verified_source_is_accepted_and_reported(
+        self, client: TestClient, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "inside.wav"
+        digest = self._wav(source)
+        response = client.post(
+            "/api/studio/v2/workbench/execute-vertical-slice",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json=self._payload(source, digest),
+        )
+        assert response.status_code == 200, response.text
+        metrics = response.json()["render_verification"]
+        assert metrics["render_source_mode"] == "REAL_MEDIA_FILE"
+        assert list(metrics["source_media_sha256"]) == [["c1", digest]]

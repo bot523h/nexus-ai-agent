@@ -39,7 +39,9 @@ from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
     MAX_RENDER_BYTES,
     Actor,
     ArtifactIntegrityError,
+    IdempotencyConflictError,
     IdempotencyInFlightError,
+    StaleReservationError,
     MediaDecodeError,
     WorkbenchConfigurationError,
     WorkbenchOrchestrator,
@@ -76,7 +78,7 @@ from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
     _wav_frame_count,
 )
 
-KEY = b"stage5-internal-coverage-key-01"
+KEY = b"stage5-internal-coverage-signing-key-0001"
 DIGEST = hashlib.sha256(b"clip").hexdigest()
 
 
@@ -501,7 +503,13 @@ class TestRenderHelpers:
         source = tmp_path / "source.png"
         source.write_bytes(buffer.getvalue())
         fingerprint = _canonical_clip_fingerprint(
-            dataclasses.replace(_clip(), source_path=str(source))
+            dataclasses.replace(
+                _clip(),
+                source_path=str(source),
+                # The clip declares the digest of the media it names, and the
+                # decoder re-hashes the file: a fixture may not lie about it.
+                sha256_digest=hashlib.sha256(source.read_bytes()).hexdigest(),
+            )
         )
         clip = _render_clip(fingerprint)
         assert clip.media is not None
@@ -518,10 +526,63 @@ class TestRenderHelpers:
         source = tmp_path / "source.wav"
         source.write_bytes(_wav_bytes(frames=100))
         clip = _render_clip(
-            _canonical_clip_fingerprint(dataclasses.replace(_clip(), source_path=str(source)))
+            _canonical_clip_fingerprint(
+                dataclasses.replace(
+                    _clip(),
+                    source_path=str(source),
+                    sha256_digest=hashlib.sha256(source.read_bytes()).hexdigest(),
+                )
+            )
         )
         block = _clip_audio_block(clip, 0, 10, Fraction(48000))
         assert block.shape == (10, 2)
+
+    def test_a_source_outside_the_asset_roots_is_refused(self, tmp_path: Path) -> None:
+        source = tmp_path / "media" / "source.wav"
+        source.parent.mkdir()
+        source.write_bytes(_wav_bytes(frames=100))
+        fingerprint = _canonical_clip_fingerprint(
+            dataclasses.replace(
+                _clip(),
+                source_path=str(source),
+                sha256_digest=hashlib.sha256(source.read_bytes()).hexdigest(),
+            )
+        )
+        with pytest.raises(PermissionError, match="outside allowed asset roots"):
+            _render_clip(fingerprint, allowed_asset_roots=(tmp_path / "elsewhere",))
+
+    def test_a_source_that_is_its_own_root_is_allowed(self, tmp_path: Path) -> None:
+        source = tmp_path / "media" / "source.wav"
+        source.parent.mkdir()
+        source.write_bytes(_wav_bytes(frames=100))
+        fingerprint = _canonical_clip_fingerprint(
+            dataclasses.replace(
+                _clip(),
+                source_path=str(source),
+                sha256_digest=hashlib.sha256(source.read_bytes()).hexdigest(),
+            )
+        )
+        clip = _render_clip(fingerprint, allowed_asset_roots=(source,))
+        assert clip.media is not None
+
+    def test_a_declared_media_digest_mismatch_is_refused(self, tmp_path: Path) -> None:
+        source = tmp_path / "source.wav"
+        source.write_bytes(_wav_bytes(frames=100))
+        fingerprint = _canonical_clip_fingerprint(
+            dataclasses.replace(_clip(), source_path=str(source), sha256_digest="0" * 64)
+        )
+        with pytest.raises(ArtifactIntegrityError, match="does not match declared"):
+            _render_clip(fingerprint)
+
+    def test_a_media_clip_without_a_declared_digest_is_rendered(self, tmp_path: Path) -> None:
+        source = tmp_path / "source.wav"
+        source.write_bytes(_wav_bytes(frames=100))
+        fingerprint = dict(
+            _canonical_clip_fingerprint(dataclasses.replace(_clip(), source_path=str(source)))
+        )
+        fingerprint.pop("asset_sha256", None)
+        clip = _render_clip(fingerprint)
+        assert clip.media is not None
 
     def test_a_media_clip_keeps_its_chroma_scale(self, tmp_path: Path) -> None:
         from PIL import Image
@@ -1102,3 +1163,249 @@ class TestRemainingBranches:
         Image.new("RGB", (2, 2), (0, 0, 0)).save(image_buffer, format="PNG")
         png.write_bytes(image_buffer.getvalue())
         assert _decode_media_file(png).frames is not None
+
+
+# --------------------------------------------------------------------------- #
+# Reservation leases, fencing tokens and the asset-root fence (P1-3 / P1-4 / P1-5)
+# --------------------------------------------------------------------------- #
+class TestReservationLeaseAndFencing:
+    def _orchestrator(self, tmp_path: Path, **kwargs: Any) -> WorkbenchOrchestrator:
+        return WorkbenchOrchestrator(
+            tmp_path / "ledger.db", cas_dir=tmp_path / "cas", signing_key=KEY, **kwargs
+        )
+
+    @staticmethod
+    def _abandon_run(made: WorkbenchOrchestrator, project_id: str = "p", key: str = "k") -> None:
+        """Leave the ledger exactly as a worker that died mid-render would.
+
+        A real abandoned attempt owns an ``IN_PROGRESS`` row and nothing else:
+        no step receipts and no passport.  Building the fixture that way (rather
+        than flipping a completed run) keeps the takeover test honest -- a
+        recovered attempt has to be able to seal from scratch.
+        """
+        made.execute_vertical_slice(project_id, {}, (_clip(),), key)
+        conn = made._connect()
+        conn.execute(
+            "DELETE FROM workbench_steps_v2 WHERE project_id = ? AND idempotency_key = ?",
+            (project_id, key),
+        )
+        conn.execute(
+            "DELETE FROM workbench_passports WHERE project_id = ? AND idempotency_key = ?",
+            (project_id, key),
+        )
+        conn.execute(
+            "UPDATE workbench_runs_v2 SET status = 'IN_PROGRESS', report_json = '{}', "
+            "revision_pin = '', lease_expires_at_ns = 1, attempt_fencing_token = 7 "
+            "WHERE project_id = ? AND idempotency_key = ?",
+            (project_id, key),
+        )
+        conn.commit()
+
+    def test_the_lease_defaults_and_reads_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = self._orchestrator(tmp_path)
+        try:
+            assert made.reservation_lease_seconds == 900.0
+            assert made.allowed_asset_roots == (tmp_path.resolve(),)
+        finally:
+            made.close()
+        monkeypatch.setenv("NEXUS_WORKBENCH_LEASE_SECONDS", "2.5")
+        monkeypatch.setenv(
+            "NEXUS_WORKBENCH_ASSET_ROOTS",
+            f"{tmp_path / 'a'}{os.pathsep}{tmp_path / 'b'}",
+        )
+        wide = self._orchestrator(tmp_path)
+        try:
+            assert wide.reservation_lease_seconds == 2.5
+            assert wide.allowed_asset_roots == (
+                (tmp_path / "a").resolve(),
+                (tmp_path / "b").resolve(),
+            )
+        finally:
+            wide.close()
+
+    def test_explicit_configuration_wins_over_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_WORKBENCH_LEASE_SECONDS", "2.5")
+        monkeypatch.setenv("NEXUS_WORKBENCH_ASSET_ROOTS", str(tmp_path / "env"))
+        made = self._orchestrator(
+            tmp_path, allowed_asset_roots=[tmp_path / "given"], reservation_lease_seconds=30
+        )
+        try:
+            assert made.reservation_lease_seconds == 30.0
+            assert made.allowed_asset_roots == ((tmp_path / "given").resolve(),)
+        finally:
+            made.close()
+
+    def test_an_in_memory_ledger_falls_back_to_the_working_directory(self) -> None:
+        made = WorkbenchOrchestrator(":memory:", signing_key=KEY)
+        try:
+            assert made.allowed_asset_roots == (Path.cwd().resolve(),)
+        finally:
+            made.close()
+
+    @pytest.mark.parametrize(
+        "lease",
+        [True, "900", float("nan"), float("inf"), 0, -1.0],
+        ids=["bool", "string", "nan", "inf", "zero", "negative"],
+    )
+    def test_a_bad_lease_is_refused(self, tmp_path: Path, lease: Any) -> None:
+        with pytest.raises(WorkbenchConfigurationError, match="positive number"):
+            self._orchestrator(tmp_path, reservation_lease_seconds=lease)  # type: ignore[arg-type]
+
+    def test_a_non_positive_environment_lease_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NEXUS_WORKBENCH_LEASE_SECONDS", "0")
+        with pytest.raises(WorkbenchConfigurationError, match="positive number"):
+            self._orchestrator(tmp_path)
+
+    def test_an_expired_lease_is_taken_over_with_a_new_fencing_token(self, tmp_path: Path) -> None:
+        made = self._orchestrator(tmp_path)
+        try:
+            self._abandon_run(made)
+            conn = made._connect()
+            report = made.execute_vertical_slice("p", {}, (_clip(),), "k")
+            assert report.idempotent_replay is False
+            row = conn.execute(
+                "SELECT status, attempt_fencing_token, lease_expires_at_ns "
+                "FROM workbench_runs_v2 WHERE idempotency_key = 'k'"
+            ).fetchone()
+            assert str(row[0]) == "COMPLETED"
+            assert int(row[1]) == 8
+            assert int(row[2]) > 1
+        finally:
+            made.close()
+
+    def test_a_lost_reclaim_race_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = self._orchestrator(tmp_path)
+        try:
+            made.execute_vertical_slice("p", {}, (_clip(),), "k")
+            conn = made._connect()
+            conn.execute(
+                "UPDATE workbench_runs_v2 SET status = 'IN_PROGRESS', lease_expires_at_ns = 1 "
+                "WHERE idempotency_key = 'k'"
+            )
+            conn.commit()
+            monkeypatch.setattr(
+                WorkbenchOrchestrator,
+                "_reclaim_expired_reservation",
+                lambda *args, **kwargs: 0,
+            )
+            with pytest.raises(IdempotencyInFlightError, match="reclaimed concurrently"):
+                made.execute_vertical_slice("p", {}, (_clip(),), "k")
+        finally:
+            made.close()
+
+    def test_an_unknown_reservation_state_is_refused(self, tmp_path: Path) -> None:
+        made = self._orchestrator(tmp_path)
+        try:
+            made.execute_vertical_slice("p", {}, (_clip(),), "k")
+            conn = made._connect()
+            conn.execute(
+                "UPDATE workbench_runs_v2 SET status = 'HALF_WRITTEN' WHERE idempotency_key = 'k'"
+            )
+            conn.commit()
+            with pytest.raises(IdempotencyConflictError, match="unknown state"):
+                made.execute_vertical_slice("p", {}, (_clip(),), "k")
+        finally:
+            made.close()
+
+    def test_a_superseded_worker_cannot_publish(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = self._orchestrator(tmp_path)
+        real = WorkbenchOrchestrator._render_and_verify
+        interleaved: list[int] = []
+
+        def render_then_lose_the_lease(self: WorkbenchOrchestrator, *args: Any, **kwargs: Any):
+            metrics = real(self, *args, **kwargs)
+            if not interleaved:
+                interleaved.append(1)
+                conn = self._connect()
+                conn.execute(
+                    "UPDATE workbench_runs_v2 SET attempt_fencing_token = "
+                    "attempt_fencing_token + 1, status = 'COMPLETED', report_json = '{}' "
+                    "WHERE idempotency_key = 'k'"
+                )
+                conn.commit()
+            return metrics
+
+        monkeypatch.setattr(WorkbenchOrchestrator, "_render_and_verify", render_then_lose_the_lease)
+        try:
+            with pytest.raises(StaleReservationError, match="superseded by a newer attempt"):
+                made.execute_vertical_slice("p", {}, (_clip(),), "k")
+            # The zombie discarded its own artifact and never touched the row
+            # that now belongs to the newer attempt.
+            assert made._attempt_artifacts == []
+            row = (
+                made._connect()
+                .execute(
+                    "SELECT status, attempt_fencing_token FROM workbench_runs_v2 "
+                    "WHERE idempotency_key = 'k'"
+                )
+                .fetchone()
+            )
+            assert str(row[0]) == "COMPLETED"
+            assert int(row[1]) == 2
+        finally:
+            made.close()
+
+    def test_a_slice_whose_clip_lives_outside_the_roots_is_refused(self, tmp_path: Path) -> None:
+        assets = tmp_path / "assets"
+        assets.mkdir()
+        source = tmp_path / "source.wav"
+        source.write_bytes(_wav_bytes(frames=100))
+        made = self._orchestrator(tmp_path, allowed_asset_roots=[assets])
+        try:
+            clip = dataclasses.replace(
+                _clip(),
+                source_path=str(source),
+                sha256_digest=hashlib.sha256(source.read_bytes()).hexdigest(),
+            )
+            with pytest.raises(PermissionError, match="outside allowed asset roots"):
+                made.execute_vertical_slice("p", {}, (clip,), "k")
+            assert made.get_report("k", "p") is None
+        finally:
+            made.close()
+
+    def test_the_verified_media_digest_reaches_the_receipt(self, tmp_path: Path) -> None:
+        assets = tmp_path / "assets"
+        assets.mkdir()
+        source = assets / "source.wav"
+        source.write_bytes(_wav_bytes(frames=100))
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        made = self._orchestrator(tmp_path, allowed_asset_roots=[assets])
+        try:
+            clip = dataclasses.replace(_clip(), source_path=str(source), sha256_digest=digest)
+            report = made.execute_vertical_slice("p", {}, (clip,), "k")
+            assert report.render_verification.source_media_sha256 == (("c1", digest),)
+            stored = made.get_report("k", "p")
+            assert stored is not None
+            assert stored.render_verification.source_media_sha256 == (("c1", digest),)
+        finally:
+            made.close()
+
+    def test_a_fenced_release_leaves_a_newer_attempt_alone(self, tmp_path: Path) -> None:
+        made = self._orchestrator(tmp_path)
+        try:
+            self._abandon_run(made)
+            conn = made._connect()
+            made._release_reservation("p", "k", 4)
+            surviving = conn.execute(
+                "SELECT attempt_fencing_token FROM workbench_runs_v2 WHERE idempotency_key = 'k'"
+            ).fetchone()
+            assert int(surviving[0]) == 7
+            made._release_reservation("p", "k", 7)
+            assert (
+                conn.execute(
+                    "SELECT COUNT(*) FROM workbench_runs_v2 WHERE idempotency_key = 'k'"
+                ).fetchone()[0]
+                == 0
+            )
+        finally:
+            made.close()

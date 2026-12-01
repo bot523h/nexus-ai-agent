@@ -78,7 +78,10 @@ from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
     rfc6962_merkle_root,
 )
 
-KEY = "stage5-hardening-key-0123456789"
+KEY = "stage5-hardening-signing-key-0123456789"
+#: A second, equally high-entropy key: ``b"x" * 32`` is now refused precisely
+#: because a single repeated byte is not a secret.
+OTHER_KEY = bytes(range(32, 64))
 
 
 def _clip(
@@ -913,7 +916,7 @@ class TestChainedPassport:
     def test_a_different_key_cannot_verify(self, tmp_path: Path) -> None:
         first = WorkbenchOrchestrator(tmp_path / "a.db", cas_dir=tmp_path / "a", signing_key=KEY)
         other = WorkbenchOrchestrator(
-            tmp_path / "b.db", cas_dir=tmp_path / "b", signing_key="x" * 32
+            tmp_path / "b.db", cas_dir=tmp_path / "b", signing_key=OTHER_KEY
         )
         try:
             report = first.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
@@ -1004,14 +1007,31 @@ class TestSigningKeyResolution:
         )
 
     def test_bytes_key_is_used_verbatim(self, tmp_path: Path) -> None:
-        assert self._resolve(tmp_path, b"k" * 16) == b"k" * 16
-        assert self._resolve(tmp_path, bytearray(b"k" * 16)) == b"k" * 16
+        assert self._resolve(tmp_path, OTHER_KEY) == OTHER_KEY
+        assert self._resolve(tmp_path, bytearray(OTHER_KEY)) == OTHER_KEY
+
+    def test_a_sixty_four_character_hex_key_is_decoded(self, tmp_path: Path) -> None:
+        raw = bytes(range(32))
+        assert self._resolve(tmp_path, raw.hex()) == raw
+
+    def test_a_sixty_four_character_non_hex_key_is_hashed(self, tmp_path: Path) -> None:
+        # 64 characters, so it *looks* like a hex key, but "z"/"q" are not hex
+        # digits: it must fall back to being a passphrase, not be truncated.
+        text = ("zqxjkvbwmfpgldhtcrsny0123456789abc" * 2)[:64]
+        assert len(text) == 64
+        assert self._resolve(tmp_path, text) == hashlib.sha256(
+            b"nexus-workbench-passport-v1:" + text.encode()
+        ).digest()
 
     def test_invalid_keys_fail_closed(self, tmp_path: Path) -> None:
         with pytest.raises(mod.WorkbenchConfigurationError, match="must not be empty"):
             self._resolve(tmp_path, "")
-        with pytest.raises(mod.WorkbenchConfigurationError, match="at least 16 bytes"):
+        with pytest.raises(mod.WorkbenchConfigurationError, match="at least 32 high-entropy"):
             self._resolve(tmp_path, b"short")
+        with pytest.raises(mod.WorkbenchConfigurationError, match="distinct byte values"):
+            self._resolve(tmp_path, b"k" * 32)
+        with pytest.raises(mod.WorkbenchConfigurationError, match="distinct byte values"):
+            self._resolve(tmp_path, "k" * 32)
         with pytest.raises(TypeError, match="str, bytes, or None"):
             self._resolve(tmp_path, 42)
 
@@ -1324,7 +1344,7 @@ class TestFullPassportVerification:
     def test_a_wrong_signing_key_is_detected(self, orchestrator, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
         orchestrator.execute_vertical_slice("p", {}, (_clip("c1"),), "k")
         stranger = WorkbenchOrchestrator(
-            tmp_path / "ledger.db", cas_dir=tmp_path / "cas", signing_key=b"x" * 32
+            tmp_path / "ledger.db", cas_dir=tmp_path / "cas", signing_key=OTHER_KEY
         )
         try:
             assert stranger.verify_full_artifact_passport("p", "k").reason == "SIGNATURE_INVALID"
@@ -1372,7 +1392,11 @@ class TestRealMediaPipeline:
             tmp_path / "l.db", cas_dir=tmp_path / "cas", signing_key=KEY
         )
         try:
-            clip = dataclasses.replace(_clip("c1"), source_path=str(source))
+            clip = dataclasses.replace(
+                _clip("c1"),
+                source_path=str(source),
+                sha256_digest=hashlib.sha256(source.read_bytes()).hexdigest(),
+            )
             report = orchestrator.execute_vertical_slice("p", {"resolution": [8, 8]}, (clip,), "k")
             metrics = report.render_verification
             assert metrics.render_source_mode == RENDER_SOURCE_MODE_REAL

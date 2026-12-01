@@ -51,6 +51,7 @@ import secrets
 import sqlite3
 import stat
 import tempfile
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -62,6 +63,7 @@ from typing import Any
 
 __all__ = [
     "Actor",
+    "StaleReservationError",
     "ArtifactIntegrityError",
     "ArtifactPassport",
     "FullPassportVerificationReport",
@@ -129,8 +131,14 @@ _LEGACY_KEY_ENV = "NEXUS_WORKBENCH_PASSPORT_KEY"
 _KEY_DOMAIN = b"nexus-workbench-passport-v1:"
 _ENV_NAME = "NEXUS_ENV"
 _KEY_FILE_SUFFIX = ".signing.key"
+#: Default reservation lease: long enough for a real render, short enough that a
+#: crashed worker's key is reclaimable without operator intervention.
+_DEFAULT_LEASE_SECONDS = 900.0
 _KEY_BYTES = 32
-_MIN_KEY_BYTES = 16
+#: A key shorter than this, or one built from fewer than ``_MIN_KEY_DISTINCT``
+#: distinct byte values, is a guessable constant wearing a signature's clothes.
+_MIN_KEY_BYTES = 32
+_MIN_KEY_DISTINCT = 16
 
 #: How the pixels/audio were produced.  Invariant 8: a synthetic test pattern
 #: must never be reported as user media decoding.
@@ -181,6 +189,16 @@ class MediaDecodeError(ValueError):
 
 class IdempotencyInFlightError(RuntimeError):
     """The same request is executing right now (reservation row IN_PROGRESS)."""
+
+
+class StaleReservationError(IdempotencyInFlightError):
+    """This worker's reservation was superseded by a newer, fenced attempt.
+
+    A worker that stalled past its lease is allowed to finish its render, but it
+    must never publish: the row (and its fenced token) now belongs to whoever
+    took the lease over, so this attempt cleans up its own artifacts and stays
+    silent instead of overwriting the newer attempt's passport.
+    """
 
 
 class SealRejectedError(PermissionError):
@@ -583,6 +601,10 @@ class RenderVerification:
     synthetic_clip_count: int
     rendered_wav_sha256: str
     rendered_wav_byte_size: int
+    #: ``(clip_id, verified_file_sha256)`` for every clip backed by real media.
+    #: The declared digest is checked against the decoded bytes, and the value
+    #: that was *actually* verified is what the metrics (and the passport) carry.
+    source_media_sha256: tuple[tuple[str, str], ...] = ()
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -606,6 +628,7 @@ class RenderVerification:
             "rendered_byte_size": self.rendered_byte_size,
             "rendered_wav_byte_size": self.rendered_wav_byte_size,
             "rendered_wav_sha256": self.rendered_wav_sha256,
+            "source_media_sha256": [list(pair) for pair in self.source_media_sha256],
             "spectral_centroid_hz": self.spectral_centroid_hz,
             "ssim": self.ssim,
             "synthetic_clip_count": self.synthetic_clip_count,
@@ -615,7 +638,10 @@ class RenderVerification:
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> RenderVerification:
-        return cls(**dict(payload))
+        fields = dict(payload)
+        pairs = fields.get("source_media_sha256") or ()
+        fields["source_media_sha256"] = tuple((str(clip), str(digest)) for clip, digest in pairs)
+        return cls(**fields)
 
 
 @dataclass(frozen=True)
@@ -1256,15 +1282,42 @@ def _decode_media_file(path: Path) -> _MediaAsset:
     raise MediaDecodeError(f"media file {path.name!r} has an unsupported extension {suffix!r}")
 
 
-def _render_clip(fingerprint: Mapping[str, Any]) -> _RenderClip:
+def _assert_inside_asset_roots(path: Path, roots: Sequence[Path]) -> Path:
+    """Refuse a ``source_path`` that resolves outside the allowed roots (P1-4)."""
+    resolved = path.resolve(strict=True)
+    for root in roots:
+        candidate = Path(root).resolve()
+        if resolved == candidate or resolved.is_relative_to(candidate):
+            return resolved
+    raise PermissionError(
+        f"source_path {str(path)!r} is outside allowed asset roots "
+        f"({', '.join(str(root) for root in roots)})"
+    )
+
+
+def _render_clip(
+    fingerprint: Mapping[str, Any],
+    *,
+    allowed_asset_roots: Sequence[Path] | None = None,
+) -> _RenderClip:
     seed = _digest_seed(fingerprint)
     gain_db = float(fingerprint.get("gain_db", 0.0))
     source_path = fingerprint.get("source_path")
-    media = (
-        _decode_media_file(Path(source_path))
-        if isinstance(source_path, str) and source_path
-        else None
-    )
+    media = None
+    if isinstance(source_path, str) and source_path:
+        path = Path(source_path)
+        if allowed_asset_roots is not None:
+            _assert_inside_asset_roots(path, allowed_asset_roots)
+        media = _decode_media_file(path)
+        # The clip *declares* the digest of the media it names.  Decoding the
+        # file tells us its actual digest, so the two must agree: otherwise a
+        # caller could seal a passport that attests to bytes nobody rendered.
+        declared = fingerprint.get("asset_sha256")
+        if isinstance(declared, str) and declared:
+            if not hmac.compare_digest(media.digest.lower(), declared.lower()):
+                raise ArtifactIntegrityError(
+                    "Source media file SHA-256 digest does not match declared clip sha256_digest"
+                )
     return _RenderClip(
         start=_fraction_field(fingerprint, "timeline_in", "0/1"),
         duration=_fraction_field(fingerprint, "duration", "0/1"),
@@ -1284,10 +1337,14 @@ def _render_clip(fingerprint: Mapping[str, Any]) -> _RenderClip:
     )
 
 
-def _render_clips(manifest: TimelineManifest) -> tuple[_RenderClip, ...]:
+def _render_clips(
+    manifest: TimelineManifest,
+    *,
+    allowed_asset_roots: Sequence[Path] | None = None,
+) -> tuple[_RenderClip, ...]:
     clips = []
     for fingerprint in manifest.clip_fingerprints:
-        clip = _render_clip(fingerprint)
+        clip = _render_clip(fingerprint, allowed_asset_roots=allowed_asset_roots)
         if clip.duration > 0:
             clips.append(clip)
     return tuple(clips)
@@ -1528,18 +1585,46 @@ def _strict_float(value: Any, *, sentinel: float, name: str) -> float:
     return number
 
 
+def _require_key_entropy(material: bytes) -> bytes:
+    """Refuse a short or trivial key instead of silently hashing it (P1-6).
+
+    ``hashlib.sha256("abc")`` produces 32 uniform bytes, which looks like a
+    strong key but carries the entropy of ``"abc"``: the digest launders a weak
+    secret into a signature that is as forgeable as the secret is guessable.
+    """
+    if len(material) < _MIN_KEY_BYTES:
+        raise WorkbenchConfigurationError(
+            f"Workbench signing key must be at least {_MIN_KEY_BYTES} high-entropy bytes"
+        )
+    if len(set(material)) < _MIN_KEY_DISTINCT:
+        raise WorkbenchConfigurationError(
+            "Workbench signing key must be at least "
+            f"{_MIN_KEY_BYTES} high-entropy bytes ({len(set(material))} distinct byte "
+            f"values; at least {_MIN_KEY_DISTINCT} required)"
+        )
+    return material
+
+
 def _normalise_signing_key(signing_key: Any) -> bytes:
     """Normalise an explicit or configured key to signing bytes."""
     if isinstance(signing_key, str):
-        raw = signing_key.encode("utf-8")
-        if not raw:
+        text = signing_key.strip()
+        if not text:
             raise WorkbenchConfigurationError("signing key must not be empty")
+        # A 64-character hex string is a 32-byte key written down, not a
+        # passphrase: decode it rather than hashing its ASCII spelling.
+        if len(text) == _KEY_BYTES * 2:
+            try:
+                decoded = bytes.fromhex(text)
+            except ValueError:
+                decoded = b""
+            if len(decoded) == _KEY_BYTES:
+                return _require_key_entropy(decoded)
+        raw = text.encode("utf-8")
+        _require_key_entropy(raw)
         return hashlib.sha256(_KEY_DOMAIN + raw).digest()
     if isinstance(signing_key, (bytes, bytearray)):
-        material = bytes(signing_key)
-        if len(material) < _MIN_KEY_BYTES:
-            raise WorkbenchConfigurationError("signing key must carry at least 16 bytes")
-        return material
+        return _require_key_entropy(bytes(signing_key))
     raise TypeError("signing key must be str, bytes, or None")
 
 
@@ -1602,6 +1687,8 @@ class WorkbenchOrchestrator:
         cas_dir: str | Path | None = None,
         signing_key: str | bytes | None = None,
         require_configured_key: bool = False,
+        allowed_asset_roots: Sequence[str | Path] | None = None,
+        reservation_lease_seconds: float | None = None,
     ) -> None:
         self._db_path = str(db_path)
         self._cas_dir = None if cas_dir is None else str(cas_dir)
@@ -1612,6 +1699,62 @@ class WorkbenchOrchestrator:
             Path(self._db_path),
             require_configured_key=require_configured_key,
         )
+        self._allowed_asset_roots = self._resolve_asset_roots(allowed_asset_roots)
+        self._lease_seconds = self._resolve_lease_seconds(reservation_lease_seconds)
+
+    # ------------------------------------------------------ configuration --
+
+    def _resolve_asset_roots(
+        self, allowed_asset_roots: Sequence[str | Path] | None
+    ) -> tuple[Path, ...]:
+        """Directories a clip's ``source_path`` may live in (P1-4).
+
+        Without this, ``source_path`` is an arbitrary local-file read primitive:
+        a caller with a valid token could point a clip at any file the process
+        can open and get its content hashed into a "verified" artifact.  The
+        default is the ledger's own directory (the deployment's storage root),
+        which callers must widen explicitly — via the constructor or
+        ``NEXUS_WORKBENCH_ASSET_ROOTS`` — to read anything else.
+        """
+        candidates: list[str | Path] = []
+        if allowed_asset_roots is not None:
+            candidates.extend(allowed_asset_roots)
+        else:
+            configured = os.environ.get("NEXUS_WORKBENCH_ASSET_ROOTS", "").strip()
+            if configured:
+                candidates.extend(part for part in configured.split(os.pathsep) if part.strip())
+        if not candidates:
+            ledger = Path(self._db_path)
+            candidates.append(ledger.parent if str(ledger) != ":memory:" else Path.cwd())
+        roots = tuple(Path(candidate).expanduser().resolve() for candidate in candidates)
+        return roots
+
+    @staticmethod
+    def _resolve_lease_seconds(reservation_lease_seconds: float | None) -> float:
+        """How long an ``IN_PROGRESS`` reservation is considered alive."""
+        if reservation_lease_seconds is None:
+            configured = os.environ.get("NEXUS_WORKBENCH_LEASE_SECONDS", "").strip()
+            lease = float(configured) if configured else _DEFAULT_LEASE_SECONDS
+        else:
+            if (
+                isinstance(reservation_lease_seconds, bool)
+                or not isinstance(reservation_lease_seconds, (int, float))
+                or not math.isfinite(float(reservation_lease_seconds))
+                or float(reservation_lease_seconds) <= 0.0
+            ):
+                raise WorkbenchConfigurationError("reservation lease must be a positive number")
+            lease = float(reservation_lease_seconds)
+        if lease <= 0.0:
+            raise WorkbenchConfigurationError("reservation lease must be a positive number")
+        return lease
+
+    @property
+    def allowed_asset_roots(self) -> tuple[Path, ...]:
+        return self._allowed_asset_roots
+
+    @property
+    def reservation_lease_seconds(self) -> float:
+        return self._lease_seconds
 
     def _resolve_signing_key(
         self,
@@ -1663,6 +1806,8 @@ class WorkbenchOrchestrator:
             "report_json TEXT NOT NULL, "
             "created_at TEXT NOT NULL, "
             "status TEXT NOT NULL DEFAULT 'COMPLETED', "
+            "lease_expires_at_ns INTEGER NOT NULL DEFAULT 0, "
+            "attempt_fencing_token INTEGER NOT NULL DEFAULT 0, "
             "PRIMARY KEY (project_id, idempotency_key))"
         )
         # A ledger created before reservations existed keeps working: the column
@@ -1671,6 +1816,19 @@ class WorkbenchOrchestrator:
         if "status" not in columns:
             conn.execute(
                 "ALTER TABLE workbench_runs_v2 ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED'"
+            )
+        # Same in-place migration for the lease/fencing pair: a ledger written by
+        # an older build keeps working, and its rows read as "lease long expired,
+        # attempt 0", which the recovery path reclaims on the next execution.
+        if "lease_expires_at_ns" not in columns:
+            conn.execute(
+                "ALTER TABLE workbench_runs_v2 ADD COLUMN lease_expires_at_ns INTEGER "
+                "NOT NULL DEFAULT 0"
+            )
+        if "attempt_fencing_token" not in columns:
+            conn.execute(
+                "ALTER TABLE workbench_runs_v2 ADD COLUMN attempt_fencing_token INTEGER "
+                "NOT NULL DEFAULT 0"
             )
         conn.execute(
             "CREATE TABLE IF NOT EXISTS workbench_steps_v2 ("
@@ -1817,8 +1975,17 @@ class WorkbenchOrchestrator:
 
         frame_rate = Fraction(manifest.frame_rate)
         sample_rate = Fraction(manifest.audio_sample_rate)
-        clips = _render_clips(manifest)
+        clips = _render_clips(manifest, allowed_asset_roots=self._allowed_asset_roots)
         real_clips = sum(1 for clip in clips if clip.media is not None)
+        _verified_media = [
+            (
+                str(fingerprint.get("clip_id")),
+                str(clip.media.digest),
+                str(fingerprint.get("source_path")),
+            )
+            for fingerprint, clip in zip(manifest.clip_fingerprints, clips, strict=False)
+            if clip.media is not None
+        ]
         reference = _synthesize_frames(
             clips,
             width=manifest.canvas_width,
@@ -1928,6 +2095,9 @@ class WorkbenchOrchestrator:
             synthetic_clip_count=len(clips) - real_clips,
             rendered_wav_sha256=wav_digest,
             rendered_wav_byte_size=len(wav_bytes),
+            source_media_sha256=tuple(
+                (clip_id, media_digest) for clip_id, media_digest, _path in _verified_media
+            ),
         )
 
     # ----------------------------------------------------------- passport --
@@ -2278,12 +2448,23 @@ class WorkbenchOrchestrator:
         )
 
         # ---- Phase 1: authority, replay/conflict, reservation -----------
+        #
+        # The reservation is a *lease* with a fencing token, not just a status
+        # flag: a worker that dies mid-render would otherwise hold its
+        # idempotency key forever (every retry answers 409), and a worker that
+        # merely stalled would race the retry that recovered its lease.  The
+        # token is monotonic per key, so phase 3 can tell "still mine" from
+        # "someone took over while I was rendering".
         conn = self._connect()
+        now_ns = time.time_ns()
+        lease_ns = int(self._lease_seconds * 1_000_000_000)
+        fencing_token = 1
         conn.execute("BEGIN IMMEDIATE")
         try:
             self._require_sealing_authority(resolved_actor)
             row = conn.execute(
-                "SELECT payload_hash, report_json, status FROM workbench_runs_v2 "
+                "SELECT payload_hash, report_json, status, attempt_fencing_token, "
+                "lease_expires_at_ns FROM workbench_runs_v2 "
                 "WHERE project_id = ? AND idempotency_key = ?",
                 (project_id, idempotency_key),
             ).fetchone()
@@ -2293,29 +2474,59 @@ class WorkbenchOrchestrator:
                         f"idempotency key {idempotency_key!r} replayed with a different "
                         f"timeline manifest for project {project_id!r}"
                     )
-                if str(row[2]) != "COMPLETED":
+                status = str(row[2])
+                if status == "COMPLETED":
+                    conn.execute("COMMIT")
+                    return _report_from_payload(json.loads(str(row[1])), idempotent_replay=True)
+                if status != "IN_PROGRESS":
+                    raise IdempotencyConflictError(
+                        f"idempotency key {idempotency_key!r} is in unknown state {status!r}"
+                    )
+                expires_at_ns = int(row[4] or 0)
+                if now_ns < expires_at_ns:
                     raise IdempotencyInFlightError(
                         f"idempotency key {idempotency_key!r} is already executing for "
                         f"project {project_id!r}"
                     )
-                conn.execute("COMMIT")
-                return _report_from_payload(json.loads(str(row[1])), idempotent_replay=True)
-            reservation_parent = self._parent_revision_id(conn, project_id)
-            conn.execute(
-                "INSERT INTO workbench_runs_v2 (project_id, idempotency_key, payload_hash, "
-                "parent_revision_id, revision_pin, report_json, created_at, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'IN_PROGRESS')",
-                (
+                # The previous attempt's lease expired: take it over atomically.
+                # The UPDATE is guarded by the token we read, so two recoverers
+                # cannot both mint attempt N+1.
+                previous_token = int(row[3] or 0)
+                fencing_token = previous_token + 1
+                updated = self._reclaim_expired_reservation(
+                    conn,
                     project_id,
                     idempotency_key,
-                    request_sha256,
-                    reservation_parent,
-                    "",
-                    "{}",
-                    _utc_now(),
-                ),
-            )
-            conn.execute("COMMIT")
+                    expected_token=previous_token,
+                    fencing_token=fencing_token,
+                    expires_at_ns=now_ns + lease_ns,
+                )
+                if updated != 1:
+                    raise IdempotencyInFlightError(
+                        f"idempotency key {idempotency_key!r} was reclaimed concurrently for "
+                        f"project {project_id!r}"
+                    )
+                conn.execute("COMMIT")
+            else:
+                reservation_parent = self._parent_revision_id(conn, project_id)
+                conn.execute(
+                    "INSERT INTO workbench_runs_v2 (project_id, idempotency_key, payload_hash, "
+                    "parent_revision_id, revision_pin, report_json, created_at, status, "
+                    "lease_expires_at_ns, attempt_fencing_token) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'IN_PROGRESS', ?, ?)",
+                    (
+                        project_id,
+                        idempotency_key,
+                        request_sha256,
+                        reservation_parent,
+                        "",
+                        "{}",
+                        _utc_now(),
+                        now_ns + lease_ns,
+                        fencing_token,
+                    ),
+                )
+                conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
             raise
@@ -2333,12 +2544,28 @@ class WorkbenchOrchestrator:
             for digest in self._attempt_artifacts:
                 self._discard_artifact(digest)
             self._attempt_artifacts = []
-            self._release_reservation(project_id, idempotency_key)
+            self._release_reservation(project_id, idempotency_key, fencing_token)
             raise
 
         # ---- Phase 3: authority again, chain, seal, persist -------------
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # Fencing: only the attempt that still owns the row may publish.
+            current = conn.execute(
+                "SELECT status, attempt_fencing_token FROM workbench_runs_v2 "
+                "WHERE project_id = ? AND idempotency_key = ?",
+                (project_id, idempotency_key),
+            ).fetchone()
+            if (
+                current is None
+                or str(current[0]) != "IN_PROGRESS"
+                or int(current[1] or 0) != fencing_token
+            ):
+                raise StaleReservationError(
+                    f"idempotency key {idempotency_key!r} for project {project_id!r} was "
+                    f"superseded by a newer attempt (fencing token {fencing_token}); refusing "
+                    f"to overwrite it"
+                )
             self._require_sealing_authority(resolved_actor)
             parent_revision_id = self._parent_revision_id(conn, project_id)
             revision_pin = canonical_hash(
@@ -2410,12 +2637,20 @@ class WorkbenchOrchestrator:
                 )
             self._store_passport(conn, idempotency_key, passport)
             conn.execute("COMMIT")
+        except StaleReservationError:
+            # Never release the reservation here: it belongs to the attempt that
+            # took the lease over.  Only this zombie's own artifacts are removed.
+            conn.execute("ROLLBACK")
+            for digest in self._attempt_artifacts:
+                self._discard_artifact(digest)
+            self._attempt_artifacts = []
+            raise
         except Exception:
             conn.execute("ROLLBACK")
             for digest in self._attempt_artifacts:
                 self._discard_artifact(digest)
             self._attempt_artifacts = []
-            self._release_reservation(project_id, idempotency_key)
+            self._release_reservation(project_id, idempotency_key, fencing_token)
             raise
         self._attempt_artifacts = []
         return report
@@ -2435,16 +2670,63 @@ class WorkbenchOrchestrator:
         ).fetchone()
         return GENESIS_PASSPORT_SHA256 if row is None else str(row[0])
 
-    def _release_reservation(self, project_id: str, idempotency_key: str) -> None:
-        """Drop an ``IN_PROGRESS`` reservation inside its own short transaction."""
+    @staticmethod
+    def _reclaim_expired_reservation(
+        conn: sqlite3.Connection,
+        project_id: str,
+        idempotency_key: str,
+        *,
+        expected_token: int,
+        fencing_token: int,
+        expires_at_ns: int,
+    ) -> int:
+        """Atomically adopt an expired lease, minting ``fencing_token``.
+
+        The ``attempt_fencing_token = ?`` predicate is the compare-and-swap: two
+        workers that both observed the expiry race here, and exactly one wins.
+        Returns the number of rows updated (0 means somebody else won).
+        """
+        return int(
+            conn.execute(
+                "UPDATE workbench_runs_v2 SET attempt_fencing_token = ?, "
+                "lease_expires_at_ns = ?, created_at = ? "
+                "WHERE project_id = ? AND idempotency_key = ? AND status = 'IN_PROGRESS' "
+                "AND attempt_fencing_token = ?",
+                (
+                    fencing_token,
+                    expires_at_ns,
+                    _utc_now(),
+                    project_id,
+                    idempotency_key,
+                    expected_token,
+                ),
+            ).rowcount
+        )
+
+    def _release_reservation(
+        self, project_id: str, idempotency_key: str, fencing_token: int | None = None
+    ) -> None:
+        """Drop *this attempt's* ``IN_PROGRESS`` reservation, if it is still ours.
+
+        The fencing token is part of the ``DELETE`` predicate: a worker whose
+        lease was taken over must not delete the row that now belongs to the
+        newer attempt.
+        """
         conn = self._connect()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.execute(
-                "DELETE FROM workbench_runs_v2 WHERE project_id = ? AND idempotency_key = ? "
-                "AND status = 'IN_PROGRESS'",
-                (project_id, idempotency_key),
-            )
+            if fencing_token is None:
+                conn.execute(
+                    "DELETE FROM workbench_runs_v2 WHERE project_id = ? AND idempotency_key = ? "
+                    "AND status = 'IN_PROGRESS'",
+                    (project_id, idempotency_key),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM workbench_runs_v2 WHERE project_id = ? AND idempotency_key = ? "
+                    "AND status = 'IN_PROGRESS' AND attempt_fencing_token = ?",
+                    (project_id, idempotency_key, int(fencing_token)),
+                )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")

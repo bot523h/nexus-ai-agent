@@ -126,7 +126,7 @@ class TestWorkbenchOrchestrator:
             orchestrator.close()
 
 
-KEY = b"storyboard-delivery-key-000001"
+KEY = b"storyboard-delivery-signing-key-00000001"
 
 
 class TestStoryboardDeliveryBridge:

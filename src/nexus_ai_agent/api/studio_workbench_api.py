@@ -19,6 +19,9 @@ via :func:`require_studio_caller`.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import json
 import os
 import tempfile
 from fractions import Fraction
@@ -85,6 +88,24 @@ class CounterfactualRequest(BaseModel):
 
 
 WORKBENCH_ROLE_HEADER = "X-Studio-Caller-Role"
+WORKBENCH_ROLE_SIGNATURE_HEADER = "X-Studio-Role-Signature"
+
+#: Canonical Studio roles, lowest privilege first.  The letters of the scale are
+#: fixed here, not in the request: a client cannot introduce a role.
+_STUDIO_ROLES: tuple[str, ...] = ("studio_viewer", "studio_operator", "studio_admin")
+_ROLE_ALIASES: dict[str, str] = {
+    "viewer": "studio_viewer",
+    "studio_viewer": "studio_viewer",
+    "operator": "studio_operator",
+    "studio_operator": "studio_operator",
+    "admin": "studio_admin",
+    "studio_admin": "studio_admin",
+}
+#: Roles allowed to publish (seal) a passport (Law R31).
+_SEALING_ROLES: frozenset[str] = frozenset({"studio_operator", "studio_admin"})
+#: Role the shared dashboard token is bound to unless the deployment says
+#: otherwise.  The *server* owns this value; no header can raise it.
+DEFAULT_CALLER_ROLE = "studio_operator"
 
 
 def _parse_rational(text: str) -> Fraction:
@@ -110,21 +131,110 @@ def _configured_project_ids() -> frozenset[str]:
     return frozenset(configured_projects())
 
 
-def _enforce_project_scope(project_id: str) -> None:
-    """403 before touching SQLite or the CAS when the project is not exposed."""
+def _project_allowlist_required() -> bool:
+    """Whether an *empty* project allowlist is a configuration error (P0-2).
+
+    An empty allowlist used to mean "expose everything", which turns a missing
+    environment variable into an open door.  A production deployment — or one
+    that sets ``NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST=1`` — must say which
+    projects it exposes, so an empty list is refused instead of trusted.
+    """
+    declared = os.environ.get("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "").strip().lower()
+    if declared in {"1", "true", "yes", "on"}:
+        return True
+    if declared in {"0", "false", "no", "off"}:
+        return False
+    return os.environ.get("NEXUS_ENV", "").strip().lower() == "production"
+
+
+def _enforce_project_scope(project_id: str, *, require_allowlist: bool | None = None) -> None:
+    """403/503 before touching SQLite or the CAS when the project is not exposed.
+
+    Fail-closed: a deployment that requires an allowlist but has not configured
+    one answers ``503`` ("not configured") rather than serving every project id.
+    """
     allowed = _configured_project_ids()
-    if allowed and project_id not in allowed:
+    if not allowed:
+        required = _project_allowlist_required() if require_allowlist is None else require_allowlist
+        if required:
+            raise HTTPException(
+                status_code=503,
+                detail="Studio project allowlist is not configured",
+            )
+        return
+    if project_id not in allowed:
         raise HTTPException(status_code=403, detail=f"project {project_id!r} is not exposed")
 
 
-def _enforce_role_binding(declared_role: str, caller_role: str | None) -> str:
-    """Refuse a request that tries to escalate above the caller's own role.
+def _canonical_role(role: str) -> str:
+    """Map a role spelling onto the canonical scale, or refuse it (403)."""
+    if not isinstance(role, str) or not role.strip():
+        raise HTTPException(status_code=403, detail="a Studio role claim must not be empty")
+    canonical = _ROLE_ALIASES.get(role.strip().lower())
+    if canonical is None:
+        raise HTTPException(status_code=403, detail=f"unknown Studio role {role!r}")
+    return canonical
 
-    The body's ``actor_role`` is a *claim*; when the deployment binds the caller
-    to a role (header or session principal) the claim must equal it.  Without
-    this, ``X-Studio-Caller-Role: viewer`` plus ``"actor_role": "studio_admin"``
-    would let any authenticated viewer seal a passport as an administrator.
+
+def _bound_role_for(actor_id: str) -> str:
+    """The role the *server* grants this principal (never a request header).
+
+    ``NEXUS_STUDIO_ACTOR_ROLES_JSON`` maps ``actor_id -> role`` for deployments
+    that issue per-actor credentials; every other caller is bound to
+    ``NEXUS_STUDIO_CALLER_ROLE`` (default ``studio_operator`` for the shared
+    dashboard token).
     """
+    raw = os.environ.get("NEXUS_STUDIO_ACTOR_ROLES_JSON", "").strip()
+    if raw:
+        try:
+            mapping = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="NEXUS_STUDIO_ACTOR_ROLES_JSON is not valid JSON",
+            ) from exc
+        if not isinstance(mapping, dict):
+            raise HTTPException(
+                status_code=503,
+                detail="NEXUS_STUDIO_ACTOR_ROLES_JSON must be a JSON object",
+            )
+        if actor_id in mapping:
+            return _canonical_role(str(mapping[actor_id]))
+    return _canonical_role(os.environ.get("NEXUS_STUDIO_CALLER_ROLE", DEFAULT_CALLER_ROLE))
+
+
+def _role_signature_secret() -> str | None:
+    """The secret that may *sign* a role claim, or ``None`` when unconfigured."""
+    explicit = os.environ.get("NEXUS_STUDIO_ROLE_SIGNING_KEY", "").strip()
+    if explicit:
+        return explicit
+    try:
+        from nexus_ai_agent.config.settings import get_settings
+
+        token = get_settings().api_dashboard_token
+    except Exception:  # noqa: BLE001 - an unreadable setting means "unsigned only"
+        return None
+    return str(token) if token else None
+
+
+def _role_signature(secret: str, actor_id: str, role: str) -> str:
+    return hmac.new(
+        secret.encode("utf-8"),
+        f"{actor_id}:{role}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _verify_role_signature(actor_id: str, role: str, signature: str) -> bool:
+    secret = _role_signature_secret()
+    if not secret or not signature:
+        return False
+    expected = _role_signature(secret, actor_id, role)
+    return hmac.compare_digest(expected, signature.strip().lower())
+
+
+def _enforce_role_binding(declared_role: str, caller_role: str | None) -> str:
+    """Body claim vs. an (untrusted) header claim: they must agree exactly."""
     if caller_role is None:
         return declared_role
     bound = caller_role.strip().lower()
@@ -136,6 +246,47 @@ def _enforce_role_binding(declared_role: str, caller_role: str | None) -> str:
             detail=(f"caller is bound to role {bound!r}; the request claims {declared_role!r}"),
         )
     return bound
+
+
+def _resolve_authoritative_role(
+    actor_id: str,
+    declared_role: str,
+    header_role: str | None = None,
+    role_signature: str | None = None,
+) -> str:
+    """Derive the caller's role from the *server*, not from the request (P0-1).
+
+    ``X-Studio-Caller-Role`` is an unsigned client header, so on its own it can
+    never raise a caller above the role the deployment grants that principal.
+    The only ways to obtain a role other than the server-bound one are (a) the
+    server-side actor map, or (b) an HMAC-SHA256 ``X-Studio-Role-Signature``
+    over ``f"{actor_id}:{role}"`` computed with the deployment secret.
+    """
+    bound = _bound_role_for(actor_id)
+    header_claim = _canonical_role(header_role) if header_role and header_role.strip() else None
+    claim = _canonical_role(declared_role)
+    if header_claim is not None and header_claim != bound:
+        if not _verify_role_signature(actor_id, header_claim, role_signature or ""):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"caller header role {header_claim!r} is neither the server-bound "
+                    f"role {bound!r} nor signed by the deployment"
+                ),
+            )
+        bound = header_claim
+    elif header_claim is None and role_signature:
+        if not _verify_role_signature(actor_id, claim, role_signature):
+            raise HTTPException(status_code=403, detail="role signature does not verify")
+        bound = claim
+    if claim != bound:
+        raise HTTPException(
+            status_code=403,
+            detail=f"caller is bound to role {bound!r}; the request claims {claim!r}",
+        )
+    if claim not in _SEALING_ROLES:
+        raise HTTPException(status_code=403, detail=f"role {claim!r} may not seal a passport")
+    return claim
 
 
 def _workbench_ledger_path() -> str:
@@ -262,6 +413,7 @@ async def compile_timeline(body: CompileTimelineRequest) -> dict[str, Any]:
 async def execute_vertical_slice(
     body: VerticalSliceRequest,
     caller_role: str | None = Header(default=None, alias=WORKBENCH_ROLE_HEADER),
+    caller_role_signature: str | None = Header(default=None, alias=WORKBENCH_ROLE_SIGNATURE_HEADER),
 ) -> dict[str, Any]:
     """Execute the durable Project -> ... -> Decision vertical slice.
 
@@ -286,7 +438,11 @@ async def execute_vertical_slice(
     )
 
     _enforce_project_scope(body.project_id)
-    role = _enforce_role_binding(body.actor_role, caller_role)
+    # The role is derived from the server-side policy, never from the client's
+    # own header: an unsigned header can only *restate* the bound role.
+    role = _resolve_authoritative_role(
+        body.actor_id, body.actor_role, caller_role, caller_role_signature
+    )
     timeline = _build_timeline(body.clips)
     ledger = _workbench_ledger_path()
     actor = Actor(body.actor_id, role=role)
@@ -320,6 +476,10 @@ async def execute_vertical_slice(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except WorkbenchConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except PermissionError as exc:
+        # A source_path outside the configured asset roots is a refusal, not a
+        # validation nit: the caller asked to read a file it may not read.
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     return {
         "project_id": report.project_id,
         "decision": report.decision,
