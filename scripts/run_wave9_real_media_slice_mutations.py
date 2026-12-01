@@ -222,6 +222,48 @@ def extension_digests() -> dict[str, str]:
     return digests
 
 
+def _test_env() -> dict[str, str]:
+    """Pin ``PYTHONPATH`` to the mutated tree.
+
+    CI installs the package editable from the *checkout* while the campaign runs
+    in a worktree; without this pin every mutant is shadowed by the installed
+    copy and the suite passes for the wrong reason.
+    """
+    environment = os.environ.copy()
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    source = str(ROOT / "src")
+    existing = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
+    return environment
+
+
+def _preflight() -> None:
+    """Prove the baseline is green and that imports resolve inside ROOT."""
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import nexus_ai_agent, sys; sys.stdout.write(nexus_ai_agent.__file__ or '')",
+        ],
+        cwd=ROOT,
+        env=_test_env(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    resolved = Path(probe.stdout.strip() or "/nonexistent")
+    if probe.returncode != 0 or (ROOT / "src") not in resolved.parents:
+        print(
+            "HARNESS ERROR: nexus_ai_agent does not resolve inside the mutated tree "
+            f"({resolved}); every mutant verdict would be meaningless."
+        )
+        raise SystemExit(2)
+    code, summary = _run_tests(120.0)
+    if code != 0:
+        print(f"HARNESS ERROR: the unmutated baseline is not green: exit={code} {summary}")
+        raise SystemExit(2)
+
+
 def _run_tests(timeout: float) -> tuple[int, str]:
     command = [
         sys.executable,
@@ -238,13 +280,11 @@ def _run_tests(timeout: float) -> tuple[int, str]:
         "-o",
         "addopts=",
     ]
-    environment = os.environ.copy()
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         completed = subprocess.run(
             command,
             cwd=ROOT,
-            env=environment,
+            env=_test_env(),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -811,6 +851,7 @@ def main() -> int:
     if len(MUTATIONS) != 70:
         print(f"campaign definition error: expected 70 mutants, found {len(MUTATIONS)}")
         return 2
+    _preflight()
     originals: dict[Path, bytes] = {}
     digests: dict[Path, str] = {}
     for relative in MODULES.values():
