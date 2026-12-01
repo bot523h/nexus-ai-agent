@@ -153,8 +153,12 @@ def _bench_vertical_slice(tmp_dir: Path) -> Any:
         WorkbenchOrchestrator,
     )
 
+    # Eight quarter-second clips: the slice renders the timeline's *full*
+    # rational duration (2 s -> 48 frames at 24 fps) rather than a fixed six
+    # frames, which is the policy under test, and the workload stays inside the
+    # 1..1800 frame budget the executor enforces.
     clips = tuple(
-        _timeline_clip(f"c{index:04d}", Fraction(index), Fraction(1)) for index in range(100)
+        _timeline_clip(f"c{index:04d}", Fraction(index) / 4, Fraction(1, 4)) for index in range(8)
     )
     orchestrator = WorkbenchOrchestrator(
         tmp_dir / "bench.db", cas_dir=tmp_dir / "cas", signing_key="stage5-benchmark-key"
