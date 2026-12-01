@@ -1,7 +1,7 @@
 {
-  "git_head": "43038a38de5cfab782323a52be9ba03aca7a9b4b",
+  "git_head": "2fe2e75a2d8e0c5467dc711ecb949da8b67d17ba",
   "git_worktree_clean": true,
-  "measured_at": "2026-12-01T04:50:24.517802+00:00",
+  "measured_at": "2026-12-01T17:08:08.818389+00:00",
   "numpy": "2.4.6",
   "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
   "python": "3.11.2",
@@ -12,13 +12,13 @@
         "clips": 1000,
         "digest": "24ebda0183c2ffaabf660dc136f38a3f8eab7df6cd00e0d2643952a8f93a719a"
       },
-      "max_ms": 179.556,
-      "median_ms": 177.309,
-      "min_ms": 175.009,
+      "max_ms": 189.798,
+      "median_ms": 180.634,
+      "min_ms": 176.166,
       "trials_ms": [
-        177.309,
-        179.556,
-        175.009
+        176.166,
+        180.634,
+        189.798
       ],
       "workload": "timeline_1000_clip_nle"
     },
@@ -30,13 +30,13 @@
         "grid": 128,
         "mean_luma": 0.500019
       },
-      "max_ms": 433.595,
-      "median_ms": 427.212,
-      "min_ms": 415.937,
+      "max_ms": 414.308,
+      "median_ms": 401.878,
+      "min_ms": 393.621,
       "trials_ms": [
-        433.595,
-        415.937,
-        427.212
+        414.308,
+        401.878,
+        393.621
       ],
       "workload": "viewer_bt2020_scopes_gamut"
     },
@@ -46,13 +46,13 @@
         "ops": 501,
         "psnr": 13.9945
       },
-      "max_ms": 31.354,
-      "median_ms": 30.694,
-      "min_ms": 29.894,
+      "max_ms": 26.867,
+      "median_ms": 25.894,
+      "min_ms": 22.463,
       "trials_ms": [
-        31.354,
-        30.694,
-        29.894
+        26.867,
+        25.894,
+        22.463
       ],
       "workload": "myers_revision_comparator"
     },
@@ -60,15 +60,15 @@
       "description": "Project->Plan->Pin->Compile->Verify->Seal->Decision with idempotent replay",
       "detail": {
         "decision": "accept",
-        "digest": "ee3a53b4343e7110"
+        "digest": "25748dff67cb03cf"
       },
-      "max_ms": 65.599,
-      "median_ms": 53.681,
-      "min_ms": 52.072,
+      "max_ms": 170.217,
+      "median_ms": 154.265,
+      "min_ms": 150.573,
       "trials_ms": [
-        65.599,
-        52.072,
-        53.681
+        170.217,
+        154.265,
+        150.573
       ],
       "workload": "workbench_vertical_slice_e2e"
     },
@@ -78,13 +78,13 @@
         "mu_y": 2.0,
         "verdict": "estimated"
       },
-      "max_ms": 33.461,
-      "median_ms": 28.687,
-      "min_ms": 27.883,
+      "max_ms": 43.325,
+      "median_ms": 39.028,
+      "min_ms": 37.81,
       "trials_ms": [
-        33.461,
-        28.687,
-        27.883
+        43.325,
+        39.028,
+        37.81
       ],
       "workload": "pearl_counterfactual_joseph"
     },
@@ -92,15 +92,15 @@
       "description": "1,000-node provenance DAG orphan/clock-skew/digest reconciliation",
       "detail": {
         "nodes": 1000,
-        "signature": "9674cf658e93796c"
+        "signature": "cce3b13839bda127"
       },
-      "max_ms": 14.432,
-      "median_ms": 12.756,
-      "min_ms": 12.633,
+      "max_ms": 10.537,
+      "median_ms": 9.586,
+      "min_ms": 9.453,
       "trials_ms": [
-        12.633,
-        14.432,
-        12.756
+        10.537,
+        9.453,
+        9.586
       ],
       "workload": "lineage_reconciler_1000_nodes"
     }
