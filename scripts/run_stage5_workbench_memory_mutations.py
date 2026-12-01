@@ -47,6 +47,13 @@ Usage::
     python scripts/run_stage5_workbench_memory_mutations.py --list
     python scripts/run_stage5_workbench_memory_mutations.py --verify    # anchors only
 
+Ids are stable labels, not ordinals: the workbench sequence is complete
+(``W01``-``W40``) while the memory sequence has three retired gaps (``M10``,
+``M12``, ``M13`` were dropped as equivalent mutants before this campaign
+shipped).  The printed ordinal column is the authoritative 1..75 enumeration,
+and :func:`audit_mutant_ids` refuses to run unless the campaign is 75 probes
+with 75 unique, well-formed, in-family ids and 75 distinct anchors.
+
 Exit code 0 means "75/75 mutants killed".
 """
 
