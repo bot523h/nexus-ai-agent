@@ -175,13 +175,25 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def verify_covariance_psd(covariance: Sequence[Sequence[float]]) -> bool:
+def verify_covariance_psd(
+    covariance: Sequence[Sequence[float]],
+    eps: float = 1.0e-12,
+) -> bool:
     """Full n x n positive-semidefinite check via scale-normalized complete-pivoting LDL^T.
 
     Returns ``True`` iff the matrix is non-empty, square, finite, symmetric
     within relative ``sym_tol``, and positive semidefinite across all finite
     IEEE-754 magnitudes without overflow or scale-dependent false positives.
     """
+    if isinstance(eps, bool):
+        return False
+    try:
+        eps_val = float(eps)
+    except (OverflowError, ValueError, TypeError):
+        return False
+    if not math.isfinite(eps_val) or eps_val < 0.0:
+        return False
+
     size = len(covariance)
     if size == 0:
         return False
@@ -194,7 +206,10 @@ def verify_covariance_psd(covariance: Sequence[Sequence[float]]) -> bool:
         for entry in row:
             if isinstance(entry, bool) or not isinstance(entry, (int, float)):
                 return False
-            val = float(entry)
+            try:
+                val = float(entry)
+            except (OverflowError, ValueError, TypeError):
+                return False
             if not math.isfinite(val):
                 return False
             if abs(val) > scale:
@@ -207,7 +222,7 @@ def verify_covariance_psd(covariance: Sequence[Sequence[float]]) -> bool:
 
     norm_matrix = [[raw[i][j] / scale for j in range(size)] for i in range(size)]
     sym_tol = 1.0e-9
-    eps_tol = 1.0e-11
+    eps_tol = max(1.0e-11, eps_val)
     zero_block_tol = 1.0e-9
     minor_tol = 1.0e-11
 
