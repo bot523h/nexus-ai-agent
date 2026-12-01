@@ -243,6 +243,18 @@ SURFACES: tuple[Surface, ...] = (
         configuration="NEXUS_DASHBOARD_TOKEN + NEXUS_STUDIO_PROJECT_IDS",
     ),
     Surface(
+        # The Wave 9 real-media vertical slice keeps the Studio bearer/session
+        # gate but lives under its own prefix, so the inventory can prove it
+        # fails closed on its own: 503 before any credential is examined when
+        # the deployment token is not configured, 401 when the bearer/cookie
+        # fails. Every operation under the prefix is behind the gate.
+        name="studio-real-media-slice-bearer",
+        path_prefix="/api/v1/studio/real-media-slice",
+        unconfigured_status=503,
+        unauthenticated_status=401,
+        configuration="NEXUS_DASHBOARD_TOKEN",
+    ),
+    Surface(
         # The appearance marketplace (Wave 6): the same Studio bearer/session
         # gate as the dashboard lane (``require_studio_caller``) — 503 before
         # any credential is examined when the deployment token is not
