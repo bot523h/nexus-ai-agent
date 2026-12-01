@@ -32,13 +32,15 @@ class IdempotencyConflictError(ValueError):
 
 
 def canonical_hash(payload: Any) -> str:
-    """SHA-256 over canonical (sorted-key) JSON bytes."""
-    try:
-        import rfc8785
+    """SHA-256 over canonical (sorted-key, compact) JSON bytes.
 
-        data = rfc8785.dumps(payload)
-    except Exception:
-        data = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    The RFC 8785 spelling lives only in ``provenance/`` (see
+    ``tests/architecture/test_jcs_legacy_isolation.py``); new ledger hashes use
+    the repository's canonical JSON so there is exactly one spelling per store.
+    """
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
     return hashlib.sha256(data).hexdigest()
 
 

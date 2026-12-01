@@ -64,15 +64,19 @@ def _common_rate(a: Fraction, b: Fraction) -> Fraction:
 
 
 def _canonical_bytes(payload: Any) -> bytes:
-    """Canonical RFC 8785 JCS bytes, with a stdlib fallback if rfc8785 is absent."""
-    try:
-        import rfc8785
+    """Deterministic canonical JSON bytes (sorted keys, compact separators).
 
-        return rfc8785.dumps(payload)
-    except Exception:
-        import json
+    Deliberately *not* the RFC 8785 surface: ``tests/architecture/
+    test_jcs_legacy_isolation.py`` keeps JCS additive to ``provenance/``, and a
+    second spelling elsewhere would be a frozen-contract hazard.  These digests
+    are new ledger hashes, so the repository's historical canonical spelling is
+    the right (and only permitted) basis for them.
+    """
+    import json
 
-        return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
 
 
 @dataclass(frozen=True, eq=False)

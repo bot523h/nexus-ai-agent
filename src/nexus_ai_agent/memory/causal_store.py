@@ -21,13 +21,16 @@ __all__ = ["CausalStore", "canonical_digest"]
 
 
 def canonical_digest(payload: Any) -> str:
-    """SHA-256 over canonical (RFC 8785 JCS) bytes."""
-    try:
-        import rfc8785
+    """SHA-256 over canonical (sorted-key, compact) JSON bytes.
 
-        data = rfc8785.dumps(payload)
-    except Exception:
-        data = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    The RFC 8785 surface stays additive to ``provenance/``
+    (``tests/architecture/test_jcs_legacy_isolation.py``); a durable store must
+    not introduce a second canonical spelling, so this ledger hashes the
+    repository's canonical JSON.
+    """
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
     return hashlib.sha256(data).hexdigest()
 
 

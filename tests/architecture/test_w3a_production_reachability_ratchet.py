@@ -34,9 +34,10 @@ PRODUCTION_ROOTS = (
 ORPHAN_CEILING: dict[str, frozenset[str]] = {
     "creative/audio_engine": frozenset(
         {
-            "nexus_ai_agent.creative.audio_engine.ambisonics_binaural_fdn",
+            # Removed in v3.13.0: both are now statically reachable through
+            # creative/studio_workbench/scientific_engine_bridge.py, so they no
+            # longer belong to the orphan ceiling.
             "nexus_ai_agent.creative.audio_engine.av_subframe_foley_sync",
-            "nexus_ai_agent.creative.audio_engine.cinema_kernels",
             "nexus_ai_agent.creative.audio_engine.forensic_qc",
             # Merged from PR #353; still an explicit orphan until production wiring lands.
             "nexus_ai_agent.creative.audio_engine.master_cinema_pipeline",

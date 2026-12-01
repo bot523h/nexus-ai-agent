@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import sys
 from fractions import Fraction
 
 import numpy as np
@@ -40,14 +39,6 @@ from nexus_ai_agent.creative.studio_workbench.timeline_calculus import (
 DIGEST = hashlib.sha256(b"edge").hexdigest()
 
 
-class _BrokenCanonicalJson:
-    """Stands in for a missing/broken ``rfc8785`` module."""
-
-    @staticmethod
-    def dumps(payload: object) -> bytes:  # pragma: no cover - always raises
-        raise RuntimeError("rfc8785 unavailable")
-
-
 def _clip(
     clip_id: str,
     start: Fraction,
@@ -71,25 +62,26 @@ def _clip(
     )
 
 
-class TestCanonicalJsonFallback:
-    def test_timeline_digest_falls_back_to_stdlib_json(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setitem(sys.modules, "rfc8785", _BrokenCanonicalJson())
+class TestCanonicalJsonSpelling:
+    """One canonical spelling per store — the legacy sorted-key JSON.
+
+    ``tests/architecture/test_jcs_legacy_isolation.py`` keeps RFC 8785 additive
+    to ``provenance/``, so these ledger helpers must never import it; the bytes
+    they hash are the repository's canonical JSON.
+    """
+
+    def test_timeline_digest_is_deterministic(self) -> None:
         timeline = RationalTimeline((_clip("c1", Fraction(0)),))
-        # The fallback is still deterministic and 64 hex chars wide.
         assert timeline.digest() == timeline.digest()
         assert len(timeline.digest()) == 64
 
-    def test_orchestrator_payload_hash_falls_back(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pytest.TempPathFactory
-    ) -> None:
-        monkeypatch.setitem(sys.modules, "rfc8785", _BrokenCanonicalJson())
-        payload = {"plan": "fallback"}
-        first = orchestrator_mod.canonical_hash(payload)
-        second = orchestrator_mod.canonical_hash(dict(payload))
-        assert first == second
-        assert len(first) == 64
+    def test_orchestrator_hash_is_key_order_independent(self) -> None:
+        payload = {"plan": "canonical", "revision": 3}
+        reversed_payload = {"revision": 3, "plan": "canonical"}
+        assert orchestrator_mod.canonical_hash(payload) == orchestrator_mod.canonical_hash(
+            reversed_payload
+        )
+        assert len(orchestrator_mod.canonical_hash(payload)) == 64
 
 
 class TestRationalTimeComparisonProtocol:

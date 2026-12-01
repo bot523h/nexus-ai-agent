@@ -135,6 +135,7 @@ placeholder text.
 | Document | What it is |
 |---|---|
 | [audits/benchmarks/wave4_studio_e2e_benchmark_5dc56a7882b3.md](audits/benchmarks/wave4_studio_e2e_benchmark_5dc56a7882b3.md) | **Current** N=3 latency benchmark (JSON + Markdown) for the Studio execution paths, bound to `5dc56a78`: authority proof, revision pinning, rational preview readback, the full outbox cycle, DR backup/verify/restore, and the per-request `_build_runtime()` + `close()` overhead. States the N=3 sample bound instead of claiming a tail estimate. |
+| [audits/benchmarks/stage5_workbench_memory_8431acbe95f9.md](audits/benchmarks/stage5_workbench_memory_8431acbe95f9.md) | **Current** N=3 benchmark for the Stage 5 Workbench and Memory layers, bound to `8431acb` on a clean worktree (JSON beside it): 1 000-clip rational timeline algebra, BT.2020 scopes + CIE 1976 gamut, Myers revision comparator, vertical-slice end-to-end, Pearl SCM + Joseph abduction, 1 000-node lineage reconciler. |
 | [audits/benchmarks/wave4_studio_e2e_benchmark_7134db5b0293.md](audits/benchmarks/wave4_studio_e2e_benchmark_7134db5b0293.md) | **Superseded** N=3 benchmark bound to `7134db5b`, kept for comparison: it measured paths (a)-(e) only, before the fail-closed outbox work and before the runtime-build overhead was measured. |
 | [audits/STUDIO_WAVES_GATE_EVIDENCE_2026-11-27.md](audits/STUDIO_WAVES_GATE_EVIDENCE_2026-11-27.md) | Studio waves 1-6: durable revision pinning, the crash-safe execution outbox, exact rational preview readback and production DR — each module at 100 % line *and* branch coverage, the 50/50 mutation campaign, the N=3 benchmark bound to `7134db5b`, and the gates this sandbox could not measure. |
 | [audits/AUDIT_REPORT_2026-09-21.md](audits/AUDIT_REPORT_2026-09-21.md) | Full architecture audit (P0 findings + command honesty matrix). |
@@ -190,6 +191,7 @@ placeholder text.
 
 | Document | What it is |
 |---|---|
+| [engineering/SCRIPT_DISPOSITION_REGISTRY.md](engineering/SCRIPT_DISPOSITION_REGISTRY.md) | Who runs each evidence-producing script, what it proves, and the failure mode if it silently stops running — with the anchor/isolation contract every mutation campaign must satisfy. |
 | [W3-A production reachability ratchet](../tests/architecture/test_w3a_production_reachability_ratchet.py) | AST-only gate tracking reachable production modules, production roots, and reviewed orphan ceilings. |
 | [engineering/NAGAR_LIVE_EDITING_LIVE_AUDIT.md](engineering/NAGAR_LIVE_EDITING_LIVE_AUDIT.md) | M0 live audit for mission NAGAR-IBPC-LIVE-EDITING-01: 21-component inventory with file evidence, real execution path, verifier calibration, forbidden paths, NOW/NEXT/LATER. |
 | [engineering/NAGAR_IBPC.md](engineering/NAGAR_IBPC.md) | The IBPC slice (intent-bound proof capsules for live editing): chain, red-line→test map, scope semantics, verifier calibration, fencing, privacy, package map — plus the security closure (threat model, audio-ingress policy, approval identity contract, 13/13 mutation evidence) and the honest in-process lifecycle table (Implemented…ProductionVerified labels). |

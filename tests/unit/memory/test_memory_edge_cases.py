@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -26,25 +25,22 @@ from nexus_ai_agent.memory.counterfactual_engine import (
 from nexus_ai_agent.memory.strategy_memory import StrategyMemory
 
 
-class _BrokenCanonicalJson:
-    @staticmethod
-    def dumps(payload: object) -> bytes:  # pragma: no cover - always raises
-        raise RuntimeError("rfc8785 unavailable")
+class TestCanonicalDigestSpelling:
+    def test_digest_is_the_sorted_key_json_spelling(self) -> None:
+        assert canonical_digest({"b": 2, "a": 1}) == hashlib.sha256(b'{"a":1,"b":2}').hexdigest()
 
+    def test_digest_keeps_non_ascii_readable(self) -> None:
+        # ensure_ascii=False is part of the repository's canonical spelling; an
+        # escaped form would hash differently for the same logical record.
+        assert (
+            canonical_digest({"fa": "برش"}) == hashlib.sha256('{"fa":"برش"}'.encode()).hexdigest()
+        )
 
-class TestCanonicalDigestFallback:
-    def test_digest_falls_back_to_stdlib_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setitem(sys.modules, "rfc8785", _BrokenCanonicalJson())
-        digest = canonical_digest({"b": 2, "a": 1})
-        expected = hashlib.sha256(b'{"a":1,"b":2}').hexdigest()
-        assert digest == expected
-
-    def test_store_writes_use_the_same_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setitem(sys.modules, "rfc8785", _BrokenCanonicalJson())
+    def test_store_writes_use_the_same_spelling(self) -> None:
         store = CausalStore(":memory:")
         try:
             digest = store.store_graph("g1", CausalDAG(("X", "Y"), (("X", "Y"),)))
-            assert len(digest) == 64
+            assert digest == canonical_digest({"nodes": ["X", "Y"], "edges": [["X", "Y"]]})
         finally:
             store.close()
 
