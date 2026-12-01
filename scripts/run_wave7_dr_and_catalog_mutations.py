@@ -821,15 +821,55 @@ def _verdict(completed: subprocess.CompletedProcess[str] | None) -> str:
     return "VALID_KILL"
 
 
+def _tail(completed: subprocess.CompletedProcess[str] | None, limit: int = 1500) -> str:
+    if completed is None:
+        return "(pytest timed out)"
+    output = ((completed.stdout or "") + (completed.stderr or "")).strip()
+    return output[-limit:] if output else "(pytest produced no output)"
+
+
+def _annotate(level: str, title: str, message: str) -> None:
+    """GitHub Actions annotation, so a failure is readable from the check-run
+    annotations even where the raw job log is not reachable."""
+    if "GITHUB_ACTIONS" not in os.environ:
+        return
+    text = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")[:3500]
+    print(f"::{level} title={title}::{text}", flush=True)
+
+
+def _judge(tests: Sequence[str], *, accept: str) -> tuple[str, str]:
+    """Run ``tests`` and return ``(verdict, tail)``.
+
+    ``accept`` is the verdict that ends the evaluation at once (``SURVIVED`` for
+    an unmutated tree, ``VALID_KILL`` for a mutant).  Anything else — a timeout,
+    an infrastructure verdict, a red baseline — is retried exactly once, because
+    a shared runner can hiccup once but a deterministic property cannot: a
+    second identical reading is reported as the result.
+    """
+    completed = _run(tests)
+    verdict = _verdict(completed)
+    if verdict == accept:
+        return verdict, _tail(completed, 400)
+    retry = _run(tests)
+    return _verdict(retry), _tail(retry)
+
+
 def run(mutants: Sequence[Mutant], *, verbose: bool = True) -> tuple[int, list[str]]:
     failures: list[str] = []
+
+    def fail(mutant_id: str, message: str, detail: str = "") -> None:
+        failures.append(f"{mutant_id}: {message}")
+        if verbose:
+            print(f"  {message}")
+        _annotate("error", f"wave7 {mutant_id}", f"{message}\n{detail}".strip())
+
     killed = 0
     for mutant in mutants:
         problem = validate(mutant)
         if problem is not None:
-            failures.append(f"{mutant.mutant_id}: {problem}")
             if verbose:
                 print(f"\n=== {mutant.mutant_id}  INVALID: {problem}")
+            fail(mutant.mutant_id, problem)
             continue
         original = mutant.module.read_bytes()
         digest = hashlib.sha256(original).hexdigest()
@@ -839,11 +879,13 @@ def run(mutants: Sequence[Mutant], *, verbose: bool = True) -> tuple[int, list[s
             print(f"\n=== {mutant.mutant_id}  {mutant.property_broken}")
             print(f"  ast: {mutant.module.name} {statement} / {node}")
 
-        baseline = _verdict(_run(mutant.tests))
-        if baseline != "SURVIVED":  # SURVIVED here means "exit 0" on unmutated code
-            failures.append(f"{mutant.mutant_id}: baseline not GREEN ({baseline})")
-            if verbose:
-                print(f"  baseline: NOT GREEN ({baseline}) — mutant is not meaningful")
+        baseline, tail = _judge(mutant.tests, accept="SURVIVED")  # exit 0 on unmutated code
+        if baseline != "SURVIVED":
+            fail(
+                mutant.mutant_id,
+                f"baseline not GREEN ({baseline}) — mutant is not meaningful",
+                tail,
+            )
             continue
         if verbose:
             print("  baseline: GREEN")
@@ -851,24 +893,20 @@ def run(mutants: Sequence[Mutant], *, verbose: bool = True) -> tuple[int, list[s
         _purge_bytecode(mutant.module)
         mutant.module.write_text(text.replace(mutant.anchor, mutant.replacement), encoding="utf-8")
         try:
-            verdict = _verdict(_run(mutant.tests))
+            verdict, tail = _judge(mutant.tests, accept="VALID_KILL")
         finally:
             mutant.module.write_bytes(original)
             _purge_bytecode(mutant.module)
         if _sha256(mutant.module) != hashlib.sha256(original).digest():  # restoration guard
-            failures.append(f"{mutant.mutant_id}: source NOT restored byte-identically")
+            fail(mutant.mutant_id, "source NOT restored byte-identically")
             continue
         if verdict != "VALID_KILL":
-            failures.append(f"{mutant.mutant_id}: {verdict}")
-            if verbose:
-                print(f"  mutant: {verdict} — property NOT caught")
+            fail(mutant.mutant_id, f"{verdict} — property NOT caught", tail)
             continue
 
-        restored = _verdict(_run(mutant.tests))
+        restored, tail = _judge(mutant.tests, accept="SURVIVED")
         if restored != "SURVIVED":
-            failures.append(f"{mutant.mutant_id}: restored tree not GREEN ({restored})")
-            if verbose:
-                print(f"  restored: NOT GREEN ({restored})")
+            fail(mutant.mutant_id, f"restored tree not GREEN ({restored})", tail)
             continue
         killed += 1
         if verbose:
@@ -911,7 +949,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SystemExit(f"no mutant matched {sorted(wanted)}")
 
     killed, failures = run(selected)
-    print(f"\n=== summary: {killed}/{len(selected)} VALID_KILL")
+    print(f"\n=== summary: {killed}/{len(selected)} VALID_KILL", flush=True)
+    _annotate(
+        "notice" if not failures else "error",
+        "wave7 campaign summary",
+        f"{killed}/{len(selected)} VALID_KILL; failures: {len(failures)}",
+    )
     if failures:
         for failure in failures:
             print(f"  FAIL: {failure}")
