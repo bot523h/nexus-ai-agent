@@ -329,7 +329,9 @@ def modal_wind_response(
     modal_mass = np.array(
         [
             float(
-                stem.mass_per_length * stem.length * _trapezoid_integral(x, stem.mode_shape(n + 1, x) ** 2)
+                stem.mass_per_length
+                * stem.length
+                * _trapezoid_integral(x, stem.mode_shape(n + 1, x) ** 2)
             )
             for n in range(modes)
         ]
