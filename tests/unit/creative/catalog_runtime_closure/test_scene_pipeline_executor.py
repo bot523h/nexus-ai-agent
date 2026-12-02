@@ -576,7 +576,11 @@ def test_write_scene_result_png_materialises_only_the_verified_bytes(
     result = reports[OP_HORIZON]
     out = sp.write_scene_result_png(result, tmp_path / "nested" / "horizon.png")
     assert out.read_bytes() == result.png_bytes
-    forged = replace(result, png_bytes=result.png_bytes[:-1] + b"\x00")
+    # XOR the last byte: a guaranteed change (a constant substitution is a no-op
+    # whenever the byte already equals the constant -- see the Ed25519 tamper test).
+    tampered_png = result.png_bytes[:-1] + bytes([result.png_bytes[-1] ^ 0x01])
+    assert tampered_png != result.png_bytes
+    forged = replace(result, png_bytes=tampered_png)
     with pytest.raises(sp.ScenePipelineError, match="do not match the verified digest"):
         sp.write_scene_result_png(forged, tmp_path / "forged.png")
     assert not (tmp_path / "forged.png").exists()

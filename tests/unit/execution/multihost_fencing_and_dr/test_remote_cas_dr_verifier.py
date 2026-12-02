@@ -282,6 +282,44 @@ def test_hmac_signer_redacts_and_verifies_constant_time() -> None:
     assert not signer.verify(b"payload", "00" * 32)
 
 
+def _flip_signature_byte(signature_hex: str, index: int) -> str:
+    """XOR 0x01 into byte ``index`` of a hex signature: a *guaranteed* change.
+
+    Replacing the final byte with a constant (``sig[:-2] + "00"``) is not a
+    change when that byte already is 0x00 -- and for Ed25519 the final byte is
+    the most significant byte of ``S < L ~ 2^252``, so it is 0x00 for about one
+    signature in sixteen (measured 120/2000 = 6.0 %).  With that pattern the
+    "tamper" was a silent no-op and this test failed 5 times in 100 runs.
+    """
+    raw = bytearray(bytes.fromhex(signature_hex))
+    raw[index] ^= 0x01
+    return bytes(raw).hex()
+
+
+def _hex_with_last_byte(value: int) -> str:
+    """A 64-byte hex signature body whose final byte is ``value``."""
+    return "22" * 63 + f"{value:02x}"
+
+
+def test_signature_tamper_is_a_change_for_every_value_of_the_last_byte() -> None:
+    # The old pattern is a no-op for exactly one of the 256 possible last bytes ...
+    old_pattern_no_ops = [
+        value
+        for value in range(256)
+        if _hex_with_last_byte(value)[:-2] + "00" == _hex_with_last_byte(value)
+    ]
+    assert old_pattern_no_ops == [0]
+    # ... while an XOR can never be a no-op, whatever the byte already was.
+    for value in range(256):
+        signature = _hex_with_last_byte(value)
+        tampered = _flip_signature_byte(signature, 63)
+        assert tampered != signature, value
+        assert len(tampered) == len(signature) == 128
+        assert bytes.fromhex(tampered)[-1] == value ^ 0x01
+        # Every other byte is left alone.
+        assert tampered[:-2] == signature[:-2]
+
+
 def test_ed25519_signer_and_verifier() -> None:
     private = Ed25519PrivateKey.generate()
     signer = dr.Ed25519ManifestSigner(private)
@@ -293,7 +331,14 @@ def test_ed25519_signer_and_verifier() -> None:
     assert not signer.verify(b"other", signature)
     verifier = dr.Ed25519ManifestVerifier(private.public_key())
     assert verifier.algorithm == "Ed25519" and verifier.verify(b"payload", signature)
-    assert not verifier.verify(b"payload", signature[:-2] + "00")
+    # A tamper must be a guaranteed change, asserted before the negative check:
+    # one XORed bit at the first/last byte of R (0, 31) and of S (32, 63).  The
+    # former ``signature[:-2] + "00"`` was a no-op whenever S's top byte already
+    # was 0x00 (~1/16 of signatures) and then verify legitimately returned True.
+    for index in (0, 31, 32, 63):
+        tampered = _flip_signature_byte(signature, index)
+        assert tampered != signature, index
+        assert not verifier.verify(b"payload", tampered), index
     with pytest.raises(dr.ManifestSignatureError):
         verifier.sign(b"payload")
 

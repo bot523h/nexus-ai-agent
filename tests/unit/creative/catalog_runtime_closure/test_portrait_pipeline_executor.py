@@ -457,7 +457,11 @@ def test_write_result_png_materialises_only_the_verified_bytes(
     out = pp.write_result_png(result, frame, tmp_path / "nested" / "relight.png")
     assert out.read_bytes() == result.png_bytes
     assert hashlib.sha256(out.read_bytes()).hexdigest() == result.output_sha256
-    forged = replace(result, png_bytes=result.png_bytes[:-1] + b"\x00")
+    # XOR the last byte: a guaranteed change (a constant substitution is a no-op
+    # whenever the byte already equals the constant -- see the Ed25519 tamper test).
+    tampered_png = result.png_bytes[:-1] + bytes([result.png_bytes[-1] ^ 0x01])
+    assert tampered_png != result.png_bytes
+    forged = replace(result, png_bytes=tampered_png)
     with pytest.raises(pp.PortraitPipelineError, match="do not match the verified digest"):
         pp.write_result_png(forged, frame, tmp_path / "forged.png")
     assert not (tmp_path / "forged.png").exists()

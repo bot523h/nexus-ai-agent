@@ -339,7 +339,9 @@ def test_catalog_op_fails_closed_on_invariant_and_passport_failures(
     passport, png = good["passport"], base64.b64decode(good["png_base64"])
     key = dr_api._passport_signing_key()
     assert dr_api._verify_catalog_passport(passport, png, key) is True
-    assert dr_api._verify_catalog_passport(passport, png[:-1] + b"\x00", key) is False
+    tampered_png = _flip_last_byte(png)  # a guaranteed change, never a constant substitution
+    assert tampered_png != png
+    assert dr_api._verify_catalog_passport(passport, tampered_png, key) is False
     assert dr_api._verify_catalog_passport(passport, png, b"k" * 32) is False
     assert (
         dr_api._verify_catalog_passport({**passport, "verifier_status": "FAIL"}, png, key) is False
@@ -545,3 +547,23 @@ def test_pwa_conformance_maps_runner_errors_and_failures_to_400_and_409(
     assert detail["code"] == "pwa_conformance_failed"
     assert detail["report"]["all_passed"] is False and detail["report"]["passed_count"] == 4
     assert detail["report"]["scenarios"][0]["violations"] == ["fake"]
+
+
+def _flip_last_byte(data: bytes) -> bytes:
+    """XOR the final byte: a guaranteed change (``data[:-1] + b"\\x00"`` is not)."""
+    return data[:-1] + bytes([data[-1] ^ 0x01])
+
+
+def test_png_tamper_is_a_change_for_every_value_of_the_last_byte() -> None:
+    # Same defect class as the Ed25519 signature tamper (test_remote_cas_dr_verifier):
+    # substituting a constant is a no-op whenever the byte already equals it.
+    assert [
+        value
+        for value in range(256)
+        if (b"\x5a" * 7 + bytes([value]))[:-1] + b"\x00" == b"\x5a" * 7 + bytes([value])
+    ] == [0]
+    for value in range(256):
+        data = b"\x5a" * 7 + bytes([value])
+        tampered = _flip_last_byte(data)
+        assert tampered != data, value
+        assert tampered[:-1] == data[:-1] and tampered[-1] == value ^ 0x01
