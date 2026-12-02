@@ -21,7 +21,8 @@ flowchart LR
     red2 --> out
     metrics --> cli["nexus metrics snapshot [--json]"]
     lifecycle["storage/golden + lifecycle"] --> insp["nexus checkpoints inspect|reconcile"]
-    api["FastAPI"] --> health["GET /healthz (DB-free)"]
+    api["FastAPI"] --> health["GET /healthz (DB-free liveness)"]
+    api --> ready["GET /readyz (DB + startup readiness; Koyeb gate)"]
 ```
 
 ## 2. Structured events (the lifecycle channel)
@@ -63,7 +64,8 @@ Why no Prometheus exporter: the deployment target is a single scale-to-zero proc
 
 | Endpoint | Contract | Why |
 |---|---|---|
-| `GET /healthz` | 200 `{"status": "ok"}`, **touches no database and no engine** | a platform health gate must not mark a healthy process unhealthy because the DB is cold, and must not hold a connection open on a scale-to-zero deploy |
+| `GET /healthz` | 200 `{"status": "ok"}`, **touches no database and no engine** | liveness only: it distinguishes a live process from a dead one without making database availability part of that signal |
+| `GET /readyz` | 200 only when the database and bot startup are ready; 503 with a sanitized failure reason otherwise | Koyeb's `koyeb.yaml` health check gates traffic on readiness; an unavailable database keeps the instance unready |
 | `POST /webhook/telegram` | 403 on secret mismatch, 400 on malformed payload, **503 when the application is not yet published** | 503 makes Telegram retry instead of dropping an update — a "ready" signal, not a "healthy" one |
 | `GET /creative/jobs/{job_id}` | job status or 404 | the queue is the source of truth for long work; the surface never guesses |
 

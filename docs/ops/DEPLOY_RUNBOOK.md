@@ -21,8 +21,8 @@ Unit coverage lives in `tests/unit/test_deploy_smoke.py` and
 
 | Endpoint | Means | Semantics |
 |---|---|---|
-| `GET /healthz` | the PROCESS is up, accepting requests | static `{"status": "ok"}` — no DB touch on purpose; Koyeb's own health gate uses this |
-| `GET /readyz` | the app can actually USE its database + identity report | `200 {"status": "ready", version, deploy_git_sha, db:{ok, backend}}` when usable; `503 {"status": "not_ready", db:{ok:false, detail}}` otherwise — always with the failure reason |
+| `GET /healthz` | the PROCESS is up, accepting requests | static `{"status": "ok"}` — DB-free liveness only; it does not establish readiness |
+| `GET /readyz` | the app can actually USE its database + identity report | `200 {"status": "ready", version, deploy_git_sha, db:{ok, backend}}` when usable; `503 {"status": "not_ready", db:{ok:false, detail}}` otherwise — always with the failure reason; this is the Koyeb health-check path in `koyeb.yaml` |
 
 Readiness semantics (pinned by `tests/unit/test_readyz_identity.py`):
 
@@ -35,6 +35,26 @@ Readiness semantics (pinned by `tests/unit/test_readyz_identity.py`):
 - `deploy_git_sha` is reported **only** when the platform bakes
   `NEXUS_DEPLOY_GIT_SHA` into env (set it from the build revision); it is
   reported as `null` otherwise, never invented.
+- Koyeb's configured `/readyz` check returns `503` when the database or bot
+  startup state is not ready. Koyeb will not mark that instance ready for
+  traffic and may restart/replace it according to the service health policy;
+  a persistent database outage is not repaired by restarting the app. Use
+  `/healthz` only to distinguish a live process from a dead one.
+
+### Koyeb durability and scheduled maintenance
+
+`NEXUS_DATABASE_URL` makes application records and LangGraph checkpoints use
+PostgreSQL, but it does **not** move the in-process job queue to PostgreSQL.
+The queue is a SQLite sidecar at `<db>.jobs.sqlite3` (`worker.py::job_queue_db_path`)
+and creative artifacts are written under its local `.artifacts` directory.
+Those files are not covered by PostgreSQL durability and are ephemeral on
+Koyeb's scale-to-zero web filesystem. Do not treat accepted queue work or local
+artifacts as restart-durable there.
+
+In `.github/workflows/maintenance.yml:57-59`, when a scheduled run has no
+`NEXUS_DATABASE_URL`, the workflow emits `::warning` and runs only the local
+SQLite WAL self-test; **no production PostgreSQL backup runs**. Owner decision
+pending: should scheduled runs fail without the URL?
 
 ---
 
@@ -54,7 +74,8 @@ Readiness semantics (pinned by `tests/unit/test_readyz_identity.py`):
 
 Deploy-from-repo (push to the tracked branch) or console **Redeploy**.
 Koyeb builds from `Dockerfile`, starts the `web` service, and gates traffic
-on `GET /healthz` (200 + `{"status": "ok"}`, no database touch).
+on `GET /readyz` (see `koyeb.yaml`). The DB-free `GET /healthz` remains a
+liveness probe only; it does not override a failed readiness check.
 
 Watch the first boot for the startup banner and the LLM-chain line:
 

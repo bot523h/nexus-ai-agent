@@ -15,7 +15,7 @@ the bot pulling them forever (`polling mode`).
 | Piece | File | Role |
 |-------|------|------|
 | Run-mode resolution | `src/nexus_ai_agent/bot/webhook.py` | CLI `--mode` > `NEXUS_RUN_MODE` > `polling` |
-| Webhook server | same + `src/nexus_ai_agent/api/app.py` | uvicorn serves `POST /webhook/telegram` and `GET /healthz` |
+| Webhook server | same + `src/nexus_ai_agent/api/app.py` | uvicorn serves `POST /webhook/telegram`, DB-free liveness `GET /healthz`, and readiness `GET /readyz` |
 | Payload adapter | `src/nexus_ai_agent/bot/app.py` | raw Telegram JSON → PTB `Update` → `application.update_queue` |
 | Bind port | `bot/webhook.py` | `PORT` > `DASHBOARD_PORT` > `8000` (Koyeb injects `PORT`) |
 | Liveness | `GET /healthz` | no database touch; 200 = process alive |
@@ -45,7 +45,9 @@ Keep it; you will paste it into two places (Koyeb env and it is also what
 
 The repository ships a `koyeb.yaml` describing the service. Phase 3 changed
 it from `type: worker` to `type: web`, sets `NEXUS_RUN_MODE=webhook`, and
-points the health check at `/healthz`. Make sure your deploy branch contains
+configures the health check at `/readyz`. The separate `/healthz` endpoint
+is DB-free liveness; `/readyz` is readiness and returns 503 when the database
+or application startup is not ready. Make sure your deploy branch contains
 v3.8.0 or newer.
 
 ```bash
@@ -60,7 +62,7 @@ git push origin main   # if you deploy-from-repo on push
 2. **Service type: `web`** — this is what enables scale-to-zero.
 3. Exposed port: Koyeb injects `PORT`; the app honors it automatically
    (`build_webhook_bind()`). Default fallback is `8000`.
-4. Health check path: **`/healthz`** (already set in `koyeb.yaml`).
+4. Health check path: **`/readyz`** (already set in `koyeb.yaml`).
 5. Add the environment variables:
 
    | Variable | Value |
@@ -70,7 +72,7 @@ git push origin main   # if you deploy-from-repo on push
    | `NEXUS_WEBHOOK_URL` | `https://<app-name>-<org-name>.koyeb.app/webhook/telegram` |
    | `NEXUS_WEBHOOK_SECRET` | the hex string from step 1 |
    | `GEMINI_API_KEY` | *(optional)* for the Gemini engine |
-   | `NEXUS_DATABASE_URL` | *(optional)* Neon/PostgreSQL URL — recommended, because a scale-to-zero instance has **no persistent local disk** between wake-ups |
+   | `NEXUS_DATABASE_URL` | Required Neon/PostgreSQL URL; the manifest sets `NEXUS_REQUIRE_POSTGRES=true` and `/readyz` fails closed if it is missing or unusable |
 
 6. Deploy, then note the public URL Koyeb assigns.
 
@@ -81,8 +83,10 @@ git push origin main   # if you deploy-from-repo on push
 ### 4. Verify
 
 ```bash
-curl -s https://<app-name>-<org-name>.koyeb.app/healthz
-# → {"status":"ok"}
+curl -i https://<app-name>-<org-name>.koyeb.app/readyz
+# → 200 when the DB and app startup are ready; 503 with a failure reason otherwise
+curl -i https://<app-name>-<org-name>.koyeb.app/healthz
+# → 200 {"status":"ok"} when the process is alive (DB-free liveness)
 ```
 
 Then open a chat with your bot and send a message. The first reply may take
@@ -106,12 +110,16 @@ instance (`koyeb scale <app-name> web min=1`) or go back to
 `NEXUS_RUN_MODE=polling` on a `worker`-type service — both remain
 first-class, backward-compatible modes.
 
-Two mitigations already built in:
+Two lifecycle signals are intentionally separate:
 
-- `/healthz` answers without touching the database, so the platform's health
-  gate passes as early as possible after wake-up.
-- Verified-but-not-yet-processable requests get `503` (not `200`), which
-  makes Telegram retry rather than drop, closing the tiny startup race.
+- `/healthz` answers without touching the database, so operators can distinguish
+  a live process from a dead one even during a database outage.
+- Koyeb gates traffic on `/readyz`, which waits for database usability and bot
+  startup state. A `503` means the instance is not ready for traffic; Koyeb may
+  restart or replace it according to the service health policy, but restarting
+  cannot repair a persistent database outage.
+- Verified-but-not-yet-processable webhook requests get `503` (not `200`),
+  which makes Telegram retry rather than drop, closing the tiny startup race.
 
 ## Operational notes
 
@@ -125,9 +133,47 @@ Two mitigations already built in:
   but not yet processed when the process exits are lost — Telegram will not
   re-deliver those. This is bounded (in-flight seconds) and acceptable for a
   chat bot.
-- **State:** use `NEXUS_DATABASE_URL` (Neon/PostgreSQL) for anything you
-  want to survive scale-to-zero restarts. Local SQLite under `data/` is
-  ephemeral on Koyeb web instances.
+- **State:** `NEXUS_DATABASE_URL` (Neon/PostgreSQL) is required for durable
+  application records and LangGraph checkpoints. It does **not** persist the
+  execution queue: the queue remains a SQLite sidecar at `<db>.jobs.sqlite3`
+  (`worker.py::job_queue_db_path`), and creative artifacts live in its local
+  `.artifacts` directory. Neither is covered by PostgreSQL durability; both
+  are ephemeral on Koyeb web instances across scale-to-zero/restarts.
+- **Maintenance:** `.github/workflows/maintenance.yml:57-59` emits a warning
+  on a scheduled run without `NEXUS_DATABASE_URL` and runs only the local
+  SQLite WAL self-test; no production PostgreSQL backup runs. Owner decision
+  pending: should scheduled runs fail without the URL?
 - **Backward compatibility:** existing `worker`-type deployments keep
   running `NEXUS_RUN_MODE=polling` (the Dockerfile default). Nothing about
   the polling path changed in Phase 3.
+
+### Docker Compose dashboard and single-queue ownership
+
+`docker-compose.yml` starts `nexus_ai_agent.api.app:app` in a separate
+`dashboard` container. It has no `./data` volume, unlike `bot` (Compose lines
+7–8). Its dashboard endpoints call `get_session()`; when both containers have
+the same `NEXUS_DATABASE_URL`, those application-record queries reach the same
+PostgreSQL database. Without that URL, each container uses its own configured
+SQLite file; the dashboard's container-local file is not the bot's mounted
+`./data` file (`storage/db.py::get_session`).
+
+The queue is separate from that database selection: `api/app.py::get_creative_registry`
+constructs an `InProcessJobQueue` at `job_queue_db_path(settings.db_path)`;
+`worker.py::job_queue_db_path` appends `.jobs.sqlite3`, and the API registers
+artifacts under `<queue-sidecar>.artifacts`. Because the dashboard has no shared
+volume, it creates its own queue sidecar and artifacts directory in **both**
+PostgreSQL and SQLite modes. This is not harmless: the dashboard API has
+submission routes (`api/app.py::create_video_edit_job` and
+`api/studio.py::submit_studio_render`), while its lifespan acquires queue
+ownership and resumes jobs (`api/app.py::_api_lifespan`). It is therefore a
+second independent queue/executor, contrary to the one-queue ownership rule
+(documented in `docs/architecture/JOB_LIFECYCLE.md` §3a). Do not expose its
+submission routes as if they were the bot's queue.
+
+Do not solve this by mounting the bot's SQLite directory read-only: SQLite WAL
+readers may need to create/use the `-shm` file, and sharing one SQLite database
+between containers is fragile even with a shared writable mount. Prefer
+routing dashboard operations through the bot's API (one queue owner); use a
+shared PostgreSQL URL for application records, while recognizing that this
+alone does not centralize the SQLite queue. A future multi-container queue
+needs a shared queue backend with explicit single-owner/executor semantics.

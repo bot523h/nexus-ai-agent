@@ -152,7 +152,7 @@ flowchart TB
 | Mode | Entry point | State | Trade-off accepted |
 |---|---|---|---|
 | **Local / always-on polling** | `nexus run-bot --mode polling` | SQLite (`data/*.sqlite`), checkpoints on disk | simplest; machine must stay on |
-| **Webhook + scale-to-zero** (Koyeb) | `NEXUS_RUN_MODE=webhook`, `api/app.py` serves `/webhook/telegram` + `/healthz` | Postgres/Neon + R2; local disk is ephemeral | cold-start latency; platform health gate must not touch the DB |
+| **Webhook + scale-to-zero** (Koyeb) | `NEXUS_RUN_MODE=webhook`, `api/app.py` serves `/webhook/telegram`, `/healthz` liveness, and `/readyz` readiness | Postgres/Neon + R2; local disk is ephemeral, including the SQLite job-queue sidecar and local artifacts | cold-start latency; Koyeb gates on `/readyz`, while `/healthz` stays DB-free liveness |
 | **CLI / batch** | `nexus migrate`, `nexus checkpoints …`, `nexus jobs resume`, `nexus packs …`, `nexus slideshow …` | same stores as the mode above | none — this is the operator's window into the same contracts |
 | **Dashboard (read-only)** | `api/dashboard.py`, bearer-token gated | reads the app DB | PII surface kept minimal and redacted |
 
