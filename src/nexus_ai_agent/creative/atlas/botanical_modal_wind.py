@@ -82,7 +82,8 @@ def _trapezoid_integral(x: npt.NDArray[np.float64], y: npt.NDArray[np.float64]) 
     compensation = 0.0
     for index in range(abscissas.size - 1):
         term = (
-            0.5 * (float(ordinates[index]) + float(ordinates[index + 1]))
+            0.5
+            * (float(ordinates[index]) + float(ordinates[index + 1]))
             * (float(abscissas[index + 1]) - float(abscissas[index]))
         )
         candidate = total + term

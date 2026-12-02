@@ -623,6 +623,7 @@ async def _download_video_to_temp(video_url: str) -> str:
     suffix = Path(urlparse(video_url).path).suffix or ".mp4"
     fd, temp_path = tempfile.mkstemp(prefix="creative-url-", suffix=suffix, dir=temp_dir)
     os.close(fd)
+
     async def _stream_download() -> None:
         max_download_bytes = 512 * 1024 * 1024
         async with httpx.AsyncClient(
@@ -639,9 +640,7 @@ async def _download_video_to_temp(video_url: str) -> str:
                             status_code=502, detail="Invalid video Content-Length"
                         ) from exc
                     if declared_length < 0:
-                        raise HTTPException(
-                            status_code=502, detail="Invalid video Content-Length"
-                        )
+                        raise HTTPException(status_code=502, detail="Invalid video Content-Length")
                     if declared_length > max_download_bytes:
                         raise HTTPException(
                             status_code=413, detail="Video download exceeds the 512 MiB limit"

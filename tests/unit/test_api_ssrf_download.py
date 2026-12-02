@@ -188,7 +188,7 @@ async def test_download_refuses_private_url_before_temp_file(temp_download_dir: 
         "cancelled",
         "terminal",
         "success",
-    ]
+    ],
 )
 async def test_download_rejects_over_limit_and_cleans_temp_file(
     temp_download_dir: Path,
