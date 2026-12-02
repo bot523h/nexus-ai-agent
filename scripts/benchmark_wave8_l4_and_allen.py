@@ -170,6 +170,12 @@ def _workload_w4_l4_orchestrator_wal(workdir: Path) -> None:
     canary = [19.1 + (i % 7) * 0.25 for i in range(40)]
     with L4CertificationLedgerStore(db_file) as store:
         store.upsert_actor("bench-owner", role=ActorRole.OWNER, status=ActorStatus.ACTIVE)
+        store.upsert_actor("bench-approver", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        store.record_approval(
+            "color.adjust_exposure",
+            {"clip_asset_id": "asset-bench-001"},
+            "bench-approver",
+        )
         bundle = store.certify_operation(
             actor_id="bench-owner",
             operation_id="color.adjust_exposure",

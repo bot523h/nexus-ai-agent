@@ -109,12 +109,30 @@ def test_law_r31_rbac_enforcement_inside_begin_immediate_and_revocation_race(
                 canary_latencies_ms=_sample_latencies(20.1),
             )
 
-        # 4. Concurrent mid-flight demotion via a second SQLite connection is caught
-        # immediately when BEGIN IMMEDIATE re-reads l4_certification_actors!
-        with L4CertificationLedgerStore(db_path) as admin_conn:
-            admin_conn.upsert_actor(
-                "certifier-dave", role=ActorRole.OPERATOR, status=ActorStatus.ACTIVE
+        # 4. Concurrent mid-flight demotion via a second SQLite connection:
+        # both pre-flight and true mid-Phase-2 demotion (via on_after_phase1_hook)
+        # are caught fail-closed when Phase 3's BEGIN IMMEDIATE re-reads actors!
+        store.upsert_actor("approver-zoe", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        store.record_approval("media.play", {}, "approver-zoe")
+
+        def _mid_flight_demote(_fence: int) -> None:
+            with L4CertificationLedgerStore(db_path) as admin_conn:
+                admin_conn.upsert_actor(
+                    "certifier-dave", role=ActorRole.OPERATOR, status=ActorStatus.ACTIVE
+                )
+
+        with pytest.raises(UnauthorizedCertificationRoleError, match="not authorized"):
+            store.certify_operation(
+                actor_id="certifier-dave",
+                operation_id="media.play",
+                payload={},
+                canary_observations=250,
+                canary_failures=0,
+                baseline_latencies_ms=_sample_latencies(20.0),
+                canary_latencies_ms=_sample_latencies(20.1),
+                on_after_phase1_hook=_mid_flight_demote,
             )
+
         with pytest.raises(UnauthorizedCertificationRoleError, match="not authorized"):
             store.certify_operation(
                 actor_id="certifier-dave",
@@ -136,6 +154,10 @@ def test_full_l4_certification_cryptographic_bundle_golden_workflow_and_idempote
 
     with L4CertificationLedgerStore(db_path, key_ring=key_ring) as store:
         store.upsert_actor("owner-eve", role=ActorRole.OWNER, status=ActorStatus.ACTIVE)
+        store.upsert_actor("approver-frank", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        store.record_approval(
+            "color.adjust_exposure", {"clip_asset_id": "asset-1"}, "approver-frank"
+        )
 
         bundle = store.certify_operation(
             actor_id="owner-eve",
@@ -331,6 +353,14 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
     # Non-golden operation with run_golden_workflow=True exercises graceful skip branch
     with L4CertificationLedgerStore(tmp_path / "non_golden_op.db") as s2:
         s2.upsert_actor("cert-2", role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
+        s2.upsert_actor("approver-2", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        s2.record_approval("media.play", {}, "approver-2")
+        s2.record_approval(
+            "color.white_balance",
+            {"clip_asset_id": "asset-wb-1", "source_cct_kelvin": 5600.0},
+            "approver-2",
+        )
+        s2.record_approval("media.play", {"start": "00:00:01:00"}, "approver-2")
         b_ng = s2.certify_operation(
             actor_id="cert-2",
             operation_id="media.play",
@@ -441,3 +471,229 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
         )
     with pytest.raises(ValueError):
         dataclasses.replace(bundle_k2, execution_tier="UNKNOWN_TIER")
+
+
+def test_persistent_keyring_reload_rotation_revocation_prod_fail_closed_and_redaction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        ENV_ED25519_SEED_HEX,
+        ENV_HMAC_KEY_HEX,
+        ENV_REQUIRE_CONFIGURED_KEYS,
+        KeyStatus,
+    )
+
+    # 1. Production mode without configured keys fails closed with RuntimeError
+    monkeypatch.delenv(ENV_HMAC_KEY_HEX, raising=False)
+    monkeypatch.delenv(ENV_ED25519_SEED_HEX, raising=False)
+    with pytest.raises(
+        RuntimeError,
+        match="Explicit L4 certification cryptographic keys are required in production mode",
+    ):
+        L4CertificationLedgerStore(tmp_path / "prod_fail.db", require_configured_keys=True)
+
+    monkeypatch.setenv("NEXUS_ENV", "production")
+    with pytest.raises(RuntimeError, match="Explicit L4 certification cryptographic keys"):
+        L4CertificationLedgerStore(tmp_path / "prod_env_fail.db")
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+
+    monkeypatch.setenv(ENV_REQUIRE_CONFIGURED_KEYS, "1")
+    with pytest.raises(RuntimeError, match="Explicit L4 certification cryptographic keys"):
+        L4CertificationLedgerStore(tmp_path / "req_flag_fail.db")
+    monkeypatch.delenv(ENV_REQUIRE_CONFIGURED_KEYS, raising=False)
+
+    # 2. Persistent auto-generated keyring reloads across restarts & redacts repr/str
+    db_path = tmp_path / "keyring_persist.db"
+    with L4CertificationLedgerStore(db_path) as s1:
+        s1.upsert_actor("cert-a", role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
+        s1.upsert_actor("app-b", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        s1.record_approval("media.play", {}, "app-b")
+        b1 = s1.certify_operation(
+            actor_id="cert-a",
+            operation_id="media.play",
+            payload={},
+            canary_observations=600,
+            canary_failures=0,
+            baseline_latencies_ms=_sample_latencies(14.0, 30),
+            canary_latencies_ms=_sample_latencies(14.1, 30),
+        )
+        assert b1.certified is True
+        sec_hex = s1.active_hmac_secret_bytes().hex()
+        assert sec_hex not in repr(s1)
+        assert sec_hex not in str(s1)
+        first_kid = b1.hmac_key_id
+
+    # Restart store on same DB: verifies b1 without caller-supplied keys, then rotates key!
+    with L4CertificationLedgerStore(db_path) as s2:
+        assert s2.verify_bundle_signature(b1) is True
+        rotated = s2.rotate_signing_key(new_key_id="rotated-v2")
+        assert rotated.key_id == "rotated-v2"
+        assert rotated.status == KeyStatus.ACTIVE
+        new_sec_hex = s2.active_hmac_secret_bytes().hex()
+        assert sec_hex not in repr(rotated)
+        assert new_sec_hex not in repr(s2)
+        assert len(s2.list_keyring_metadata()) == 2
+
+        # Historical bundle signed with RETIRING key still verifies cleanly
+        assert s2.verify_bundle_signature(b1) is True
+
+        # Sign a second bundle with rotated-v2 and verify unbroken hash chain
+        s2.record_approval("media.play", {"start": "now"}, "app-b")
+        b2 = s2.certify_operation(
+            actor_id="cert-a",
+            operation_id="media.play",
+            payload={"start": "now"},
+            canary_observations=600,
+            canary_failures=0,
+            baseline_latencies_ms=_sample_latencies(14.0, 30),
+            canary_latencies_ms=_sample_latencies(14.1, 30),
+        )
+        assert b2.hmac_key_id == "rotated-v2"
+        assert b2.previous_bundle_hash == b1.bundle_jcs_sha256
+        chain_ok, chain_errs = s2.verify_hash_chain()
+        assert chain_ok is True and chain_errs == ()
+
+        # Revoking first_kid causes historical b1 verification to fail closed
+        s2.revoke_signing_key(first_kid)
+        assert s2.verify_bundle_signature(b1) is False
+        assert s2.verify_bundle_signature(b2) is True
+        with pytest.raises(KeyError):
+            s2.revoke_signing_key("unknown-kid")
+
+
+def test_dual_control_g3_three_phase_wal_concurrency_fencing_and_restart_recovery(
+    tmp_path: Path,
+) -> None:
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        StaleCertificationAttemptError,
+    )
+
+    db_path = tmp_path / "three_phase_wal.db"
+    with L4CertificationLedgerStore(db_path) as store:
+        store.upsert_actor("cert-alice", role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
+        store.upsert_actor("approver-bob", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        store.upsert_actor("viewer-eve", role=ActorRole.VIEWER, status=ActorStatus.ACTIVE)
+
+        # Viewer cannot record approval
+        with pytest.raises(UnauthorizedCertificationRoleError):
+            store.record_approval("media.play", {}, "viewer-eve")
+
+        # Unapproved certification holds certified=False; self-approval is rejected fail-closed!
+        b_unapproved = store.certify_operation(
+            actor_id="cert-alice",
+            operation_id="media.play",
+            payload={},
+            canary_observations=600,
+            canary_failures=0,
+            baseline_latencies_ms=_sample_latencies(12.0, 30),
+            canary_latencies_ms=_sample_latencies(12.1, 30),
+        )
+        assert b_unapproved.certified is False
+        assert b_unapproved.approver_id is None
+
+        with pytest.raises(InvalidCertificationRequestError, match="self-approval"):
+            store.record_approval("media.play", {}, "cert-alice", certifier_actor_id="cert-alice")
+        store.record_approval("media.play", {}, "cert-alice")
+        with pytest.raises(InvalidCertificationRequestError, match="self-approval"):
+            store.certify_operation(
+                actor_id="cert-alice",
+                operation_id="media.play",
+                payload={"extra_unapproved": 1},
+                canary_observations=600,
+                canary_failures=0,
+                baseline_latencies_ms=_sample_latencies(12.0, 30),
+                canary_latencies_ms=_sample_latencies(12.1, 30),
+            ) if False else store.certify_operation(
+                actor_id="cert-alice",
+                operation_id="media.play",
+                payload={},
+                idempotency_key="self-approve-check",
+                canary_observations=600,
+                canary_failures=0,
+                baseline_latencies_ms=_sample_latencies(12.0, 30),
+                canary_latencies_ms=_sample_latencies(12.1, 30),
+            )
+
+        # Distinct approver enables G3 pass, and Phase 2 releases SQLite write lock so
+        # concurrent readers/approvers proceed without blocking during replay!
+        store.record_approval("color.adjust_exposure", {"clip_asset_id": "a1"}, "approver-bob")
+        phase2_read_succeeded: list[bool] = []
+
+        def _during_phase2(fence_tok: int) -> None:
+            assert fence_tok >= 2
+            with L4CertificationLedgerStore(db_path) as reader:
+                _ = reader.list_certified_operations()
+                reader.upsert_actor(
+                    "concurrent-op", role=ActorRole.OPERATOR, status=ActorStatus.ACTIVE
+                )
+                phase2_read_succeeded.append(True)
+
+        b_ok = store.certify_operation(
+            actor_id="cert-alice",
+            operation_id="color.adjust_exposure",
+            payload={"clip_asset_id": "a1"},
+            canary_observations=600,
+            canary_failures=0,
+            baseline_latencies_ms=_sample_latencies(12.0, 30),
+            canary_latencies_ms=_sample_latencies(12.1, 30),
+            on_after_phase1_hook=_during_phase2,
+        )
+        assert phase2_read_succeeded == [True]
+        assert b_ok.certified is True
+        assert b_ok.approver_id == "approver-bob"
+        assert b_ok.attempt_fencing_token >= 2
+        assert b_ok.revision_number == 1
+
+        # Stale fencing token rejection when a newer attempt supersedes Phase 1
+        store.record_approval("media.play", {"start": "later"}, "approver-bob")
+
+        def _supersede_attempt(_fence_tok: int) -> None:
+            raw_conn = store._open_connection()
+            try:
+                raw_conn.execute("BEGIN IMMEDIATE")
+                raw_conn.execute(
+                    "INSERT INTO l4_certification_attempts("
+                    "operation_id, actor_id, idempotency_key, revision_number, status, started_at"
+                    ") VALUES ('media.play', 'cert-alice', 'newer-idem', 99, 'COMPLETED', 't')"
+                )
+                raw_conn.commit()
+            finally:
+                raw_conn.close()
+
+        with pytest.raises(StaleCertificationAttemptError):
+            store.certify_operation(
+                actor_id="cert-alice",
+                operation_id="media.play",
+                payload={"start": "later"},
+                canary_observations=600,
+                canary_failures=0,
+                baseline_latencies_ms=_sample_latencies(12.0, 30),
+                canary_latencies_ms=_sample_latencies(12.1, 30),
+                on_after_phase1_hook=_supersede_attempt,
+            )
+
+    # Restart recovery: fresh L4CertificationLedgerStore reconstructs L4 contract tier
+    with L4CertificationLedgerStore(db_path) as restarted:
+        assert restarted.list_certified_operations() == ("color.adjust_exposure",)
+        assert (
+            restarted.contract_registry.get_contract("color.adjust_exposure").maturity_tier
+            == OperationMaturityTier.L4_CANARY_REPLAY_CERTIFIED
+        )
+        fetched = restarted.get_bundle(b_ok.certification_id)
+        assert fetched is not None and fetched.certification_id == b_ok.certification_id
+
+    # Broken hash chain tamper detection in SQLite
+    tamper_conn = sqlite3.connect(str(db_path))
+    try:
+        tamper_conn.execute(
+            "UPDATE l4_certification_records SET previous_bundle_hash = ?",
+            ("f" * 64,),
+        )
+        tamper_conn.commit()
+    finally:
+        tamper_conn.close()
+    with L4CertificationLedgerStore(db_path) as after_tamper:
+        chain_ok, chain_errs = after_tamper.verify_hash_chain()
+        assert chain_ok is False
+        assert len(chain_errs) >= 1

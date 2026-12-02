@@ -44,11 +44,15 @@ FPS_24 = Fraction(1, 24)
 
 @pytest.fixture(autouse=True)
 def _reset_studio_settings_cache() -> Iterator[None]:
-    """Ensure @lru_cache on get_settings() never leaks stale token state across tests."""
+    """Ensure @lru_cache on get_settings() and persistent ledger cache stay clean."""
+    from nexus_ai_agent.api.studio_l4_certification_api import reset_ledger_cache
+
     get_settings.cache_clear()
+    reset_ledger_cache()
     try:
         yield
     finally:
+        reset_ledger_cache()
         get_settings.cache_clear()
 
 
@@ -354,11 +358,34 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
     app = FastAPI()
     install_studio_web(app)
 
+    from nexus_ai_agent.api.studio_l4_certification_api import (
+        derive_studio_caller_id,
+        issue_actor_binding_signature,
+        resolve_actor_binding_secret,
+        resolve_telemetry_secret,
+        sign_certification_telemetry_payload,
+    )
+
     ledger = L4CertificationLedgerStore(tmp_path / "api_ledger.sqlite3")
     ledger.upsert_actor("cert-alice", role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
+    ledger.upsert_actor("approver-frank", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
     ledger.upsert_actor("view-bob", role=ActorRole.VIEWER, status=ActorStatus.ACTIVE)
     ledger.upsert_actor("revoked-mallory", role=ActorRole.CERTIFIER, status=ActorStatus.REVOKED)
     app.state.l4_certification_ledger = ledger
+
+    caller_id = derive_studio_caller_id("wave8-secret-token")
+    actor_sec = resolve_actor_binding_secret(ledger)
+    telem_sec = resolve_telemetry_secret(ledger)
+    sig_alice = issue_actor_binding_signature(
+        caller_id, "cert-alice", "CERTIFIER", secret=actor_sec
+    )
+    sig_frank = issue_actor_binding_signature(
+        caller_id, "approver-frank", "APPROVER", secret=actor_sec
+    )
+    sig_bob = issue_actor_binding_signature(caller_id, "view-bob", "VIEWER", secret=actor_sec)
+    sig_mallory = issue_actor_binding_signature(
+        caller_id, "revoked-mallory", "CERTIFIER", secret=actor_sec
+    )
 
     headers = {"Authorization": "Bearer wave8-secret-token"}
     client = TestClient(app)
@@ -376,7 +403,7 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         )
         assert r_422.status_code == 422
 
-        # 3. 401 when actor_id is missing — checked BEFORE semantic 400 validation!
+        # 3. 401 when actor_id is missing and caller principal is unprovisioned
         r_no_actor = client.post(
             "/api/v1/studio/l4-certification/certify-operation",
             headers=headers,
@@ -384,10 +411,39 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         )
         assert r_no_actor.status_code == 401
 
-        # 4. 400 semantic validation checked BEFORE 403 role check!
-        r_400_before_403 = client.post(
+        # 3b. 403 on spoofed / unsigned actor_id or removed "studio-default-certifier"
+        r_default_spoof = client.post(
             "/api/v1/studio/l4-certification/certify-operation",
             headers=headers,
+            json={
+                "actor_id": "studio-default-certifier",
+                "operation_id": "color.adjust_exposure",
+                "canary_observations": 600,
+                "canary_failures": 0,
+                "baseline_latencies_ms": [20.0] * 35,
+                "canary_latencies_ms": [20.1] * 35,
+            },
+        )
+        assert r_default_spoof.status_code == 403
+
+        r_unsigned_alice = client.post(
+            "/api/v1/studio/l4-certification/certify-operation",
+            headers=headers,
+            json={
+                "actor_id": "cert-alice",
+                "operation_id": "color.adjust_exposure",
+                "canary_observations": 600,
+                "canary_failures": 0,
+                "baseline_latencies_ms": [20.0] * 35,
+                "canary_latencies_ms": [20.1] * 35,
+            },
+        )
+        assert r_unsigned_alice.status_code == 403
+
+        # 4. 400 semantic validation checked BEFORE 403 role check when actor is bound!
+        r_400_before_403 = client.post(
+            "/api/v1/studio/l4-certification/certify-operation",
+            headers={**headers, "x-nexus-actor-signature": sig_bob},
             json={
                 "actor_id": "view-bob",
                 "operation_id": "unknown.DoesNotExist",
@@ -399,10 +455,10 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         )
         assert r_400_before_403.status_code == 400
 
-        # 5. 401 on REVOKED actor inside BEGIN IMMEDIATE
+        # 5. 401 on REVOKED actor when bound via server HMAC signature
         r_revoked = client.post(
             "/api/v1/studio/l4-certification/certify-operation",
-            headers=headers,
+            headers={**headers, "x-nexus-actor-signature": sig_mallory},
             json={
                 "actor_id": "revoked-mallory",
                 "operation_id": "color.adjust_exposure",
@@ -417,7 +473,7 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         # 6. 403 on ACTIVE VIEWER actor (Law R31)
         r_403 = client.post(
             "/api/v1/studio/l4-certification/certify-operation",
-            headers=headers,
+            headers={**headers, "x-nexus-actor-signature": sig_bob},
             json={
                 "actor_id": "view-bob",
                 "operation_id": "color.adjust_exposure",
@@ -430,25 +486,114 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         )
         assert r_403.status_code == 403
 
-        # 7. 200 full certification with CERTIFIER role
-        r_cert = client.post(
+        # 6b. 403 when telemetry_signature is missing or forged on /certify-operation
+        cert_body: dict[str, object] = {
+            "actor_id": "cert-alice",
+            "operation_id": "color.adjust_exposure",
+            "operation_payload": {"clip_asset_id": "asset-1"},
+            "trial_count": 3,
+            "canary_observations": 600,
+            "canary_failures": 0,
+            "baseline_latencies_ms": [20.0 + (i % 4) * 0.2 for i in range(35)],
+            "canary_latencies_ms": [20.1 + (i % 4) * 0.2 for i in range(35)],
+        }
+        r_no_telem_sig = client.post(
             "/api/v1/studio/l4-certification/certify-operation",
-            headers=headers,
+            headers={**headers, "x-nexus-actor-signature": sig_alice},
+            json=cert_body,
+        )
+        assert r_no_telem_sig.status_code == 403
+
+        # 6c. Dual-control POST /approve-operation (403 for VIEWER, 400 on self-approval, 200 for
+        # APPROVER)
+        assert (
+            client.post(
+                "/api/v1/studio/l4-certification/approve-operation",
+                headers={**headers, "x-nexus-actor-signature": sig_bob},
+                json={
+                    "approver_id": "view-bob",
+                    "operation_id": "color.adjust_exposure",
+                    "operation_payload": {"clip_asset_id": "asset-1"},
+                },
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/v1/studio/l4-certification/approve-operation",
+                headers={**headers, "x-nexus-actor-signature": sig_alice},
+                json={
+                    "approver_id": "cert-alice",
+                    "certifier_actor_id": "cert-alice",
+                    "operation_id": "color.adjust_exposure",
+                    "operation_payload": {"clip_asset_id": "asset-1"},
+                },
+            ).status_code
+            == 400
+        )
+        r_approve = client.post(
+            "/api/v1/studio/l4-certification/approve-operation",
+            headers={**headers, "x-nexus-actor-signature": sig_frank},
             json={
-                "actor_id": "cert-alice",
+                "approver_id": "approver-frank",
                 "operation_id": "color.adjust_exposure",
                 "operation_payload": {"clip_asset_id": "asset-1"},
-                "trial_count": 3,
-                "canary_observations": 600,
-                "canary_failures": 0,
-                "baseline_latencies_ms": [20.0 + (i % 4) * 0.2 for i in range(35)],
-                "canary_latencies_ms": [20.1 + (i % 4) * 0.2 for i in range(35)],
             },
+        )
+        assert r_approve.status_code == 200
+        assert r_approve.json()["approver_id"] == "approver-frank"
+
+        # 7. 200 full certification with CERTIFIER role + signed telemetry + dual-control G3
+        telem_sig = sign_certification_telemetry_payload(cert_body, secret=telem_sec)
+        r_cert = client.post(
+            "/api/v1/studio/l4-certification/certify-operation",
+            headers={
+                **headers,
+                "x-nexus-actor-signature": sig_alice,
+                "x-nexus-telemetry-signature": telem_sig,
+            },
+            json=cert_body,
         )
         assert r_cert.status_code == 200
         cert_data = r_cert.json()
         assert cert_data["bundle"]["certified"] is True
+        assert cert_data["bundle"]["approver_id"] == "approver-frank"
         assert cert_data["bundle"]["live_multi_region_cluster_verified"] is False
+
+        # 7b. GET /bundles/{certification_id} verifies keyring & hash chain (and 404 on unknown)
+        cert_id = cert_data["bundle"]["certification_id"]
+        r_bundle = client.get(
+            f"/api/v1/studio/l4-certification/bundles/{cert_id}",
+            headers=headers,
+        )
+        assert r_bundle.status_code == 200
+        assert r_bundle.json()["signature_verified"] is True
+        assert r_bundle.json()["hash_chain_verified"] is True
+        assert (
+            client.get(
+                "/api/v1/studio/l4-certification/bundles/missing-cert-id",
+                headers=headers,
+            ).status_code
+            == 404
+        )
+
+        # 7c. configured_projects() allowlist enforcement (403 on disallowed project_id)
+        monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-allowed")
+        assert (
+            client.get(
+                "/api/v1/studio/l4-certification/surface-contracts?project_id=proj-denied",
+                headers=headers,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.get(
+                "/api/v1/studio/l4-certification/surface-contracts?project_id=proj-allowed",
+                headers=headers,
+            ).status_code
+            == 200
+        )
+        monkeypatch.delenv("NEXUS_STUDIO_PROJECT_IDS", raising=False)
 
         # 8. GET /surface-contracts shows updated L4 promotion!
         r_contracts = client.get(
@@ -458,14 +603,28 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         assert r_contracts.json()["total_runtime_operations"] >= 94
         assert r_contracts.json()["maturity_tier_summary"]["L4_CANARY_REPLAY_CERTIFIED"] >= 1
 
-        # 9. POST /replay-verify
+        # 9. POST /replay-verify (valid Pydantic payload -> PROVEN_DETERMINISTIC; missing required
+        # -> EXECUTION_FAILURE)
         r_replay = client.post(
+            "/api/v1/studio/l4-certification/replay-verify",
+            headers=headers,
+            json={
+                "operation_id": "color.adjust_exposure",
+                "operation_payload": {"clip_asset_id": "asset-1"},
+                "trial_count": 3,
+            },
+        )
+        assert r_replay.status_code == 200
+        assert r_replay.json()["verdict"] == "PROVEN_DETERMINISTIC"
+        assert r_replay.json()["real_runtime_handler_invoked"] is True
+
+        r_replay_missing = client.post(
             "/api/v1/studio/l4-certification/replay-verify",
             headers=headers,
             json={"operation_id": "color.adjust_exposure", "trial_count": 3},
         )
-        assert r_replay.status_code == 200
-        assert r_replay.json()["verdict"] == "PROVEN_DETERMINISTIC"
+        assert r_replay_missing.status_code == 200
+        assert r_replay_missing.json()["verdict"] == "EXECUTION_FAILURE"
 
         # 10. POST /canary-evaluate
         r_canary = client.post(
@@ -880,7 +1039,15 @@ def test_trim_and_api_validation_error_branches(
         with pytest.raises(EditorialTrimError):
             solve_three_point_and_four_point_edit(**bad_3pt)
 
-    # Temp fallback ledger (when ENV_L4_CERT_LEDGER_DB is unset)
+    # Temp fallback ledger (when ENV_L4_CERT_LEDGER_DB is unset):
+    # "studio-default-certifier" is NEVER auto-seeded and must fail closed with 403!
+    from nexus_ai_agent.api.studio_l4_certification_api import (
+        derive_studio_caller_id,
+        reset_ledger_cache,
+        resolve_telemetry_secret,
+        sign_certification_telemetry_payload,
+    )
+
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
     get_settings.cache_clear()
     monkeypatch.delenv(ENV_L4_CERT_LEDGER_DB, raising=False)
@@ -902,13 +1069,24 @@ def test_trim_and_api_validation_error_branches(
                 "canary_latencies_ms": [10.0],
             },
         ).status_code
-        == 400
-    )  # missing required fields triggers InvalidCertificationRequestError -> 400!
+        == 403
+    )
 
-    # Standalone router mount + env-backed ledger fallback + 400 parser error branches
+    # Standalone router mount + env-backed persistent ledger + restart recovery + 400 guards
+    reset_ledger_cache()
+    env_db = tmp_path / "env_ledger.sqlite3"
+    caller_principal = derive_studio_caller_id("wave8-secret-token")
+    with L4CertificationLedgerStore(env_db) as seed_store:
+        seed_store.upsert_actor(
+            caller_principal, role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE
+        )
+        seed_store.upsert_actor("env-approver", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        seed_store.record_approval("media.play", {}, "env-approver")
+        env_telem_sec = resolve_telemetry_secret(seed_store)
+
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
     get_settings.cache_clear()
-    monkeypatch.setenv(ENV_L4_CERT_LEDGER_DB, str(tmp_path / "env_ledger.sqlite3"))
+    monkeypatch.setenv(ENV_L4_CERT_LEDGER_DB, str(env_db))
     standalone_app = FastAPI()
     install_l4_certification_routes(standalone_app)
     client = TestClient(standalone_app)
@@ -920,22 +1098,53 @@ def test_trim_and_api_validation_error_branches(
         == 200
     )
 
-    # Env-backed ledger certifies default certifier and rejects default viewer
+    # Unprovisioned "studio-default-certifier" is rejected with 403 even on env ledger
+    assert (
+        client.post(
+            "/api/v1/studio/l4-certification/certify-operation",
+            headers=headers,
+            json={
+                "actor_id": "studio-default-certifier",
+                "operation_id": "media.play",
+                "canary_observations": 600,
+                "canary_failures": 0,
+                "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
+                "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
+            },
+        ).status_code
+        == 403
+    )
+
+    # Provisioned server-derived caller principal certifies media.play cleanly (200)
+    env_cert_payload: dict[str, object] = {
+        "operation_id": "media.play",
+        "canary_observations": 600,
+        "canary_failures": 0,
+        "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
+        "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
+    }
+    env_telem_sig = sign_certification_telemetry_payload(env_cert_payload, secret=env_telem_sec)
     r_env_cert = client.post(
         "/api/v1/studio/l4-certification/certify-operation",
-        headers=headers,
-        json={
-            "actor_id": "studio-default-certifier",
-            "operation_id": "media.play",
-            "canary_observations": 600,
-            "canary_failures": 0,
-            "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
-            "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
-        },
+        headers={**headers, "x-nexus-telemetry-signature": env_telem_sig},
+        json=env_cert_payload,
     )
     assert r_env_cert.status_code == 200
+    assert r_env_cert.json()["bundle"]["certified"] is True
 
-    # Exercise API 400 validation guards across all endpoints
+    # Simulate process restart: clear ledger cache and verify fresh app reconstructs L4 state!
+    reset_ledger_cache()
+    restarted_app = FastAPI()
+    install_l4_certification_routes(restarted_app)
+    restarted_client = TestClient(restarted_app)
+    r_restarted_contracts = restarted_client.get(
+        "/api/v1/studio/l4-certification/surface-contracts",
+        headers=headers,
+    )
+    assert r_restarted_contracts.status_code == 200
+    assert "media.play" in r_restarted_contracts.json()["certified_l4_operations"]
+
+    # Exercise API 400 validation guards across all endpoints (including 10**400 OverflowError!)
     for url, bad_body in (
         ("/replay-verify", {"operation_id": "", "trial_count": 3}),
         ("/replay-verify", {"operation_id": "media.play", "trial_count": 0}),
@@ -954,6 +1163,16 @@ def test_trim_and_api_validation_error_branches(
         (
             "/canary-evaluate",
             {"operation_id": "media.play", "canary_observations": 5, "canary_failures": 6},
+        ),
+        (
+            "/canary-evaluate",
+            {
+                "operation_id": "media.play",
+                "canary_observations": 10,
+                "canary_failures": 0,
+                "baseline_latencies_ms": [10**400],
+                "canary_latencies_ms": [1.0],
+            },
         ),
         (
             "/canary-evaluate",
@@ -1000,7 +1219,7 @@ def test_trim_and_api_validation_error_branches(
         (
             "/certify-operation",
             {
-                "actor_id": "studio-default-certifier",
+                "actor_id": caller_principal,
                 "operation_id": "media.play",
                 "trial_count": 99,
                 "canary_observations": 10,
@@ -1012,7 +1231,7 @@ def test_trim_and_api_validation_error_branches(
         (
             "/certify-operation",
             {
-                "actor_id": "studio-default-certifier",
+                "actor_id": caller_principal,
                 "operation_id": "media.play",
                 "canary_observations": 10,
                 "canary_failures": 12,
@@ -1023,7 +1242,7 @@ def test_trim_and_api_validation_error_branches(
         (
             "/certify-operation",
             {
-                "actor_id": "studio-default-certifier",
+                "actor_id": caller_principal,
                 "operation_id": "media.play",
                 "canary_observations": 10,
                 "canary_failures": 0,
@@ -1035,7 +1254,7 @@ def test_trim_and_api_validation_error_branches(
         (
             "/certify-operation",
             {
-                "actor_id": "studio-default-certifier",
+                "actor_id": caller_principal,
                 "operation_id": "media.play",
                 "canary_observations": 10,
                 "canary_failures": 0,
@@ -1047,7 +1266,7 @@ def test_trim_and_api_validation_error_branches(
         (
             "/certify-operation",
             {
-                "actor_id": "studio-default-certifier",
+                "actor_id": caller_principal,
                 "operation_id": "media.play",
                 "canary_observations": 10,
                 "canary_failures": 0,
@@ -1259,9 +1478,22 @@ def test_studio_l4_certification_api_recovers_from_prepopulated_unset_settings_c
         assert r_503.status_code == 503
 
         # Now configure NEXUS_DASHBOARD_TOKEN and clear @lru_cache in the same process
+        from nexus_ai_agent.api.studio_l4_certification_api import (
+            derive_studio_caller_id,
+            issue_actor_binding_signature,
+            resolve_actor_binding_secret,
+        )
+
         monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
         get_settings.cache_clear()
         headers = {"Authorization": "Bearer wave8-secret-token"}
+        caller_id = derive_studio_caller_id("wave8-secret-token")
+        alice_sig = issue_actor_binding_signature(
+            caller_id,
+            "cert-alice",
+            "CERTIFIER",
+            secret=resolve_actor_binding_secret(ledger),
+        )
 
         assert client.get("/api/v1/studio/l4-certification/surface-contracts").status_code == 401
         assert (
@@ -1290,7 +1522,7 @@ def test_studio_l4_certification_api_recovers_from_prepopulated_unset_settings_c
         assert (
             client.post(
                 "/api/v1/studio/l4-certification/certify-operation",
-                headers=headers,
+                headers={**headers, "x-nexus-actor-signature": alice_sig},
                 json={"actor_id": "cert-alice"},
             ).status_code
             == 400
@@ -1304,3 +1536,132 @@ def test_studio_l4_certification_api_recovers_from_prepopulated_unset_settings_c
         )
     finally:
         ledger.close()
+
+
+def test_jl_split_cross_correlation_power_law_in_phase_uncorrelated_and_antiphase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wave 5.3 / 6.7: Verify P_mix(theta, rho) across rho in {+1.0, 0.0, -1.0} & Pearson r."""
+    import math
+
+    from nexus_ai_agent.creative.editorial_interval_algebra.nonlinear_trim_calculus import (
+        compute_crossfade_mixed_power,
+        estimate_pearson_correlation,
+    )
+
+    c1, c2, _ = _make_three_contiguous_clips()
+
+    # Exact midpoint theta = pi/4 with P_L = P_R = 1.0:
+    # rho = +1.0 -> 2.0 (+3 dB), rho = 0.0 -> 1.0 (energy conserved), rho = -1.0 -> 0.0 (null)
+    assert compute_crossfade_mixed_power(math.pi / 4.0, 1.0, 1.0, 1.0) == pytest.approx(2.0)
+    assert compute_crossfade_mixed_power(math.pi / 4.0, 1.0, 1.0, 0.0) == pytest.approx(1.0)
+    assert compute_crossfade_mixed_power(math.pi / 4.0, 1.0, 1.0, -1.0) == pytest.approx(0.0)
+
+    with pytest.raises((EditorialTrimError, ValueError)):
+        compute_crossfade_mixed_power(math.pi / 4.0, 1.0, 1.0, 1.5)
+    with pytest.raises((EditorialTrimError, ValueError)):
+        compute_crossfade_mixed_power(math.pi / 4.0, -1.0, 1.0, 0.0)
+
+    # Uncorrelated default (rho = 0.0): energy_conserved is True, statistical_independence_assumed
+    # is True
+    res_uncorr = apply_jl_split_edit(
+        left_clip=c1,
+        right_clip=c2,
+        audio_cut_offset=make_rational_time(-12, FPS_24),
+        crossfade_duration=make_rational_time(12, FPS_24),
+        left_rms_samples=[1.0, 1.0, 1.0],
+        right_rms_samples=[1.0, 1.0, 1.0],
+    )
+    assert res_uncorr.gain_power_normalized is True
+    assert res_uncorr.statistical_independence_assumed is True
+    assert res_uncorr.correlation_coefficient == pytest.approx(0.0)
+    assert res_uncorr.mixed_signal_power == pytest.approx(1.0)
+    assert res_uncorr.energy_conserved is True
+
+    # Identical in-phase rho = +1.0 over 3-point [0, pi/4, pi/2] -> (1 + 2 + 1)/3 == 4/3,
+    # energy_conserved is False!
+    res_in_phase = apply_jl_split_edit(
+        left_clip=c1,
+        right_clip=c2,
+        audio_cut_offset=make_rational_time(-12, FPS_24),
+        crossfade_duration=make_rational_time(12, FPS_24),
+        left_rms_samples=[1.0, 1.0, 1.0],
+        right_rms_samples=[1.0, 1.0, 1.0],
+        correlation_coefficient=1.0,
+    )
+    assert res_in_phase.gain_power_normalized is True
+    assert res_in_phase.statistical_independence_assumed is False
+    assert res_in_phase.correlation_coefficient == pytest.approx(1.0)
+    assert res_in_phase.mixed_signal_power == pytest.approx(4.0 / 3.0)
+    assert res_in_phase.energy_conserved is False
+
+    # Phase-inverted rho = -1.0 over 3-point [0, pi/4, pi/2] -> (1 + 0 + 1)/3 == 2/3,
+    # energy_conserved is False!
+    res_anti = apply_jl_split_edit(
+        left_clip=c1,
+        right_clip=c2,
+        audio_cut_offset=make_rational_time(12, FPS_24),
+        crossfade_duration=make_rational_time(12, FPS_24),
+        left_rms_samples=[1.0, 1.0, 1.0],
+        right_rms_samples=[1.0, 1.0, 1.0],
+        correlation_coefficient=-1.0,
+    )
+    assert res_anti.gain_power_normalized is True
+    assert res_anti.statistical_independence_assumed is False
+    assert res_anti.correlation_coefficient == pytest.approx(-1.0)
+    assert res_anti.mixed_signal_power == pytest.approx(2.0 / 3.0)
+    assert res_anti.energy_conserved is False
+
+    # Empirical Pearson correlation from waveform samples (in-phase, anti-phase, constant)
+    assert estimate_pearson_correlation(
+        [1.0, -1.0, 1.0, -1.0], [1.0, -1.0, 1.0, -1.0]
+    ) == pytest.approx(1.0)
+    assert estimate_pearson_correlation(
+        [1.0, -1.0, 1.0, -1.0], [-1.0, 1.0, -1.0, 1.0]
+    ) == pytest.approx(-1.0)
+    assert estimate_pearson_correlation([0.5, 0.5, 0.5], [0.5, 0.5, 0.5]) == pytest.approx(0.0)
+    with pytest.raises((EditorialTrimError, ValueError)):
+        estimate_pearson_correlation([1.0], [1.0])
+    with pytest.raises((EditorialTrimError, ValueError)):
+        estimate_pearson_correlation([1.0, 2.0], [1.0])
+
+    # Waveform-estimated rho via Studio /editorial/trim HTTP API
+    monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "wave8-secret-token")
+    get_settings.cache_clear()
+    app = FastAPI()
+    install_studio_web(app)
+    client = TestClient(app)
+    r_jl_api = client.post(
+        "/api/v1/studio/l4-certification/editorial/trim",
+        headers={"Authorization": "Bearer wave8-secret-token"},
+        json={
+            "operator": "jl_split",
+            "left_clip": {
+                "clip_id": "c1",
+                "timeline_in": "0/24",
+                "timeline_out": "100/24",
+                "source_in": "50/24",
+                "source_out": "150/24",
+                "source_max_bound": "300/24",
+            },
+            "right_clip": {
+                "clip_id": "c2",
+                "timeline_in": "100/24",
+                "timeline_out": "200/24",
+                "source_in": "50/24",
+                "source_out": "150/24",
+                "source_max_bound": "300/24",
+            },
+            "audio_cut_offset": "-12/24",
+            "crossfade_duration": "12/24",
+            "left_rms_samples": [1.0, 1.0, 1.0],
+            "right_rms_samples": [1.0, 1.0, 1.0],
+            "left_samples": [1.0, -1.0, 1.0, -1.0],
+            "right_samples": [1.0, -1.0, 1.0, -1.0],
+        },
+    )
+    assert r_jl_api.status_code == 200
+    cf_json = r_jl_api.json()
+    assert cf_json["correlation_coefficient"] == pytest.approx(1.0)
+    assert cf_json["mixed_signal_power"] == pytest.approx(4.0 / 3.0)
+    assert cf_json["energy_conserved"] is False

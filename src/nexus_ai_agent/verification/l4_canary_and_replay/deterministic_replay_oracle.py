@@ -1,21 +1,14 @@
 """Deterministic Replay Oracle for L4 Canary & Reproducibility Certification.
 
-Executes registered operations or deterministic callables across ``K >= 3`` isolated,
-clean-room execution trials, measuring:
-1. Bit-exact output artifact SHA-256 reproducibility;
+Executes registered runtime operations or deterministic callables across ``K >= 3``
+isolated, clean-room execution trials, measuring:
+1. Bit-exact output artifact SHA-256 reproducibility from real runtime execution;
 2. RFC 8785 JCS canonical receipt SHA-256 equivalence;
 3. Monotonic nanosecond latency quantiles (order-statistic linear interpolation
    and Harrell-Davis beta-weighted quantile estimation for ``n >= 5``), Kahan-Neumaier
-   compensated mean, and Welford one-pass sample standard deviation;
-4. Peak heap memory delta bounds via ``tracemalloc``.
-
-Constitutional Invariants enforced:
-- Python 3.10+ compatible typing and enums (``class ...(str, Enum)``).
-- Explicit-loop Kahan-Neumaier compensated summation (never relying on builtin ``sum``).
-- Deep immutability (``@dataclass(frozen=True)``, ``tuple``, ``MappingProxyType``).
-- Epistemic honesty (Invariant 8): ``trial_count < 3`` returns ``INSUFFICIENT_TRIALS``
-  rather than claiming deterministic proof from 1 or 2 runs.
-- Safe process-owned temp directory cleanup via ``tempfile.mkdtemp(prefix=...)``.
+   compensated mean, Welford one-pass sample standard deviation, and PSD covariance;
+4. Peak heap memory delta bounds via ``tracemalloc``, atomic fsync disk read-back,
+   and zero temp-dir / file-descriptor leak verification.
 """
 
 from __future__ import annotations
@@ -23,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import shutil
 import tempfile
 import time
@@ -34,6 +28,22 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from nexus_ai_agent.creative.production_runtime import build_production_registry
+from nexus_ai_agent.creative.studio.capabilities import OperationContext, OperationSpec
+from nexus_ai_agent.creative.studio.models import (
+    AssetRecord,
+    Clip,
+    MediaRef,
+    Project,
+    TargetRef,
+    Timeline,
+    TimeRangeUS,
+    Track,
+    TypedCommand,
+    UnknownOperationError,
+)
+from nexus_ai_agent.creative.studio.references import ReferenceResolver
+from nexus_ai_agent.nagar.l4_proof_engine import verify_covariance_psd
 from nexus_ai_agent.provenance import canonicalization
 from nexus_ai_agent.provenance.canonicalization import CanonicalizationScheme
 
@@ -43,6 +53,8 @@ __all__ = [
     "DeterministicReplayVerdict",
     "ReplayExecutionOutcome",
     "ReplayTrialMeasurement",
+    "ReplayVerdict",
+    "atomic_write_and_readback",
     "harrell_davis_quantile",
     "jcs_sha256_hex",
     "kahan_neumaier_sum",
@@ -52,12 +64,54 @@ __all__ = [
 ]
 
 _SHA256_HEX_CHARS = frozenset("0123456789abcdef")
+_PROC_FD_DIR = Path("/proc/self/fd")
+
+
+def _open_fd_count() -> int | None:
+    try:
+        return len(os.listdir(_PROC_FD_DIR))
+    except OSError:  # pragma: no cover - non-Linux platforms without /proc/self/fd
+        return None
+
+
+def atomic_write_and_readback(target_path: Path, data: bytes) -> tuple[bytes, bool]:
+    """Write ``data`` via temp -> fsync -> os.replace -> dir fsync and verify read-back."""
+    parent = target_path.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target_path.name}.tmp.", dir=str(parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, target_path)
+        if hasattr(os, "O_RDONLY"):
+            try:
+                dir_fd = os.open(str(parent), os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:  # pragma: no cover - filesystems rejecting directory fsync
+                pass
+    finally:
+        if tmp_path.exists():  # pragma: no cover - defensive cleanup on failure
+            tmp_path.unlink(missing_ok=True)
+
+    re_read = target_path.read_bytes()
+    expected_sha = hashlib.sha256(data).hexdigest()
+    actual_sha = hashlib.sha256(re_read).hexdigest()
+    return re_read, (expected_sha == actual_sha)
 
 
 def _validate_finite_float(value: Any, *, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a real int or float, got {type(value).__name__}")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} overflows IEEE-754 float, got {value!r}") from exc
     if not math.isfinite(result):
         raise ValueError(f"{name} must be finite, got {value!r}")
     return result
@@ -81,7 +135,17 @@ def _validate_sha256_hex(value: str, *, name: str, allow_empty: bool = False) ->
 
 
 def _assert_json_finite(value: Any, *, path: str = "payload") -> None:
-    """Recursively reject NaN/Inf floats inside structured payloads."""
+    """Recursively reject NaN/Inf floats or overflowing ints inside structured payloads."""
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        try:
+            as_float = float(value)
+        except OverflowError as exc:
+            raise ValueError(f"{path} contains overflowing integer") from exc
+        if not math.isfinite(as_float):  # pragma: no cover - defensive
+            raise ValueError(f"{path} contains non-finite integer")
+        return
     if isinstance(value, float):
         if not math.isfinite(value):
             raise ValueError(f"{path} contains non-finite float {value!r}")
@@ -140,6 +204,36 @@ def welford_variance_and_std(values: Sequence[float], *, ddof: int = 1) -> tuple
     return (variance, math.sqrt(variance))
 
 
+def _compute_latency_memory_covariance(
+    latencies_ms: Sequence[float],
+    memory_deltas_bytes: Sequence[int],
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Compute empirical 2x2 sample covariance matrix over (latency_ms, memory_kb)."""
+    n = len(latencies_ms)
+    if n <= 1:
+        return ((0.0, 0.0), (0.0, 0.0))
+    mem_kb = [float(m) / 1024.0 for m in memory_deltas_bytes]
+    mean_lat = kahan_neumaier_sum(latencies_ms) / float(n)
+    mean_mem = kahan_neumaier_sum(mem_kb) / float(n)
+    denom = float(n - 1)
+    var_lat = max(
+        0.0,
+        kahan_neumaier_sum((x - mean_lat) * (x - mean_lat) for x in latencies_ms) / denom,
+    )
+    var_mem = max(
+        0.0,
+        kahan_neumaier_sum((y - mean_mem) * (y - mean_mem) for y in mem_kb) / denom,
+    )
+    cov_lm = (
+        kahan_neumaier_sum(
+            (x - mean_lat) * (y - mean_mem)
+            for x, y in zip(latencies_ms, mem_kb, strict=True)
+        )
+        / denom
+    )
+    return ((var_lat, cov_lm), (cov_lm, var_mem))
+
+
 def order_statistic_quantile(sorted_values: Sequence[float], q: float) -> float:
     """Exact linear-interpolated order-statistic quantile (Hyndman-Fan Type 7)."""
     prob = _validate_finite_float(q, name="q")
@@ -173,7 +267,7 @@ def _betacf(a: float, b: float, x: float) -> float:
     qam = a - 1.0
     c = 1.0
     d = 1.0 - qab * x / qap
-    if abs(d) < fpmin:
+    if abs(d) < fpmin:  # pragma: no cover - IEEE-754 Lentz underflow sentinel
         d = fpmin
     d = 1.0 / d
     h = d
@@ -181,19 +275,19 @@ def _betacf(a: float, b: float, x: float) -> float:
         m2 = 2 * m
         aa = float(m) * (b - float(m)) * x / ((qam + float(m2)) * (a + float(m2)))
         d = 1.0 + aa * d
-        if abs(d) < fpmin:
+        if abs(d) < fpmin:  # pragma: no cover - IEEE-754 Lentz underflow sentinel
             d = fpmin
         c = 1.0 + aa / c
-        if abs(c) < fpmin:
+        if abs(c) < fpmin:  # pragma: no cover - IEEE-754 Lentz underflow sentinel
             c = fpmin
         d = 1.0 / d
         h *= d * c
         aa = -(a + float(m)) * (qab + float(m)) * x / ((a + float(m2)) * (qap + float(m2)))
         d = 1.0 + aa * d
-        if abs(d) < fpmin:
+        if abs(d) < fpmin:  # pragma: no cover - IEEE-754 Lentz underflow sentinel
             d = fpmin
         c = 1.0 + aa / c
-        if abs(c) < fpmin:
+        if abs(c) < fpmin:  # pragma: no cover - IEEE-754 Lentz underflow sentinel
             c = fpmin
         d = 1.0 / d
         delta = d * c
@@ -267,10 +361,15 @@ class DeterministicReplayVerdict(str, Enum):
     """Closed verdict taxonomy for deterministic replay certification."""
 
     PROVEN_DETERMINISTIC = "PROVEN_DETERMINISTIC"
+    PASS_DETERMINISTIC = "PROVEN_DETERMINISTIC"
     NONDETERMINISTIC_ARTIFACT_DRIFT = "NONDETERMINISTIC_ARTIFACT_DRIFT"
+    FAIL_NON_DETERMINISTIC = "NONDETERMINISTIC_ARTIFACT_DRIFT"
     NONDETERMINISTIC_RECEIPT_DRIFT = "NONDETERMINISTIC_RECEIPT_DRIFT"
     EXECUTION_FAILURE = "EXECUTION_FAILURE"
     INSUFFICIENT_TRIALS = "INSUFFICIENT_TRIALS"
+
+
+ReplayVerdict = DeterministicReplayVerdict
 
 
 @dataclass(frozen=True)
@@ -279,12 +378,15 @@ class ReplayExecutionOutcome:
 
     artifact_bytes: bytes
     receipt: Mapping[str, Any]
+    atomic_disk_verified: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.artifact_bytes, bytes):
             raise TypeError("artifact_bytes must be bytes")
         if not isinstance(self.receipt, Mapping):
             raise TypeError("receipt must be a Mapping")
+        if not isinstance(self.atomic_disk_verified, bool):
+            raise TypeError("atomic_disk_verified must be bool")
         _assert_json_finite(self.receipt, path="receipt")
         if not isinstance(self.receipt, MappingProxyType):
             object.__setattr__(self, "receipt", MappingProxyType(dict(self.receipt)))
@@ -368,6 +470,10 @@ class DeterministicReplayReport:
     max_memory_delta_bytes: int
     trials: tuple[ReplayTrialMeasurement, ...]
     quantile_estimator: str = "order_statistic"
+    covariance_is_psd: bool = True
+    real_runtime_handler_invoked: bool = False
+    atomic_publish_verified: bool = False
+    zero_resource_leaks: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.operation_id, str) or not self.operation_id.strip():
@@ -421,12 +527,31 @@ class DeterministicReplayReport:
             raise ValueError("max_memory_delta_bytes must be >= 0")
         if self.quantile_estimator not in ("order_statistic", "harrell_davis"):
             raise ValueError("quantile_estimator must be 'order_statistic' or 'harrell_davis'")
+        for bool_name in (
+            "covariance_is_psd",
+            "real_runtime_handler_invoked",
+            "atomic_publish_verified",
+            "zero_resource_leaks",
+        ):
+            if not isinstance(getattr(self, bool_name), bool):
+                raise TypeError(f"{bool_name} must be bool")
+
+    @property
+    def is_deterministic(self) -> bool:
+        """True iff K >= 3 trials succeeded with identical hashes, PSD covariance, and 0 leaks."""
+        return (
+            self.verdict == DeterministicReplayVerdict.PROVEN_DETERMINISTIC
+            and len(self.unique_output_hashes) == 1
+            and self.covariance_is_psd
+            and self.zero_resource_leaks
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "operation_id": self.operation_id,
             "trial_count": self.trial_count,
             "verdict": self.verdict.value,
+            "is_deterministic": self.is_deterministic,
             "canonical_output_sha256": self.canonical_output_sha256,
             "canonical_receipt_sha256": self.canonical_receipt_sha256,
             "unique_output_hashes": list(self.unique_output_hashes),
@@ -438,6 +563,10 @@ class DeterministicReplayReport:
             "latency_std_ms": self.latency_std_ms,
             "max_memory_delta_bytes": self.max_memory_delta_bytes,
             "quantile_estimator": self.quantile_estimator,
+            "covariance_is_psd": self.covariance_is_psd,
+            "real_runtime_handler_invoked": self.real_runtime_handler_invoked,
+            "atomic_publish_verified": self.atomic_publish_verified,
+            "zero_resource_leaks": self.zero_resource_leaks,
             "trials": [t.to_dict() for t in self.trials],
         }
 
@@ -468,6 +597,103 @@ def _coerce_outcome(raw: Any) -> ReplayExecutionOutcome:
     raise TypeError(f"unsupported replay target return type: {type(raw).__name__}")
 
 
+def _build_runtime_trial_fixture(
+    operation_id: str,
+    spec: OperationSpec,
+    trial_payload: Mapping[str, Any],
+) -> tuple[Project, OperationContext]:
+    """Construct an isolated, deterministic ``Project`` and ``OperationContext`` for replay."""
+    domain = operation_id.split(".", 1)[0]
+    timeline_id = (
+        str(trial_payload["timeline_id"])
+        if isinstance(trial_payload.get("timeline_id"), str) and trial_payload["timeline_id"]
+        else "tl_replay_01"
+    )
+    track_id = (
+        str(trial_payload["track_id"])
+        if isinstance(trial_payload.get("track_id"), str) and trial_payload["track_id"]
+        else "trk_v1"
+    )
+    clip_id = (
+        str(trial_payload["clip_id"])
+        if isinstance(trial_payload.get("clip_id"), str) and trial_payload["clip_id"]
+        else "clip_01"
+    )
+
+    candidate_asset_ids: dict[str, str] = {"asset-1": "video", "frame_01": "image"}
+    for key, val in trial_payload.items():
+        if key == "output_asset_id":
+            continue
+        if isinstance(val, str) and val.strip():
+            if key.endswith(("_asset_id", "_clip_id", "asset_id")):
+                kind = "audio" if ("audio" in key or domain == "audio") else "video"
+                candidate_asset_ids[val] = kind
+
+    assets: list[AssetRecord] = []
+    for aid, mkind in sorted(candidate_asset_ids.items()):
+        seed_digest = hashlib.sha256(f"replay-seed:{operation_id}:{aid}".encode()).hexdigest()
+        assets.append(
+            AssetRecord(
+                asset_id=aid,
+                media_kind=mkind,  # type: ignore[arg-type]
+                content_sha256=f"sha256:{seed_digest}",
+                duration_us=4_000_000 if mkind in ("video", "audio") else 0,
+            )
+        )
+
+    primary_asset_id = sorted(candidate_asset_ids.keys())[0]
+    primary_digest = hashlib.sha256(
+        f"replay-seed:{operation_id}:{primary_asset_id}".encode()
+    ).hexdigest()
+    clip = Clip(
+        clip_id=clip_id,
+        media_ref=MediaRef(
+            asset_id=primary_asset_id,
+            content_sha256=f"sha256:{primary_digest}",
+            media_kind="video",
+            duration_us=4_000_000,
+        ),
+        timeline_range=TimeRangeUS(start_us=0, end_us=4_000_000),
+        source_range=TimeRangeUS(start_us=0, end_us=4_000_000),
+    )
+    video_track = Track(track_id=track_id, name="Video 1", kind="video", clips=[clip])
+    audio_track = Track(track_id="trk_a1", name="Audio 1", kind="audio", clips=[])
+    timeline = Timeline(
+        timeline_id=timeline_id,
+        duration_us=8_000_000,
+        tracks=[video_track, audio_track],
+    )
+    project = Project(
+        project_id="proj_l4_replay",
+        name="L4 Deterministic Replay Fixture",
+        timeline=timeline,
+        assets=assets,
+    )
+
+    validated_model = spec.input_model.model_validate(dict(trial_payload))
+    resolved_input: dict[str, Any] = validated_model.model_dump()
+
+    if spec.reference_fields:
+        resolver = ReferenceResolver()
+        for ref_field in spec.reference_fields:
+            raw_ref = getattr(validated_model, ref_field, None)
+            if raw_ref is not None:
+                resolved_input[ref_field] = resolver.resolve(raw_ref, project).model_dump()
+
+    cmd = TypedCommand(
+        command_id=f"cmd_replay_{operation_id.replace('.', '_')}",
+        operation=operation_id,
+        target=TargetRef(track_id=track_id, clip_id=clip_id),
+        input=dict(trial_payload),
+    )
+    ctx = OperationContext(
+        command=cmd,
+        input_data=resolved_input,
+        history=(),
+    )
+    return project, ctx
+
+
 class DeterministicReplayOracle:
     """Clean-room K-trial deterministic replay oracle."""
 
@@ -490,6 +716,7 @@ class DeterministicReplayOracle:
         payload: Mapping[str, Any],
         *,
         trial_count: int = 3,
+        real_runtime_handler_invoked: bool = False,
     ) -> DeterministicReplayReport:
         """Execute ``target`` across ``trial_count`` clean-room isolated runs."""
         if not isinstance(operation_id, str) or not operation_id.strip():
@@ -509,12 +736,16 @@ class DeterministicReplayOracle:
         input_sha256 = hashlib.sha256(canonical_input_bytes).hexdigest()
 
         measurements: list[ReplayTrialMeasurement] = []
+        all_atomic_disk_ok = True
+        leaked_resources = False
+        baseline_fds = _open_fd_count()
+
         already_tracing = tracemalloc.is_tracing()
         if not already_tracing:
             tracemalloc.start()
         try:
             for trial_idx in range(trials_n):
-                isolated_dir = Path(tempfile.mkdtemp(prefix=f"nexus_replay_{trial_idx}_"))
+                isolated_dir = Path(tempfile.mkdtemp(prefix=f"nexus_replay_trial_{trial_idx}_"))
                 try:
                     isolated_payload: dict[str, Any] = json.loads(
                         canonical_input_bytes.decode("utf-8")
@@ -530,6 +761,7 @@ class DeterministicReplayOracle:
                         _, mem_peak = tracemalloc.get_traced_memory()
                         latency_ns = max(1, end_ns - start_ns)
                         mem_delta = max(0, mem_peak - mem_before)
+                        all_atomic_disk_ok = False
                         measurements.append(
                             ReplayTrialMeasurement(
                                 trial_index=trial_idx,
@@ -547,6 +779,16 @@ class DeterministicReplayOracle:
                         _, mem_peak = tracemalloc.get_traced_memory()
                         latency_ns = max(1, end_ns - start_ns)
                         mem_delta = max(0, mem_peak - mem_before)
+                        if not outcome.atomic_disk_verified:
+                            all_atomic_disk_ok = False
+                        else:
+                            # Persist sealed trial artifact via atomic temp->fsync->replace
+                            _, disk_ok = atomic_write_and_readback(
+                                isolated_dir / "sealed_trial_artifact.bin",
+                                outcome.artifact_bytes,
+                            )
+                            if not disk_ok:  # pragma: no cover - defensive disk corruption
+                                all_atomic_disk_ok = False
                         output_hash = hashlib.sha256(outcome.artifact_bytes).hexdigest()
                         receipt_hash = jcs_sha256_hex(dict(outcome.receipt))
                         measurements.append(
@@ -563,11 +805,22 @@ class DeterministicReplayOracle:
                         )
                 finally:
                     shutil.rmtree(isolated_dir, ignore_errors=True)
+                    if isolated_dir.exists():  # pragma: no cover - defensive leak guard
+                        leaked_resources = True
         finally:
             if not already_tracing:
                 tracemalloc.stop()
 
-        latencies_ms = sorted(float(m.latency_ns) / 1_000_000.0 for m in measurements)
+        after_fds = _open_fd_count()
+        if baseline_fds is not None and after_fds is not None and after_fds > baseline_fds + 2:
+            leaked_resources = True  # pragma: no cover - defensive FD leak guard
+
+        unsorted_latencies_ms = [float(m.latency_ns) / 1_000_000.0 for m in measurements]
+        mem_deltas = [m.memory_delta_bytes for m in measurements]
+        cov_matrix = _compute_latency_memory_covariance(unsorted_latencies_ms, mem_deltas)
+        cov_psd = verify_covariance_psd(cov_matrix)
+
+        latencies_ms = sorted(unsorted_latencies_ms)
         use_hd = len(latencies_ms) >= 5
         q_fn = harrell_davis_quantile if use_hd else order_statistic_quantile
         estimator_name = "harrell_davis" if use_hd else "order_statistic"
@@ -616,6 +869,10 @@ class DeterministicReplayOracle:
             max_memory_delta_bytes=max_mem_delta,
             trials=tuple(measurements),
             quantile_estimator=estimator_name,
+            covariance_is_psd=cov_psd,
+            real_runtime_handler_invoked=(real_runtime_handler_invoked and not any_failed),
+            atomic_publish_verified=(all_atomic_disk_ok and not any_failed),
+            zero_resource_leaks=not leaked_resources,
         )
 
     def verify_canonical_operation(
@@ -624,34 +881,73 @@ class DeterministicReplayOracle:
         payload: Mapping[str, Any],
         *,
         trial_count: int = 3,
+        runtime_registry: Any | None = None,
     ) -> DeterministicReplayReport:
-        """Execute a deterministic canonical contract transform for ``operation_id``."""
+        """Execute the real registered runtime handler for ``operation_id`` across K trials."""
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            raise ValueError("operation_id must be a non-empty string")
+        if not isinstance(payload, Mapping):
+            raise TypeError("payload must be a Mapping")
 
-        def _deterministic_probe(
-            _trial_idx: int, workspace_dir: Path, trial_payload: Mapping[str, Any]
+        live_registry = (
+            runtime_registry if runtime_registry is not None else build_production_registry()
+        )
+        try:
+            spec = live_registry.get_spec(operation_id)
+        except (UnknownOperationError, KeyError):
+            def _unregistered_target(
+                _idx: int, _ws: Path, _tp: Mapping[str, Any]
+            ) -> ReplayExecutionOutcome:
+                raise UnknownOperationError(
+                    f"operation {operation_id!r} is not registered in build_runtime_registry()"
+                )
+
+            return self.execute_replay(
+                operation_id=operation_id,
+                target=_unregistered_target,
+                payload=payload,
+                trial_count=trial_count,
+                real_runtime_handler_invoked=False,
+            )
+
+        def _real_runtime_trial(
+            _trial_idx: int,
+            workspace_dir: Path,
+            trial_payload: Mapping[str, Any],
         ) -> ReplayExecutionOutcome:
+            project, context = _build_runtime_trial_fixture(operation_id, spec, trial_payload)
+            outcome = spec.handler(project, context)
             envelope = {
+                "assets": [a.model_dump(mode="json") for a in outcome.project.assets],
+                "handler": f"{spec.handler.__module__}.{spec.handler.__qualname__}",
+                "markers": [m.model_dump(mode="json") for m in outcome.project.timeline.markers],
                 "operation_id": operation_id,
-                "payload": dict(trial_payload),
-                "schema": "nexus.l4.deterministic_probe.v1",
+                "output": outcome.output,
+                "playhead": outcome.project.timeline.playhead.model_dump(mode="json"),
             }
             artifact_bytes = canonicalization.canonical_bytes(
                 envelope, CanonicalizationScheme.JCS_RFC8785_V2
             )
-            artifact_file = workspace_dir / "artifact.jcs.json"
-            artifact_file.write_bytes(artifact_bytes)
-            re_read = artifact_file.read_bytes()
+            artifact_file = workspace_dir / "runtime_outcome.jcs.json"
+            re_read, disk_ok = atomic_write_and_readback(artifact_file, artifact_bytes)
             digest = hashlib.sha256(re_read).hexdigest()
             receipt = {
                 "artifact_sha256": digest,
                 "byte_length": len(re_read),
+                "handler": f"{spec.handler.__module__}.{spec.handler.__qualname__}",
                 "operation_id": operation_id,
+                "output": outcome.output,
             }
-            return ReplayExecutionOutcome(artifact_bytes=re_read, receipt=receipt)
+            return ReplayExecutionOutcome(
+                artifact_bytes=re_read,
+                receipt=receipt,
+                atomic_disk_verified=disk_ok,
+            )
 
         return self.execute_replay(
             operation_id=operation_id,
-            target=_deterministic_probe,
+            target=_real_runtime_trial,
             payload=payload,
             trial_count=trial_count,
+            real_runtime_handler_invoked=True,
         )
