@@ -177,6 +177,63 @@ async def test_download_refuses_private_url_before_temp_file(temp_download_dir: 
     assert not list(temp_download_dir.glob("creative-url-*"))
 
 
+@pytest.mark.parametrize("oversize_mode", ["declared", "streamed"])
+async def test_download_rejects_over_limit_and_cleans_temp_file(
+    temp_download_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    oversize_mode: str,
+) -> None:
+    """Both an oversized Content-Length and an unannounced oversized stream fail closed."""
+    from fastapi import HTTPException
+
+    import nexus_ai_agent.api.app as app_module
+
+    monkeypatch.setattr(socket, "getaddrinfo", _public_getaddrinfo)
+
+    class OversizedChunk(bytes):
+        def __len__(self) -> int:
+            # Represent an oversized chunk without allocating hundreds of MiB.
+            return 512 * 1024 * 1024 + 1
+
+    class FakeResponse:
+        headers = (
+            {"content-length": str(512 * 1024 * 1024 + 1)}
+            if oversize_mode == "declared"
+            else {}
+        )
+
+        async def __aenter__(self) -> FakeResponse:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        async def aiter_bytes(self):
+            yield OversizedChunk(b"x")
+
+    class FakeClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def stream(self, method: str, url: str) -> FakeResponse:
+            return FakeResponse()
+
+    monkeypatch.setattr(app_module.httpx, "AsyncClient", FakeClient)
+    with pytest.raises(HTTPException) as excinfo:
+        await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+    assert excinfo.value.status_code == 413
+    assert not list(temp_download_dir.glob("creative-url-*"))
+
+
 async def test_download_cleans_temp_file_when_connect_is_refused(
     temp_download_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -611,6 +611,8 @@ async def _download_video_to_temp(video_url: str) -> str:
        TCP connection — including every redirect hop — and pins the
        connection to the validated IP (closes the DNS-rebinding TOCTOU
        that a preflight-only check would leave open).
+    3. Downloads are capped at 512 MiB using both Content-Length preflight
+       and a running byte count, so missing or false lengths remain bounded.
     """
     # Sync DNS resolution: keep it off the event loop.
     await asyncio.to_thread(validate_url, video_url)
@@ -627,8 +629,31 @@ async def _download_video_to_temp(video_url: str) -> str:
         ) as client:
             async with client.stream("GET", video_url) as response:
                 response.raise_for_status()
+                max_download_bytes = 512 * 1024 * 1024
+                content_length = response.headers.get("content-length")
+                if content_length is not None:
+                    try:
+                        declared_length = int(content_length)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=502, detail="Invalid video Content-Length"
+                        ) from exc
+                    if declared_length < 0:
+                        raise HTTPException(
+                            status_code=502, detail="Invalid video Content-Length"
+                        )
+                    if declared_length > max_download_bytes:
+                        raise HTTPException(
+                            status_code=413, detail="Video download exceeds the 512 MiB limit"
+                        )
+                downloaded_bytes = 0
                 with Path(temp_path).open("wb") as handle:
                     async for chunk in response.aiter_bytes():
+                        downloaded_bytes += len(chunk)
+                        if downloaded_bytes > max_download_bytes:
+                            raise HTTPException(
+                                status_code=413, detail="Video download exceeds the 512 MiB limit"
+                            )
                         handle.write(chunk)
     except Exception:
         # A refused/blocked/failed download never leaves a partial file.
