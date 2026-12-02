@@ -46,6 +46,7 @@ __all__ = [
     "KernelVerification",
     "canonical_verification_bytes",
     "verify_all_scientific_kernels",
+    "adjoint_reconstruction_verdict",
 ]
 
 KernelFamily = Literal["atlas", "audio_engine", "composition"]
@@ -207,46 +208,98 @@ def _finite(metrics: Mapping[str, float]) -> bool:
 # --------------------------------------------------------------------------- #
 
 
+#: Adjoint-kernel verdict thresholds.  Each states a property of the experiment,
+#: never the outcome that was observed:
+#: * the Jacobian error must sit below the foreign module's own
+#:   ``JACOBIAN_TOLERANCE`` (1e-6); the reference solve measures 7e-11 under
+#:   numpy 1.26 and 0.0 under numpy 2.x;
+#: * the reconstruction must beat its starting point: the prior is the ground
+#:   truth perturbed by ``ADJOINT_PRIOR_PERTURBATION`` per coordinate (before
+#:   clipping to the box), so a solve that learned nothing sits at rmse 0.1;
+#:   the reference solve reaches 0.0559 -- identical to fifteen digits across
+#:   BLAS builds *and* across both stop reasons of the solver;
+#: * the data term must fall by at least three orders of magnitude; the
+#:   reference solve falls 3085x (0.316 -> 1.02e-4) while a solver that stalls
+#:   at the prior sits near 1x.
+ADJOINT_PRIOR_PERTURBATION: Final[float] = 0.1
+ADJOINT_RMSE_MAX: Final[float] = ADJOINT_PRIOR_PERTURBATION
+ADJOINT_MIN_LOSS_REDUCTION: Final[float] = 1000.0
+
+
+def adjoint_reconstruction_verdict(
+    *,
+    jacobian_error: float,
+    jacobian_tolerance: float,
+    parameter_rmse: float | None,
+    initial_loss: float,
+    final_loss: float,
+) -> tuple[bool, dict[str, float]]:
+    """Pure verdict on an inverse-cinema reconstruction: ``(passed, metrics)``.
+
+    The solver's stop reason is deliberately not an input.  Its LM loop flags
+    ``converged`` only when a step improves the loss by less than
+    ``1e-14 * max(loss, 1)`` -- an absolute 1e-14 once the loss is ~1e-4 -- so
+    whether the loop exits through that gate or through the damping cap
+    (``damping > 1e12``) is float-path luck that differs between BLAS builds
+    while the reconstruction is the same.  The verdict binds the reconstruction
+    instead: the adjoint Jacobian agrees with central differences to within
+    ``jacobian_tolerance``, the parameters are recovered to better than the
+    perturbed prior (rmse < :data:`ADJOINT_RMSE_MAX`) and the data term fell by
+    at least :data:`ADJOINT_MIN_LOSS_REDUCTION`.
+
+    ``parameter_rmse`` is ``None`` when recovery was never measured (no ground
+    truth was supplied).  A missing, NaN or infinite quantity is a rejection,
+    never a pass; the metrics are returned as measured so the caller can see
+    why.
+    """
+    loss_reduction = initial_loss / final_loss if final_loss > 0.0 else 0.0
+    metrics: dict[str, float] = {
+        "jacobian_error": jacobian_error,
+        "parameter_rmse": float("nan") if parameter_rmse is None else parameter_rmse,
+        "initial_loss": initial_loss,
+        "final_loss": final_loss,
+        "loss_reduction": loss_reduction,
+    }
+    passed = (
+        math.isfinite(jacobian_tolerance)
+        and jacobian_tolerance > 0.0
+        and math.isfinite(jacobian_error)
+        and jacobian_error < jacobian_tolerance
+        and parameter_rmse is not None
+        and math.isfinite(parameter_rmse)
+        and parameter_rmse < ADJOINT_RMSE_MAX
+        and math.isfinite(initial_loss)
+        and math.isfinite(final_loss)
+        and math.isfinite(loss_reduction)
+        and loss_reduction >= ADJOINT_MIN_LOSS_REDUCTION
+    )
+    return passed, metrics
+
+
 def _verify_adjoint_inverse_cinema_solver() -> _Measured:
     from nexus_ai_agent.creative.atlas import adjoint_inverse_cinema_solver as aic
 
     theta = np.array(aic.DEFAULT_PRIOR, dtype=np.float64)
     lower, upper = (np.asarray(b, dtype=np.float64) for b in aic.PARAMETER_BOUNDS)
-    prior = np.clip(theta + 0.1, lower, upper)
+    prior = np.clip(theta + ADJOINT_PRIOR_PERTURBATION, lower, upper)
     jacobian_error = float(aic.verify_adjoint_jacobian_accuracy(theta, step=1e-6))
     observation, _vis = aic.render_differentiable_scene_observation(theta)
     report = aic.solve_inverse_cinema_parameters(
         observation, prior=prior, ground_truth=theta, max_iterations=120
     )
-    # The scientific claim is measured, never taken from the solver's stop reason:
-    # the LM loop flags ``converged`` only when a step improves the loss by less
-    # than 1e-14 * max(loss, 1) -- an absolute 1e-14 once the loss is ~1e-4 -- so
-    # whether it exits through that gate or through the damping cap (damping >
-    # 1e12) is float-path luck that differs between BLAS builds, with the SAME
-    # reconstruction. The verdict therefore binds the reconstruction itself: the
-    # adjoint Jacobian agrees with central differences, the prior is recovered
-    # (rmse < 0.1) and the data term fell by at least three orders of magnitude.
-    # ``converged`` stays a reported metric so the stop reason remains visible.
-    initial_loss = float(report.initial_loss)
-    final_loss = float(report.final_loss)
-    # Keep the metric finite even for a degenerate (zero-loss) solve; the
-    # ``passed`` gate below then rejects it through ``rmse``/``isfinite`` logic.
-    loss_reduction = initial_loss / final_loss if final_loss > 0.0 else 0.0
-    passed = (
-        jacobian_error < float(aic.JACOBIAN_TOLERANCE)
-        and float(report.parameter_rmse) < 0.1
-        and loss_reduction >= 1000.0
+    passed, measured = adjoint_reconstruction_verdict(
+        jacobian_error=jacobian_error,
+        jacobian_tolerance=float(aic.JACOBIAN_TOLERANCE),
+        parameter_rmse=float(report.parameter_rmse),
+        initial_loss=float(report.initial_loss),
+        final_loss=float(report.final_loss),
     )
     return _m(
         passed,
         "adjoint Jacobian agrees with central differences; inverse solve recovers the prior",
-        jacobian_error=jacobian_error,
-        parameter_rmse=float(report.parameter_rmse),
         iterations=float(report.iterations),
-        initial_loss=initial_loss,
-        final_loss=final_loss,
-        loss_reduction=loss_reduction,
-        converged=float(bool(report.converged)),
+        converged=float(bool(report.converged)),  # the stop reason: reported, never gating
+        **measured,
     )
 
 
