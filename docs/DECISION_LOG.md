@@ -3092,7 +3092,44 @@ no second key slot). Unsetting the variable is always safe: the surface returns 
 operator-only, where no request can be elevated at all.
 
 **Evidence.** `tests/unit/test_studio_role_gateway.py` (real SQLite + real HMAC), the
-#378 suite in `tests/unit/test_studio_workbench_api.py` (45 tests, three rewritten to
-assert the removal), mutants `A01`-`A14` of
+#378 suite in `tests/unit/test_studio_workbench_api.py` (46 tests, rewritten to assert
+the removal), mutants `A01`-`A23` of
 `scripts/run_stage5_workbench_memory_mutations.py`, and
 `docs/architecture/SECURITY.md` §5a.
+
+## 2026-11-30 — The Workbench request may no longer name its own actor (PR #383 review)
+
+**Decision.** `VerticalSliceRequest` loses `actor_id` and `actor_role`. The acting
+principal is the server-bound actor (`NEXUS_STUDIO_CALLER_ACTOR_ID`, default
+`studio-session`) or the actor named by a verified gateway assertion — nothing else.
+The three request models on the surface are `strict`, `extra="forbid"` and `frozen`,
+so a client that still sends the old fields receives `422` instead of having them
+silently ignored. This is a **breaking API change** for any caller that sent them;
+they were never load-bearing (a claim had to restate the server's answer), so no
+deployment loses a capability it actually had.
+
+**Why.** Review (Sourcery, 21 threads on PR #383) was right that "the body may claim a
+role as long as it agrees" is a surface that has to be re-proven at every call site
+forever. Deleting the fields deletes the obligation: there is one binding mechanism,
+`resolve_caller_identity()`, and one place that decides it.
+
+**What else the round changed.** Six refusals that were advisory became real:
+the nonce ledger must live in an operator-configured durable file (no
+temporary-directory default, `:memory:` refused, `503` otherwise); the clock, the
+clock high-water mark, the validity window and the directory grant are read *after*
+`BEGIN IMMEDIATE`, never before, and a clock wound backwards past the high-water mark
+answers `503` rather than re-opening a pruned window; the acceptance and prune
+predicates share one skew constant (retention is therefore `30 + 300 + 30 = 360 s`
+from validation, derived in a test rather than asserted in prose); assertion segments
+are decoded with a strict base64url decoder; re-provisioning a role can no longer
+reactivate a `REVOKED` actor and a status write that matched no row raises instead of
+reporting success; the grant is re-proven immediately before the passport is sealed,
+so a mid-flight revocation refuses (`403`) or a vanished row `404`s with nothing
+written; and the whole SQLite-touching resolution runs in a worker thread so one
+worker's lock cannot stall another's event loop.
+
+**Evidence.** `tests/unit/test_studio_role_gateway.py` (130 tests, including a real
+contended write lock and a clock that proves it is sampled under that lock),
+`tests/unit/test_studio_workbench_api.py` (46), mutants `A15`-`A23` added for exactly
+these fixes (campaign 98/98), boundary law **R32** in
+`docs/architecture/MODULE_MAP.md` §3, and `docs/architecture/SECURITY.md` §5a.

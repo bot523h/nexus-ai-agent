@@ -641,7 +641,7 @@ jobs:
           NEXUS_RUN_MUTATION_CAMPAIGN: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: pytest -q tests/unit/creative/studio/test_wave6b_studio_mutation_campaign.py
-      - name: Stage 5 Workbench + Memory Mutation Campaign (89/89 must be killed)
+      - name: Stage 5 Workbench + Memory Mutation Campaign (98/98 must be killed)
         # Waves 1-5 ship 75 mutants (40 across creative/studio_workbench, 35
         # across the Stage 5 memory suite) and the Studio role-elevation
         # gateway adds 14 (A01-A14, api/studio_role_gateway.py plus the

@@ -38,6 +38,9 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path) -> TestClient:  # type: ig
     monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "0")
     monkeypatch.delenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", raising=False)
     monkeypatch.delenv("NEXUS_STUDIO_CALLER_ROLE", raising=False)
+    # The request body carries no identity any more: the principal the shared
+    # Studio credential acts as is server configuration, like its role.
+    monkeypatch.delenv("NEXUS_STUDIO_CALLER_ACTOR_ID", raising=False)
     monkeypatch.delenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", raising=False)
     # Operator-only by default: no gateway key means no elevation path at all.
     monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
@@ -172,7 +175,7 @@ class TestWorkbenchApi:
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
-        response = self._execute(client, actor_role="studio_viewer")
+        response = self._execute(client)
         assert response.status_code == 403
         assert "may not seal" in response.json()["detail"]
 
@@ -294,7 +297,6 @@ class TestAuditRemediationApi:
                 "idempotency_key": "key-esc",
                 "plan": {},
                 "clips": [_clip_payload()],
-                "actor_role": "studio_admin",
             },
         )
         assert response.status_code == 403
@@ -315,7 +317,6 @@ class TestAuditRemediationApi:
                 "idempotency_key": "key-ok",
                 "plan": {},
                 "clips": [_clip_payload()],
-                "actor_role": "studio_admin",
             },
         )
         assert response.status_code == 200, response.text
@@ -336,7 +337,6 @@ class TestAuditRemediationApi:
                 "idempotency_key": "key-viewer",
                 "plan": {},
                 "clips": [_clip_payload()],
-                "actor_role": "viewer",
             },
         )
         assert response.status_code == 403
@@ -461,50 +461,70 @@ class TestServerBoundRoleAuthority:
         client: TestClient,
         *,
         headers: dict[str, str] | None = None,
-        actor_role: str = "studio_admin",
-        actor_id: str = "studio-session",
         key: str = "key-role",
+        body_extras: dict[str, object] | None = None,
     ) -> object:
+        """POST the slice.  The body never names an actor or a role.
+
+        Identity is server configuration (``NEXUS_STUDIO_CALLER_ACTOR_ID``) or a
+        signed gateway assertion; ``body_extras`` exists only so a test can
+        prove that a stale client sending the old fields is refused.
+        """
         merged = {"Authorization": f"Bearer {TOKEN}"}
         merged.update(headers or {})
+        body: dict[str, object] = {
+            "project_id": "proj-1",
+            "idempotency_key": key,
+            "plan": {},
+            "clips": [_clip_payload()],
+        }
+        body.update(body_extras or {})
         return client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers=merged,
-            json={
-                "project_id": "proj-1",
-                "idempotency_key": key,
-                "plan": {},
-                "clips": [_clip_payload()],
-                "actor_id": actor_id,
-                "actor_role": actor_role,
-            },
+            json=body,
         )
 
     def test_api_rejects_client_header_role_spoofing_403(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
-        response = self._post(
-            client,
-            headers={"X-Studio-Caller-Role": "studio_admin"},
-            actor_role="studio_admin",
-        )
+        response = self._post(client, headers={"X-Studio-Caller-Role": "studio_admin"})
         assert response.status_code == 403
         assert "server-bound role" in response.json()["detail"]
         # Fail-closed means nothing was written: no ledger, no CAS blob.
         assert not (tmp_path / "ledger.db").exists()
         assert not (tmp_path / "cas").exists()
 
-    def test_api_rejects_a_body_claim_above_the_server_role_403(
+    def test_api_rejects_a_body_that_names_its_own_actor_or_role_422(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """The old escalation surface is gone: those fields no longer parse."""
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
+        response = self._post(
+            client,
+            body_extras={"actor_id": "ops-admin", "actor_role": "studio_admin"},
+        )
+        assert response.status_code == 422
+        detail = response.text
+        assert "actor_id" in detail
+        assert "actor_role" in detail
+        assert not (tmp_path / "ledger.db").exists()
+
+    def test_api_refuses_a_server_bound_role_that_cannot_seal_403(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
-        response = self._post(client)  # body claims studio_admin, server says viewer
+        response = self._post(client)
         assert response.status_code == 403
-        assert "bound to role 'studio_viewer'" in response.json()["detail"]
+        assert "may not seal" in response.json()["detail"]
 
-    def test_api_rejects_an_unknown_role_spelling_403(self, client: TestClient) -> None:
-        response = self._post(client, actor_role="root")
+    def test_api_rejects_an_unknown_role_spelling_503(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An unknown *server-bound* role is a deployment error, not a claim."""
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "root")
+        response = self._post(client)
         assert response.status_code == 403
         assert "unknown Studio role" in response.json()["detail"]
 
@@ -521,6 +541,7 @@ class TestServerBoundRoleAuthority:
         import hashlib
         import hmac
 
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ops-1")
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
         monkeypatch.setenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", "role-signing-secret-0001")
         legacy = hmac.new(
@@ -529,8 +550,6 @@ class TestServerBoundRoleAuthority:
         response = self._post(
             client,
             headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": legacy},
-            actor_role="studio_admin",
-            actor_id="ops-1",
             key="key-legacy-signed",
         )
         assert response.status_code == 403
@@ -540,8 +559,6 @@ class TestServerBoundRoleAuthority:
         forged = self._post(
             client,
             headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": "0" * 64},
-            actor_role="studio_admin",
-            actor_id="ops-1",
             key="key-signed-bad",
         )
         assert forged.status_code == 403
@@ -550,14 +567,10 @@ class TestServerBoundRoleAuthority:
     def test_api_accepts_a_per_actor_server_role_map(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ops-admin")
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
         monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"ops-admin": "studio_admin"}')
-        response = self._post(
-            client,
-            actor_role="studio_admin",
-            actor_id="ops-admin",
-            key="key-map-ok",
-        )
+        response = self._post(client, key="key-map-ok")
         assert response.status_code == 200, response.text
 
     def test_a_malformed_actor_role_map_fails_closed_503(
@@ -581,8 +594,9 @@ class TestServerBoundRoleAuthority:
         assert "must not be empty" in excinfo.value.detail
         # And through the route: an actor map that binds a blank role is a
         # deployment error the caller must not be able to walk around.
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ops-blank")
         monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"ops-blank": "  "}')
-        response = self._post(client, actor_id="ops-blank", key="key-blank-role")
+        response = self._post(client, key="key-blank-role")
         assert response.status_code == 403
         assert "must not be empty" in response.json()["detail"]
 
@@ -597,11 +611,10 @@ class TestServerBoundRoleAuthority:
     def test_an_unlisted_actor_falls_back_to_the_caller_role(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "unlisted")
         monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"someone-else": "studio_admin"}')
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
-        response = self._post(
-            client, actor_role="studio_operator", actor_id="unlisted", key="key-unlisted"
-        )
+        response = self._post(client, key="key-unlisted")
         assert response.status_code == 200, response.text
 
     def test_a_legacy_signed_body_claim_no_longer_elevates(
@@ -619,21 +632,21 @@ class TestServerBoundRoleAuthority:
         refused = self._post(
             client,
             headers={"X-Studio-Role-Signature": legacy},
-            actor_role="studio_admin",
-            actor_id="ops-2",
+            body_extras={"actor_role": "studio_admin", "actor_id": "ops-2"},
             key="key-body-signed",
         )
-        assert refused.status_code == 403
-        assert "bound to role 'studio_operator'" in refused.json()["detail"]
-        forged = self._post(
+        # The body cannot carry a claim at all any more: it is refused before
+        # the legacy signature is even looked at.
+        assert refused.status_code == 422
+        assert "actor_role" in refused.text
+        ignored = self._post(
             client,
-            headers={"X-Studio-Role-Signature": "1" * 64},
-            actor_role="studio_admin",
-            actor_id="ops-2",
-            key="key-body-forged",
+            headers={"X-Studio-Role-Signature": legacy},
+            key="key-body-signed-2",
         )
-        assert forged.status_code == 403
-        assert "bound to role 'studio_operator'" in forged.json()["detail"]
+        # ...and with no gateway key the legacy signature elevates nothing: the
+        # request simply runs as the server-bound operator.
+        assert ignored.status_code == 200, ignored.text
 
     def test_an_unreadable_setting_means_no_elevation_path(
         self, monkeypatch: pytest.MonkeyPatch

@@ -114,12 +114,18 @@ credentials ([ADR 0006](adr/0006-capability-pack-trust-root.md)):
 
 ## 5a. Studio role elevation — the gateway key trust model
 
+Boundary law: **R32** in [`MODULE_MAP.md` §3](MODULE_MAP.md#3-boundary-laws--enforcement),
+which names every enforcing test for the rules below.
+
 **Default: operator-only.** A Studio caller's role comes from the deployment, not
 from the request: `NEXUS_STUDIO_ACTOR_ROLES_JSON` (per-actor) or
-`NEXUS_STUDIO_CALLER_ROLE` (default `studio_operator`). An unsigned
-`X-Studio-Caller-Role` may only *restate* that role. With no gateway key
-configured, an `X-Studio-Role-Signature` is ignored outright and elevation is
-impossible — `src/nexus_ai_agent/api/studio_role_gateway.py`,
+`NEXUS_STUDIO_CALLER_ROLE` (default `studio_operator`), for the actor named by
+`NEXUS_STUDIO_CALLER_ACTOR_ID` (default `studio-session`). The request body
+carries **no** identity at all — `actor_id` and `actor_role` are not fields of
+the vertical-slice request, and a stale client that sends them gets `422`. An
+unsigned `X-Studio-Caller-Role` may only *restate* the bound role. With no
+gateway key configured, an `X-Studio-Role-Signature` is ignored outright and
+elevation is impossible — `src/nexus_ai_agent/api/studio_role_gateway.py`,
 `tests/unit/test_studio_role_gateway.py::TestOperatorOnlyDefault`.
 
 **Why the previous scheme was removed.** `NEXUS_STUDIO_ROLE_SIGNING_KEY` fell back
@@ -139,14 +145,36 @@ that is short, uniform or shared answers `503` with a stable code
 HMAC-SHA256 over the RFC 8785 (JCS) bytes of
 `{"actor_id", "aud": "nexus-studio", "exp", "iat", "nonce", "role"}` — valid for at
 most 300 s, with at most 30 s of clock lead, bound to the request's actor, and
-spendable exactly once. The nonce ledger is a SQLite table (durable across restarts
-and workers) pruned by `exp`, so it is bounded by the validity window.
+spendable exactly once. Its two segments are decoded with a strict base64url
+decoder (one spelling per byte string), so the signed bytes are a function of the
+wire text.
 
-**Inside the write lock.** A valid assertion elevates one request. Before the nonce
-is even looked up, `commit_role_assertion()` opens `BEGIN IMMEDIATE` and re-reads the
-actor's directory row: it must be `ACTIVE` and already hold the asserted role
-(Invariant 17). An actor revoked between request parsing and the transaction is
-refused, and keeps its nonce unspent.
+The nonce ledger is a SQLite table in an operator-configured file
+(`NEXUS_STUDIO_ROLE_GATEWAY_DB`): there is no temporary-directory default and
+`:memory:` is refused, because a replay cache a restart or a second worker can
+forget is not a replay cache. Acceptance and pruning share one skew constant, so
+a row always outlives the last instant its assertion is acceptable: a row is kept
+at most `30 s` (clock lead) `+ 300 s` (lifetime) `+ 30 s` (prune skew) `= 360 s`
+after the validation that created it —
+`TestReplayBoundary::test_the_documented_retention_bound_is_the_arithmetic_of_the_constants`.
+
+**Inside the write lock.** A valid assertion elevates one request. Waiting for that
+lock is unbounded, so *everything that decides the outcome is read after it is
+held*: the clock, the persisted clock high-water mark (a clock wound backwards past
+it answers `503` instead of re-opening a window whose nonces were already pruned),
+the validity window re-checked against that post-lock instant, and only then the
+actor's directory row, which must be `ACTIVE` and already hold the asserted role
+(Invariant 17). The nonce is looked up last, so a refused request never burns it. An
+actor revoked between request parsing and the transaction is refused and keeps its
+nonce unspent.
+
+**And once more before the seal.** The transaction proves the grant at the instant
+the nonce is spent, which is not the instant the passport is sealed. An elevated
+request asks the directory again, as late as it can
+(`verify_actor_authority()`), so a revocation that lands in between still wins:
+`403` for a withdrawn grant, `404` for a row that is gone. The whole resolution —
+it opens SQLite and can wait on another worker's lock — runs in a worker thread,
+never on the event loop.
 
 **If the key leaks.** Assume elevation to the roles the directory grants, for at most
 300 s per assertion, for actors that are `ACTIVE` — nothing the directory does not
@@ -157,7 +185,8 @@ and the deployment together, and restart. Removing the variable entirely is alwa
 safe state — the surface falls back to operator-only. Key material is never logged:
 `GatewayRoleKey` renders a truncated fingerprint and `'[redacted]'`.
 
-Mutation evidence: `A01`-`A14` in `scripts/run_stage5_workbench_memory_mutations.py`.
+Mutation evidence: `A01`-`A23` in `scripts/run_stage5_workbench_memory_mutations.py`
+(CI runs the whole campaign and requires 98/98 `VALID_KILL`).
 
 ## 6. Review checklist for a boundary-touching PR
 

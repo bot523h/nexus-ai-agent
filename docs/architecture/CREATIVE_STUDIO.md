@@ -193,10 +193,13 @@ write lock.
 
 **Where a role comes from.** The server binds it: `NEXUS_STUDIO_ACTOR_ROLES_JSON`
 (per-actor map) falling back to `NEXUS_STUDIO_CALLER_ROLE`, default
-`studio_operator`. `X-Studio-Caller-Role` is an unsigned client header — it may
-only *restate* the bound role, never raise it — and `actor_role` in the request
-body must agree with whatever authority was established. Nothing in a request can
-promote its own sender.
+`studio_operator`, for the actor named by `NEXUS_STUDIO_CALLER_ACTOR_ID` (default
+`studio-session`). `X-Studio-Caller-Role` is an unsigned client header — it may
+only *restate* the bound role, never raise it. The request body names **no**
+identity whatsoever: `actor_id` and `actor_role` are not fields of
+`VerticalSliceRequest`, and a client that still sends them is refused with `422`
+by the strict model rather than quietly ignored. Nothing in a request can promote
+its own sender, because a request can no longer say who sent it.
 
 **The one elevation path, and it is off by default.** With no
 `NEXUS_STUDIO_GATEWAY_ROLE_KEY` configured, `authorize_role_elevation()` returns
@@ -210,12 +213,14 @@ single-use assertion:
 | Property | Rule |
 |---|---|
 | Key | ≥ 32 bytes, ≥ 16 distinct byte values, constant-time-proven different from every other configured secret — otherwise 503, never a weaker mode |
-| Wire format | `X-Studio-Role-Signature: v2.<base64url(payload)>.<hex HMAC-SHA256>` |
+| Wire format | `X-Studio-Role-Signature: v2.<base64url(payload)>.<hex HMAC-SHA256>`, decoded with a strict base64url decoder (exactly one spelling per byte string) |
 | Payload | RFC 8785 (JCS) canonical bytes of exactly `{actor_id, aud, exp, iat, nonce, role}`, `aud == "nexus-studio"` |
-| Lifetime | `exp - iat` ≤ 300 s, `iat` ≤ 30 s ahead of the server; the clock is an exact `Fraction`, so the boundaries are integer decisions |
+| Lifetime | `exp - iat` ≤ 300 s, `iat` ≤ 30 s ahead of the server; every instant is an `int` of nanoseconds from `time.time_ns()`, so no boundary is ever decided in binary64 |
 | Binding | the assertion names the actor making the request and a role that actor already holds in the gateway directory |
-| Single use | the nonce is spent in a durable SQLite ledger (`BEGIN IMMEDIATE`), pruned to the validity window on every transaction, so a restart or a second worker cannot re-open the window |
-| Scope | exactly one request — elevation is never cached, and the actor's `ACTIVE` row is re-read inside the write lock *before* the nonce is spent (Invariant 17), so a revocation mid-flight refuses the call and leaves the nonce unspent |
+| Store | an operator-configured SQLite file (`NEXUS_STUDIO_ROLE_GATEWAY_DB`) — no temporary-directory default, `:memory:` refused, otherwise 503 |
+| Single use | the nonce is spent in that durable ledger under `BEGIN IMMEDIATE` and pruned once it can no longer be accepted (at most 360 s after validation: 30 s lead + 300 s lifetime + 30 s prune skew), so a restart or a second worker cannot re-open the window |
+| Post-lock reads | waiting for the write lock is unbounded, so the clock, the persisted clock high-water mark (a backwards clock answers 503), the validity window and the directory grant are all read *after* the lock is held; the nonce is touched last, so a refused request never burns it |
+| Scope | exactly one request — elevation is never cached, the actor's `ACTIVE` row is re-read inside the write lock *before* the nonce is spent (Invariant 17), and the grant is proven **once more** immediately before the passport is sealed, so a revocation mid-flight refuses the call (403 withdrawn, 404 vanished) and leaves nothing sealed |
 
 The predecessor scheme (an HMAC over `f"{actor_id}:{role}"` keyed by the shared
 dashboard token) is **removed, not deprecated**: its key was the credential every
@@ -229,11 +234,12 @@ key trust model, blast radius and the revoke-then-rotate procedure live in
 **Verification**
 
 ```bash
-# 56 gateway tests (real SQLite, real HMAC) + the 45-test Workbench API suite
-pytest -q tests/unit/test_studio_role_gateway.py tests/unit/test_studio_workbench_api.py   # 101 passed
+# 130 gateway tests (real SQLite, real HMAC, a real contended write lock) + the
+# 46-test Workbench API suite
+pytest -q tests/unit/test_studio_role_gateway.py tests/unit/test_studio_workbench_api.py   # 176 passed
 # both modules are held at 100% line+branch by the Stage 5 floor step in CI
-# the A-family mutants (A01-A14) in the campaign below must all report VALID_KILL
-python scripts/run_stage5_workbench_memory_mutations.py   # expect 89/89
+# the A-family mutants (A01-A23) in the campaign below must all report VALID_KILL
+python scripts/run_stage5_workbench_memory_mutations.py   # expect 98/98
 ```
 
 If a number here disagrees with the output, the document is wrong — fix it in the same PR that changed the code (rule in [`../README.md`](../README.md)).

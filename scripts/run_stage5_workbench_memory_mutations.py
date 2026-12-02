@@ -6,9 +6,9 @@ the *shipped* Wave 1-5 modules — ``creative/studio_workbench/`` and the Stage 
 ``memory/`` suite — and rewrites one guard, one sign and one conservation law
 at a time, then demands that the real unit suites notice.
 
-89 mutants with 89 unique ids: 40 across ``creative/studio_workbench/**``
+98 mutants with 98 unique ids: 40 across ``creative/studio_workbench/**``
 (``W01``-``W40``), 35 across ``memory/**`` (``M01``-``M38``) and 14 across the
-Studio role-elevation gateway (``A01``-``A14``: ``api/studio_role_gateway.py``
+Studio role-elevation gateway (``A01``-``A23``: ``api/studio_role_gateway.py``
 and the resolver in ``api/studio_workbench_api.py``).  The ``A`` family exists
 because the PR #378 elevation secret defaulted to the shared Studio token —
 every probe there removes one decision that stands between a token holder and
@@ -40,27 +40,27 @@ and every pytest subprocess runs with ``PYTHONDONTWRITEBYTECODE=1``.
 The import-shadowing lesson (GOV-1) is baked in: CI runs this campaign in a
 detached worktree while the package is installed editable, so ``PYTHONPATH`` is
 pinned to *this* tree.  Without that pin every mutant would be scored against
-the installed copy, i.e. 0/89 killed while the source rewriting was perfect.
+the installed copy, i.e. 0/98 killed while the source rewriting was perfect.
 
 The campaign mutates the working tree in place, so exactly one campaign may run
 against a checkout at a time.
 
 Usage::
 
-    python scripts/run_stage5_workbench_memory_mutations.py             # 89/89
+    python scripts/run_stage5_workbench_memory_mutations.py             # 98/98
     python scripts/run_stage5_workbench_memory_mutations.py --list
     python scripts/run_stage5_workbench_memory_mutations.py --verify    # anchors only
     python scripts/run_stage5_workbench_memory_mutations.py --anchors   # file:line of each
 
 Ids are stable labels, not ordinals: the workbench and role-gateway sequences
-are complete (``W01``-``W40``, ``A01``-``A14``) while the memory sequence has
+are complete (``W01``-``W40``, ``A01``-``A23``) while the memory sequence has
 three retired gaps (``M10``, ``M12``, ``M13`` were dropped as equivalent mutants
 before this campaign shipped).  The printed ordinal column is the authoritative
-1..89 enumeration, and :func:`audit_mutant_ids` refuses to run unless the
-campaign is 89 probes with 89 unique, well-formed, in-family ids and 89 distinct
+1..98 enumeration, and :func:`audit_mutant_ids` refuses to run unless the
+campaign is 98 probes with 98 unique, well-formed, in-family ids and 98 distinct
 anchors.
 
-Exit code 0 means "89/89 mutants killed".
+Exit code 0 means "98/98 mutants killed".
 """
 
 from __future__ import annotations
@@ -856,7 +856,7 @@ MUTATIONS: tuple[Mutation, ...] = (
         _mem("test_evaluation_harness.py", "TestEvaluationHarness"),
     ),
     # ---------------------------------------------------------------- #
-    # A01-A14 — the Studio role-elevation gateway (api/studio_role_gateway.py
+    # A01-A23 — the Studio role-elevation gateway (api/studio_role_gateway.py
     # and the resolver in api/studio_workbench_api.py).  Each probe removes one
     # decision that stands between a Studio token holder and `studio_admin`.
     # ---------------------------------------------------------------- #
@@ -872,8 +872,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A02_assertion_expiry_check_removed",
         ROLE_GATEWAY,
-        "    if now > Fraction(assertion.expires_at):\n",
-        "    if False and now > Fraction(assertion.expires_at):\n",
+        "    if now_ns >= exp_ns + CLOCK_SKEW_NS:\n",
+        "    if False and now_ns >= exp_ns + CLOCK_SKEW_NS:\n",
         "a captured assertion must stop working; without the expiry check it is "
         "a permanent admin credential",
         _api("TestAssertionClaims::test_an_expired_assertion_is_422"),
@@ -881,8 +881,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A03_clock_skew_widened",
         ROLE_GATEWAY,
-        "    if Fraction(assertion.issued_at) > now + MAX_CLOCK_SKEW_SECONDS:\n",
-        "    if Fraction(assertion.issued_at) > now + MAX_CLOCK_SKEW_SECONDS * 1000:\n",
+        "    if iat_ns > now_ns + CLOCK_SKEW_NS:\n",
+        "    if iat_ns > now_ns + CLOCK_SKEW_NS * 1000:\n",
         "a 30 s tolerance absorbs clock drift; widened to hours it lets a gateway "
         "pre-mint assertions that outlive any rotation",
         _api("TestAssertionClaims::test_an_assertion_issued_in_the_future_is_422"),
@@ -890,8 +890,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A04_validity_window_cap_removed",
         ROLE_GATEWAY,
-        "    if window > MAX_ASSERTION_LIFETIME_SECONDS:\n",
-        "    if False and window > MAX_ASSERTION_LIFETIME_SECONDS:\n",
+        "    if window_ns > MAX_ASSERTION_LIFETIME_NS:\n",
+        "    if False and window_ns > MAX_ASSERTION_LIFETIME_NS:\n",
         "the five-minute cap is what makes the nonce ledger bounded and the "
         "credential short-lived; without it exp can be a decade away",
         _api("TestAssertionClaims::test_a_window_longer_than_the_maximum_is_422"),
@@ -916,7 +916,7 @@ MUTATIONS: tuple[Mutation, ...] = (
         "        if False and hmac.compare_digest(material, other):\n",
         "this is the PR #378 flaw itself: a gateway key equal to the Studio "
         "token lets every token holder sign any role",
-        _api("TestGatewayKeyPolicy::test_a_key_equal_to_the_studio_token_fails_closed_503"),
+        _api("TestGatewayKeyPolicy::test_a_key_equal_to_a_configured_secret_fails_closed_503"),
     ),
     Mutation(
         "A07_mac_comparison_is_not_constant_time",
@@ -930,8 +930,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A08_in_transaction_active_actor_recheck_removed",
         ROLE_GATEWAY,
-        "            if str(row[1]) != ACTIVE_STATUS:\n",
-        "            if False and str(row[1]) != ACTIVE_STATUS:\n",
+        "    if str(row[1]) != ACTIVE_STATUS:\n",
+        "    if False and str(row[1]) != ACTIVE_STATUS:\n",
         "Invariant 17: an actor revoked between parsing and the write lock must "
         "lose; without the in-transaction re-read the revocation is advisory",
         _api(
@@ -954,7 +954,7 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A10_assertion_actor_binding_removed",
         ROLE_GATEWAY,
-        "    if assertion.actor_id != actor_id:\n",
+        "    if actor_id is not None and assertion.actor_id != actor_id:\n",
         "    if False and assertion.actor_id != actor_id:\n",
         "an assertion issued for one actor must not travel on another actor's "
         "request; the binding is what makes it a capability, not a bearer token",
@@ -981,18 +981,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A13_bound_role_restatement_relaxed",
         WORKBENCH_API,
-        "    if claim != bound:\n"
-        "        raise HTTPException(\n"
-        "            status_code=403,\n"
-        '            detail=f"caller is bound to role {bound!r}; the request claims {claim!r}",\n'
-        "        )\n"
-        "    if claim not in _SEALING_ROLES:\n",
-        "    if False and claim != bound:\n"
-        "        raise HTTPException(\n"
-        "            status_code=403,\n"
-        '            detail=f"caller is bound to role {bound!r}; the request claims {claim!r}",\n'
-        "        )\n"
-        "    if claim not in _SEALING_ROLES:\n",
+        "    if claim != identity.role:\n",
+        "    if False and claim != identity.role:\n",
         "the body claim must restate the authoritative role exactly; relaxing it "
         "lets an elevated header carry a different sealing identity",
         _api("TestResolverContract::test_the_body_claim_must_agree_with_the_elevated_header"),
@@ -1000,11 +990,114 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A14_header_claim_dropped_from_the_elevation_decision",
         WORKBENCH_API,
-        "    requested = claim if header_claim is None else header_claim\n",
-        "    requested = claim\n",
-        "the header is the role being *asked for*; ignoring it decides the "
-        "elevation against the wrong claim",
-        _api("TestResolverContract::test_the_body_claim_must_agree_with_the_elevated_header"),
+        "        requested = bound if header_claim is None else header_claim\n",
+        "        requested = bound\n",
+        "the header is the role being *asked for*; ignoring it lets an unsigned "
+        "header slip past the comparison that refuses it",
+        _api("TestServerBoundRoleAuthority::test_an_unsigned_header_cannot_raise_the_role"),
+    ),
+    # ---------------------------------------------------------------- #
+    # A15-A23 — the Sourcery review round on PR #383.  Every probe here
+    # removes one decision that review found missing: the replay boundary,
+    # store durability, the post-lock clock, the rollback refusal, strict
+    # base64url, the revoked-actor upsert, the silent status write, the late
+    # authority recheck and the off-loop identity resolution.
+    # ---------------------------------------------------------------- #
+    Mutation(
+        "A15_nonce_prune_ignores_the_skew_allowance",
+        ROLE_GATEWAY,
+        '                "DELETE FROM studio_gateway_nonces WHERE expires_at_ns + ? <= ?",\n'
+        "                (CLOCK_SKEW_NS, effective_ns),\n",
+        '                "DELETE FROM studio_gateway_nonces WHERE expires_at_ns <= ?",\n'
+        "                (effective_ns,),\n",
+        "acceptance runs to exp+skew, so pruning at exp deletes the nonce of an "
+        "assertion that is still spendable and hands back a replay window",
+        _api(
+            "TestReplayBoundary::test_a_row_survives_one_nanosecond_before_the_prune_boundary",
+            "TestReplayBoundary::"
+            "test_a_spent_assertion_is_refused_at_every_instant_it_is_still_acceptable",
+        ),
+    ),
+    Mutation(
+        "A16_in_memory_store_accepted",
+        ROLE_GATEWAY,
+        '        lowered == ":memory:"\n',
+        '        False and lowered == ":memory:"\n',
+        "a per-process in-memory ledger cannot refuse a replay served by another "
+        "worker, or by this one after a restart",
+        _api("TestGatewayStoreAndDirectory::test_a_non_durable_store_is_refused"),
+    ),
+    Mutation(
+        "A17_clock_sampled_before_the_write_lock",
+        ROLE_GATEWAY,
+        '        conn.execute("BEGIN IMMEDIATE")\n        try:\n            locked_ns = clock()\n',
+        '        locked_ns = clock()\n        conn.execute("BEGIN IMMEDIATE")\n        try:\n',
+        "the wait for the lock is unbounded; a clock read before it lets an "
+        "assertion that expired during the wait still be spent",
+        _api("TestInTransactionReverification::test_the_clock_is_read_after_the_lock_is_held"),
+    ),
+    Mutation(
+        "A18_clock_rollback_tolerated",
+        ROLE_GATEWAY,
+        "    if now_ns < last_ns - CLOCK_ROLLBACK_TOLERANCE_NS:\n",
+        "    if False and now_ns < last_ns - CLOCK_ROLLBACK_TOLERANCE_NS:\n",
+        "winding the clock back past the high-water mark re-opens every window "
+        "whose nonces have already been pruned",
+        _api("TestInTransactionReverification::test_a_clock_rollback_fails_closed_503"),
+    ),
+    Mutation(
+        "A19_permissive_base64_decoder_on_the_assertion_path",
+        ROLE_GATEWAY,
+        "        payload_bytes = b64url_decode_strict(encoded)\n",
+        '        payload_bytes = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))\n',
+        "the permissive decoder accepts several spellings of one payload, so the "
+        "signed bytes stop being a function of the wire text",
+        _api("TestStrictBase64Url::test_a_smuggled_spelling_is_a_400_not_a_403"),
+    ),
+    Mutation(
+        "A20_role_update_reactivates_a_revoked_actor",
+        ROLE_GATEWAY,
+        '                        "UPDATE studio_gateway_actors SET role = ?, updated_at_ns = ? "\n'
+        '                        "WHERE actor_id = ? AND status = ?",\n'
+        "                        (canonical, time.time_ns(), actor_id, ACTIVE_STATUS),\n",
+        '                        "UPDATE studio_gateway_actors SET role = ?, status = ?, "\n'
+        '                        "updated_at_ns = ? WHERE actor_id = ?",\n'
+        "                        (canonical, ACTIVE_STATUS, time.time_ns(), actor_id),\n",
+        "re-provisioning a role must not silently un-revoke the actor: revocation "
+        "is undone only by an explicit reinstatement",
+        _api(
+            "TestGatewayStoreAndDirectory::test_a_role_update_never_reactivates_a_revoked_actor",
+            "TestGatewayStoreAndDirectory::test_a_suspended_actor_needs_an_explicit_reactivation",
+        ),
+    ),
+    Mutation(
+        "A21_status_write_that_matched_no_row_reports_success",
+        ROLE_GATEWAY,
+        "            if cursor.rowcount == 0:\n",
+        "            if False and cursor.rowcount == 0:\n",
+        "a revocation typed against the wrong actor id must not return as though "
+        "the operator's intent had been carried out",
+        _api("TestGatewayStoreAndDirectory::test_revoking_an_unknown_actor_is_not_a_success"),
+    ),
+    Mutation(
+        "A22_late_authority_recheck_removed",
+        WORKBENCH_API,
+        "        if identity.elevated:\n",
+        "        if False and identity.elevated:\n",
+        "the grant is proven when the nonce is spent, not when the passport is "
+        "sealed; without the late recheck a revocation in between loses",
+        _api(
+            "TestInTransactionReverification::test_an_actor_revoked_mid_flight_cannot_seal_over_http"
+        ),
+    ),
+    Mutation(
+        "A23_identity_resolution_blocks_the_event_loop",
+        WORKBENCH_API,
+        "    identity = await asyncio.to_thread(\n        resolve_caller_identity,\n",
+        "    identity = (lambda **kw: resolve_caller_identity(**kw))(\n",
+        "resolution opens SQLite and can wait on another worker's write lock; on "
+        "the event loop that stalls every other request this process is serving",
+        _api("TestEventLoopResponsiveness::test_the_route_resolves_identity_off_the_event_loop"),
     ),
 )
 
@@ -1013,16 +1106,16 @@ MEMORY_MUTANTS = tuple(m for m in MUTATIONS if m.path.parent == MEMORY)
 API_MUTANTS = tuple(m for m in MUTATIONS if m.path.parent == API)
 
 #: The campaign contract: 40 workbench probes (W01-W40), 35 memory probes
-#: (M01-M38) and 14 Studio role-gateway probes (A01-A14): eighty-nine distinct,
+#: (M01-M38) and 23 Studio role-gateway probes (A01-A23): ninety-eight distinct,
 #: uniquely identified mutation sites.
 WORKBENCH_ID_COUNT = 40
 MEMORY_ID_COUNT = 35
-API_ID_COUNT = 14
+API_ID_COUNT = 23
 _ID_PATTERN = re.compile(r"([WMA])(\d{2})_([a-z0-9_]+)")
 
 
 def mutant_id(mutation: Mutation) -> str:
-    """The stable short id of one probe (``W01``, ``M01`` ... ``A14``)."""
+    """The stable short id of one probe (``W01``, ``M01`` ... ``A23``)."""
     return mutation.name.split("_", 1)[0]
 
 
@@ -1052,7 +1145,7 @@ def audit_mutant_ids() -> list[str]:
     if len(MEMORY_MUTANTS) != MEMORY_ID_COUNT:
         problems.append(f"memory probes: {len(MEMORY_MUTANTS)} (expected 35)")
     if len(API_MUTANTS) != API_ID_COUNT:
-        problems.append(f"role-gateway probes: {len(API_MUTANTS)} (expected 14)")
+        problems.append(f"role-gateway probes: {len(API_MUTANTS)} (expected 23)")
     duplicated_ids = sorted({name for name in identifiers if identifiers.count(name) > 1})
     if duplicated_ids:
         problems.append(f"duplicated mutant ids: {duplicated_ids}")
@@ -1205,10 +1298,11 @@ def _is_valid_kill(
         if match
     }
     # A node id may name a whole class (``suite.py::TestThing``), which pytest
-    # reports as its individual methods; a prefix match keeps class-level
-    # declarations honest without accepting a *different* class.
+    # reports as its individual methods, or a parametrized test, which pytest
+    # reports as ``...::test_x[case]``.  Both prefix forms keep class-level and
+    # parametrized declarations honest without accepting a *different* test.
     if not any(
-        failed == node or failed.startswith(f"{node}::")
+        failed == node or failed.startswith(f"{node}::") or failed.startswith(f"{node}[")
         for node in expected_node_ids
         for failed in failed_nodes
     ):

@@ -48,17 +48,17 @@ def runpy_load(script: Path) -> dict[str, Any]:
     return runpy.run_path(str(script), run_name="stage5_harness_under_test")
 
 
-def test_campaign_ships_eighty_nine_mutants(
+def test_campaign_ships_ninety_eight_mutants(
     campaign: dict[str, Any],
 ) -> None:
-    assert len(campaign["MUTATIONS"]) == 89
+    assert len(campaign["MUTATIONS"]) == 98
     assert len(campaign["WORKBENCH_MUTANTS"]) == 40
     assert len(campaign["MEMORY_MUTANTS"]) == 35
-    assert len(campaign["API_MUTANTS"]) == 14
+    assert len(campaign["API_MUTANTS"]) == 23
 
 
 def test_every_probe_has_one_unique_wellformed_id(campaign: dict[str, Any]) -> None:
-    """89 probes, 89 distinct ids, 89 distinct mutation sites.
+    """98 probes, 98 distinct ids, 98 distinct mutation sites.
 
     The audit asked for explicit unique ids: a duplicated id hides one probe
     behind another, and two probes on one anchor mutate the same line twice and
@@ -66,12 +66,12 @@ def test_every_probe_has_one_unique_wellformed_id(campaign: dict[str, Any]) -> N
     """
     assert campaign["audit_mutant_ids"]() == []
     identifiers = [campaign["mutant_id"](mutation) for mutation in campaign["MUTATIONS"]]
-    assert len(identifiers) == len(set(identifiers)) == 89
+    assert len(identifiers) == len(set(identifiers)) == 98
     assert sum(1 for name in identifiers if name.startswith("W")) == 40
     assert sum(1 for name in identifiers if name.startswith("M")) == 35
-    assert sum(1 for name in identifiers if name.startswith("A")) == 14
+    assert sum(1 for name in identifiers if name.startswith("A")) == 23
     anchors = [(str(mutation.path), mutation.old) for mutation in campaign["MUTATIONS"]]
-    assert len(set(anchors)) == 89
+    assert len(set(anchors)) == 98
 
 
 def test_ci_enforces_a_stage5_coverage_floor() -> None:
@@ -119,7 +119,7 @@ def test_every_anchor_occurs_exactly_once_and_parses(campaign: dict[str, Any]) -
 
 
 def test_every_anchor_reports_the_line_it_starts_on(campaign: dict[str, Any]) -> None:
-    """The evidence record cites 89 anchors by ``file:line``, not just by text."""
+    """The evidence record cites 98 anchors by ``file:line``, not just by text."""
     for mutation in campaign["MUTATIONS"]:
         line = campaign["anchor_line"](mutation)
         source_lines = mutation.path.read_text(encoding="utf-8").splitlines()
@@ -127,7 +127,7 @@ def test_every_anchor_reports_the_line_it_starts_on(campaign: dict[str, Any]) ->
         assert mutation.old.splitlines()[0] in source_lines[line - 1], mutation.name
 
 
-def test_the_anchor_table_lists_all_eighty_nine(
+def test_the_anchor_table_lists_all_ninety_eight(
     campaign: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     campaign["print_anchor_table"]()
@@ -136,7 +136,7 @@ def test_the_anchor_table_lists_all_eighty_nine(
         for line in capsys.readouterr().out.splitlines()
         if line[:3].strip().isdigit() and "::" in line
     ]
-    assert len(rows) == 89
+    assert len(rows) == 98
     assert all(":" in row for row in rows)
 
 

@@ -26,17 +26,23 @@ import asyncio
 import json
 import os
 import tempfile
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from nexus_ai_agent.api.studio_role_gateway import (
     ROLE_ALIASES,
     STUDIO_ROLES,
+    GatewayActorNotActiveError,
+    GatewayActorNotFoundError,
+    GatewayActorRoleMismatchError,
+    GatewayConfigurationError,
     authorize_role_elevation,
+    verify_actor_authority,
 )
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
@@ -45,6 +51,8 @@ router = APIRouter(prefix="/api/studio/v2/workbench", tags=["studio-workbench"])
 
 class ClipSpec(BaseModel):
     """One clip as exact rational strings (``"num/den"`` or ``"num"``)."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
 
     clip_id: str = Field(min_length=1)
     asset_id: str = Field(min_length=1)
@@ -64,19 +72,29 @@ class ClipSpec(BaseModel):
 
 
 class CompileTimelineRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
     clips: list[ClipSpec] = Field(default_factory=list)
 
 
 class VerticalSliceRequest(BaseModel):
+    """The slice to execute — and deliberately *not* who is executing it.
+
+    The sealing identity used to be two body fields (``actor_id``,
+    ``actor_role``).  A request cannot name the principal it is made by: the
+    actor comes from the verified gateway assertion, or from the deployment's
+    server-bound identity when there is none.  ``extra="forbid"`` turns a stale
+    client that still sends those fields into a ``422`` instead of a silent
+    reinterpretation, and ``frozen=True`` keeps the parsed request from being
+    edited between the authority check and the seal.
+    """
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
     project_id: str = Field(min_length=1)
     idempotency_key: str = Field(min_length=1)
     plan: dict[str, Any] = Field(default_factory=dict)
     clips: list[ClipSpec] = Field(default_factory=list)
-    #: The sealing actor.  The orchestrator re-checks Law R31 (identity, role,
-    #: ACTIVE status) inside the write lock, so a read-only role is refused
-    #: with 403 rather than silently sealed.
-    actor_id: str = Field(default="studio-session", min_length=1)
-    actor_role: str = Field(default="studio_operator", min_length=1)
 
 
 class CounterfactualRequest(BaseModel):
@@ -108,6 +126,10 @@ _SEALING_ROLES: frozenset[str] = frozenset({"studio_operator", "studio_admin"})
 #: Role the shared dashboard token is bound to unless the deployment says
 #: otherwise.  The *server* owns this value; no header can raise it.
 DEFAULT_CALLER_ROLE = "studio_operator"
+#: Environment variable naming the principal the shared Studio credential acts
+#: as, and the identity used when no gateway assertion is presented.
+WORKBENCH_ACTOR_ENV = "NEXUS_STUDIO_CALLER_ACTOR_ID"
+DEFAULT_CALLER_ACTOR_ID = "studio-session"
 
 
 def _parse_rational(text: str) -> Fraction:
@@ -205,13 +227,91 @@ def _bound_role_for(actor_id: str) -> str:
     return _canonical_role(os.environ.get("NEXUS_STUDIO_CALLER_ROLE", DEFAULT_CALLER_ROLE))
 
 
+@dataclass(frozen=True)
+class CallerIdentity:
+    """Who the server says is acting on this request, and under which role."""
+
+    actor_id: str
+    role: str
+    elevated: bool
+
+
+def _bound_actor_id() -> str:
+    """The identity the deployment binds to its shared Studio credential.
+
+    ``require_studio_caller`` authenticates *a* Studio client, not a person: the
+    bearer token and the session cookie are both shared credentials.  So an
+    unelevated request acts as the one principal the deployment names here —
+    never as whatever actor a request body claims to be.
+    """
+    configured = os.environ.get(WORKBENCH_ACTOR_ENV, "").strip()
+    return configured or DEFAULT_CALLER_ACTOR_ID
+
+
+def resolve_caller_identity(
+    *,
+    header_role: str | None = None,
+    role_signature: str | None = None,
+    expected_actor_id: str | None = None,
+    now_ns: int | None = None,
+    gateway_store_path: str | None = None,
+) -> CallerIdentity:
+    """Derive actor + role from the server and the gateway — never from the body.
+
+    This is the single actor/role binding mechanism of the Studio surface.
+    Three inputs, in strict order of authority:
+
+    1. a verified ``X-Studio-Role-Signature``, which carries both the actor and
+       the role and is the only way either can be raised;
+    2. the server-bound identity (``NEXUS_STUDIO_CALLER_ACTOR_ID``) and its
+       server-bound role (``NEXUS_STUDIO_ACTOR_ROLES_JSON`` /
+       ``NEXUS_STUDIO_CALLER_ROLE``);
+    3. the unsigned ``X-Studio-Caller-Role`` header, which may only *restate*
+       what 1 or 2 already established.
+
+    ``expected_actor_id`` is for callers that have already established an
+    identity another way: the assertion must then be issued for that actor.  The
+    HTTP path passes nothing, because there the assertion *is* the identity.
+    """
+    actor = _bound_actor_id() if expected_actor_id is None else expected_actor_id
+    bound = _bound_role_for(actor)
+    header_claim = _canonical_role(header_role) if header_role and header_role.strip() else None
+    try:
+        grant = authorize_role_elevation(
+            role_signature,
+            actor_id=expected_actor_id,
+            now_ns=now_ns,
+            store_path=gateway_store_path,
+        )
+    except GatewayConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if grant is None:
+        requested = bound if header_claim is None else header_claim
+        if requested != bound:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"caller header role {header_claim!r} is neither the server-bound "
+                    f"role {bound!r} nor signed by the deployment gateway"
+                ),
+            )
+        return CallerIdentity(actor_id=actor, role=bound, elevated=False)
+    granted = _canonical_role(grant.role)
+    if header_claim is not None and header_claim != granted:
+        raise HTTPException(
+            status_code=403,
+            detail=f"the gateway assertion grants {granted!r}; the request claims {header_claim!r}",
+        )
+    return CallerIdentity(actor_id=grant.actor_id, role=granted, elevated=True)
+
+
 def _resolve_authoritative_role(
     actor_id: str,
     declared_role: str,
     header_role: str | None = None,
     role_signature: str | None = None,
     *,
-    now: Fraction | None = None,
+    now_ns: int | None = None,
     gateway_store_path: str | None = None,
 ) -> str:
     """Derive the caller's role from the *server*, not from the request (P0-1).
@@ -232,46 +332,23 @@ def _resolve_authoritative_role(
     the shared dashboard token — is gone: it let every holder of that token sign
     any role, so the boundary it drew was fictional.
 
-    ``now`` and ``gateway_store_path`` are optional seams for callers that need
-    a deterministic clock or an explicit store; the positional parameters and
-    the return type are unchanged, so existing callers keep working.
+    This entry point is for a caller that *already knows* which actor it is
+    (the certification work does); the assertion must then be issued for that
+    same actor.  It resolves through :func:`resolve_caller_identity`, so there
+    is one implementation of the rule and not two.
     """
-    bound = _bound_role_for(actor_id)
-    header_claim = _canonical_role(header_role) if header_role and header_role.strip() else None
-    claim = _canonical_role(declared_role)
-    granted = authorize_role_elevation(
-        role_signature,
-        actor_id=actor_id,
-        now=now,
-        store_path=gateway_store_path,
+    identity = resolve_caller_identity(
+        header_role=header_role,
+        role_signature=role_signature,
+        expected_actor_id=actor_id,
+        now_ns=now_ns,
+        gateway_store_path=gateway_store_path,
     )
-    requested = claim if header_claim is None else header_claim
-    if requested != bound:
-        if granted is None:
-            if header_claim is not None:
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        f"caller header role {header_claim!r} is neither the server-bound "
-                        f"role {bound!r} nor signed by the deployment gateway"
-                    ),
-                )
-            raise HTTPException(
-                status_code=403,
-                detail=f"caller is bound to role {bound!r}; the request claims {claim!r}",
-            )
-        if granted != requested:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    f"the gateway assertion grants {granted!r}; the request claims {requested!r}"
-                ),
-            )
-        bound = requested
-    if claim != bound:
+    claim = _canonical_role(declared_role)
+    if claim != identity.role:
         raise HTTPException(
             status_code=403,
-            detail=f"caller is bound to role {bound!r}; the request claims {claim!r}",
+            detail=f"caller is bound to role {identity.role!r}; the request claims {claim!r}",
         )
     if claim not in _SEALING_ROLES:
         raise HTTPException(status_code=403, detail=f"role {claim!r} may not seal a passport")
@@ -436,17 +513,30 @@ async def execute_vertical_slice(
     )
 
     _enforce_project_scope(body.project_id)
-    # The role is derived from the server-side policy, never from the client's
-    # own header: an unsigned header can only *restate* the bound role.
-    role = _resolve_authoritative_role(
-        body.actor_id, body.actor_role, caller_role, caller_role_signature
+    # Identity and role are derived from the server and the gateway, never from
+    # the request body, and the resolution touches SQLite — so it runs in a
+    # worker thread: a competing writer holding the gateway lock must not stall
+    # every other request this worker is serving.
+    identity = await asyncio.to_thread(
+        resolve_caller_identity,
+        header_role=caller_role,
+        role_signature=caller_role_signature,
     )
+    if identity.role not in _SEALING_ROLES:
+        raise HTTPException(
+            status_code=403, detail=f"role {identity.role!r} may not seal a passport"
+        )
     timeline = _build_timeline(body.clips)
     ledger = _workbench_ledger_path()
-    actor = Actor(body.actor_id, role=role)
+    actor = Actor(identity.actor_id, role=identity.role)
 
     def _run() -> Any:
         # Synchronous, blocking work: the event loop must not carry it.
+        if identity.elevated:
+            # The grant was proven when the nonce was spent, which is not when
+            # the passport gets sealed.  Ask the directory once more, as late as
+            # possible, so a revocation that lands in between still wins.
+            verify_actor_authority(identity.actor_id, identity.role)
         orchestrator = WorkbenchOrchestrator(
             ledger,
             cas_dir=_workbench_cas_dir(ledger),
@@ -464,6 +554,14 @@ async def execute_vertical_slice(
 
     try:
         report = await asyncio.to_thread(_run)
+    except (GatewayActorNotActiveError, GatewayActorRoleMismatchError) as exc:
+        # The grant was withdrawn between the gateway transaction and the seal:
+        # authorization had already succeeded, so this is a refusal (403), and
+        # nothing was written.
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except GatewayActorNotFoundError as exc:
+        # The directory row itself vanished mid-flight: 404, after authz.
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except IdempotencyConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IdempotencyInFlightError as exc:
