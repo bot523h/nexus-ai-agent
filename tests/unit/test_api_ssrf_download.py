@@ -177,7 +177,9 @@ async def test_download_refuses_private_url_before_temp_file(temp_download_dir: 
     assert not list(temp_download_dir.glob("creative-url-*"))
 
 
-@pytest.mark.parametrize("oversize_mode", ["declared", "streamed", "timeout", "cancelled"])
+@pytest.mark.parametrize(
+    "oversize_mode", ["declared", "streamed", "timeout", "cancelled", "terminal"]
+)
 async def test_download_rejects_over_limit_and_cleans_temp_file(
     temp_download_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -209,7 +211,8 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
             return None
 
         def raise_for_status(self) -> None:
-            return None
+            if oversize_mode == "terminal":
+                raise RuntimeError("upstream returned a terminal failure")
 
         async def aiter_bytes(self):
             if oversize_mode in {"timeout", "cancelled"}:
@@ -248,6 +251,9 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+    elif oversize_mode == "terminal":
+        with pytest.raises(RuntimeError, match="terminal failure"):
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
     else:
         with pytest.raises(HTTPException) as excinfo:
             await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
