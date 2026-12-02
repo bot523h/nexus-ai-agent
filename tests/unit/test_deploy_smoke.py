@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from deploy_smoke import (  # noqa: E402
     check_contract,
     check_healthz,
     check_manifest,
+    check_readyz,
     check_webhook_gate,
     main,
     run_smoke,
@@ -110,8 +112,7 @@ def test_manifest_rejects_missing_service(tmp_path: Path) -> None:
 
 
 def test_manifest_rejects_missing_postgres_persistence(tmp_path: Path) -> None:
-    # P0: a production manifest without the DB contract must FAIL, so a deploy
-    # that would silently fall back to SQLite is caught before it ships.
+    # Production manifests require both the DB URL and the fail-closed switch.
     text = "\n".join(
         line
         for line in VALID_MANIFEST.splitlines()
@@ -121,6 +122,14 @@ def test_manifest_rejects_missing_postgres_persistence(tmp_path: Path) -> None:
     detail = next(r.detail for r in results if r.status == "FAIL")
     assert "NEXUS_DATABASE_URL" in detail
     assert "NEXUS_REQUIRE_POSTGRES" in detail
+
+
+def test_manifest_rejects_disabled_postgres_requirement(tmp_path: Path) -> None:
+    text = VALID_MANIFEST.replace('value: "true"', 'value: "false"')
+    results = check_manifest(_write_manifest(tmp_path, text))
+    assert any(
+        result.status == "FAIL" and "NEXUS_REQUIRE_POSTGRES" in result.detail for result in results
+    )
 
 
 def test_real_repo_manifest_declares_postgres_persistence() -> None:
@@ -169,24 +178,23 @@ class _StubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_text(self, status: int, payload: str) -> None:
+        body = payload.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
         if self.path == "/healthz" and _StubHandler.mode == "healthy":
             self._send(200, {"status": "ok"})
         elif self.path == "/healthz":
             self._send(200, {"status": "broken"})
         elif self.path == "/readyz" and _StubHandler.mode == "healthy":
-            self._send(
-                200,
-                {
-                    "status": "ready",
-                    "version": "3.13.0",
-                    "deploy_git_sha": None,
-                    "db": {"ok": True, "backend": "sqlite", "detail": None},
-                    "startup": {"ok": True, "state": "ready", "detail": None},
-                },
-            )
+            self._send_text(200, "ok")
         elif self.path == "/readyz":
-            self._send(503, {"status": "not_ready", "db": {"ok": False, "detail": "db down"}})
+            self._send_text(503, "DATABASE_UNAVAILABLE")
         else:
             self._send(404, {})
 
@@ -200,7 +208,7 @@ class _StubHandler(BaseHTTPRequestHandler):
 
 
 @pytest.fixture()
-def stub_url() -> str:
+def stub_url() -> Generator[str, None, None]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
     _StubHandler.mode = "healthy"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -223,6 +231,10 @@ def test_healthz_probe_fails_on_wrong_payload(stub_url: str) -> None:
 def test_healthz_probe_fails_when_unreachable() -> None:
     result = check_healthz("http://127.0.0.1:1", timeout=1)
     assert result.status == "FAIL" and "unreachable" in result.detail
+
+
+def test_readyz_probe_passes(stub_url: str) -> None:
+    assert check_readyz(stub_url, timeout=5).status == "PASS"
 
 
 def test_webhook_gate_probe_passes(stub_url: str) -> None:
@@ -249,7 +261,7 @@ def test_run_smoke_offline_only_without_url() -> None:
 def test_run_smoke_includes_live_probes(stub_url: str) -> None:
     results = run_smoke(repo_root=REPO_ROOT, base_url=stub_url, timeout=5)
     names = {r.name for r in results}
-    assert {"manifest", "contract", "healthz", "webhook-gate"} <= names
+    assert {"manifest", "contract", "healthz", "readyz", "webhook-gate"} <= names
     assert "FAIL" not in _statuses(results)
 
 

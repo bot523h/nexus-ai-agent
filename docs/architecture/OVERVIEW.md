@@ -154,7 +154,7 @@ flowchart TB
 | **Local / always-on polling** | `nexus run-bot --mode polling` | SQLite (`data/*.sqlite`), checkpoints on disk | simplest; machine must stay on |
 | **Webhook + scale-to-zero** (Koyeb) | `NEXUS_RUN_MODE=webhook`, `api/app.py` serves `/webhook/telegram`, `/healthz` liveness, and `/readyz` readiness | Postgres/Neon + R2; local disk is ephemeral, including the SQLite job-queue sidecar and local artifacts | cold-start latency; Koyeb gates on `/readyz`, while `/healthz` stays DB-free liveness |
 | **CLI / batch** | `nexus migrate`, `nexus checkpoints …`, `nexus jobs resume`, `nexus packs …`, `nexus slideshow …` | same stores as the mode above | none — this is the operator's window into the same contracts |
-| **Dashboard (read-only)** | `api/dashboard.py`, bearer-token gated | reads the app DB | PII surface kept minimal and redacted |
+| **Dashboard API (Compose)** | `api/app.py` / `api/dashboard.py`, bearer-token gated | reads application records and exposes submission routes such as video-edit and studio-render; its separate API lifespan owns a local SQLite queue sidecar/executor | not read-only and not the bot queue owner; separate queue and artifacts are local/ephemeral |
 
 Secrets never live in the image: the full list and the rotation procedure are in [`../ops/DEPLOY_RUNBOOK.md`](../ops/DEPLOY_RUNBOOK.md) and `.env.example` (78 settings total).
 

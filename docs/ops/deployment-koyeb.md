@@ -72,19 +72,25 @@ git push origin main   # if you deploy-from-repo on push
    | `NEXUS_WEBHOOK_URL` | `https://<app-name>-<org-name>.koyeb.app/webhook/telegram` |
    | `NEXUS_WEBHOOK_SECRET` | the hex string from step 1 |
    | `GEMINI_API_KEY` | *(optional)* for the Gemini engine |
-   | `NEXUS_DATABASE_URL` | Required Neon/PostgreSQL URL; the manifest sets `NEXUS_REQUIRE_POSTGRES=true` and `/readyz` fails closed if it is missing or unusable |
+   | `NEXUS_DATABASE_URL` | Required Neon/PostgreSQL URL; set it for manual deployments too |
+   | `NEXUS_REQUIRE_POSTGRES` | `true` (required for every production deployment; without it, a missing database URL may select local SQLite) |
 
 6. Deploy, then note the public URL Koyeb assigns.
 
 > **Tip (CLI path):** `koyeb deploy . <app-name> --dockerfile Dockerfile
-> --type web --port 8000` then `koyeb env set <app-name>
-> NEXUS_RUN_MODE=webhook ...` — or just let `koyeb.yaml` drive it.
+> --type web --port 8000` then configure `NEXUS_RUN_MODE=webhook`,
+> `NEXUS_DATABASE_URL=<Neon URL>`, and `NEXUS_REQUIRE_POSTGRES=true` (plus the
+> webhook secrets) with `koyeb env set`. The manifest already sets
+> `NEXUS_REQUIRE_POSTGRES=true`; manual console, CLI, and Docker deployments
+> must set it explicitly. This is the fail-closed switch: when true, an unset
+> or invalid PostgreSQL URL cannot fall back to SQLite. Do not deploy a
+> production service without both variables.
 
 ### 4. Verify
 
 ```bash
 curl -i https://<app-name>-<org-name>.koyeb.app/readyz
-# → 200 when the DB and app startup are ready; 503 with a failure reason otherwise
+# → 200 text "ok"; 503 text is DATABASE_UNAVAILABLE, STARTUP_NOT_COMPLETE, or NOT_READY
 curl -i https://<app-name>-<org-name>.koyeb.app/healthz
 # → 200 {"status":"ok"} when the process is alive (DB-free liveness)
 ```
@@ -136,13 +142,22 @@ Two lifecycle signals are intentionally separate:
 - **State:** `NEXUS_DATABASE_URL` (Neon/PostgreSQL) is required for durable
   application records and LangGraph checkpoints. It does **not** persist the
   execution queue: the queue remains a SQLite sidecar at `<db>.jobs.sqlite3`
-  (`worker.py::job_queue_db_path`), and creative artifacts live in its local
-  `.artifacts` directory. Neither is covered by PostgreSQL durability; both
-  are ephemeral on Koyeb web instances across scale-to-zero/restarts.
+  (`worker.py::job_queue_db_path`), and queue-managed creative job artifacts
+  are published under that sidecar’s `.artifacts` directory. Neither is
+  covered by PostgreSQL durability; both are on Koyeb’s ephemeral instance
+  disk and can disappear across scale-to-zero/restarts. The legacy
+  `/creative/video-edit` path instead stages downloaded input and writes
+  its output under `settings.creative_temp_dir` (default `data/creative`); do
+  not look for those files in the queue `.artifacts` directory or treat them
+  as durable across instance restarts.
 - **Maintenance:** `.github/workflows/maintenance.yml:57-59` emits a warning
-  on a scheduled run without `NEXUS_DATABASE_URL` and runs only the local
-  SQLite WAL self-test; no production PostgreSQL backup runs. Owner decision
-  pending: should scheduled runs fail without the URL?
+  on a scheduled run without `NEXUS_DATABASE_URL` and switches to CI/local
+  mode. That mode runs `ci_selftest --only all` (local SQLite backup, restore,
+  reconciliation, and housekeeping checks); the restore-drill job also builds
+  a local application-schema artifact and restores it. These are local
+  self-tests, not production PostgreSQL backups; no production database or
+  remote backup provider is exercised without the URL. The workflow behavior
+  is unchanged.
 - **Backward compatibility:** existing `worker`-type deployments keep
   running `NEXUS_RUN_MODE=polling` (the Dockerfile default). Nothing about
   the polling path changed in Phase 3.
@@ -167,13 +182,17 @@ submission routes (`api/app.py::create_video_edit_job` and
 `api/studio.py::submit_studio_render`), while its lifespan acquires queue
 ownership and resumes jobs (`api/app.py::_api_lifespan`). It is therefore a
 second independent queue/executor, contrary to the one-queue ownership rule
-(documented in `docs/architecture/JOB_LIFECYCLE.md` §3a). Do not expose its
-submission routes as if they were the bot's queue.
+(documented in `docs/architecture/JOB_LIFECYCLE.md` §3a); the Compose dashboard
+is not read-only and does not share the bot’s queue sidecar or artifact
+directory. Do not expose its submission routes as if they were the bot's queue.
 
 Do not solve this by mounting the bot's SQLite directory read-only: SQLite WAL
 readers may need to create/use the `-shm` file, and sharing one SQLite database
-between containers is fragile even with a shared writable mount. Prefer
-routing dashboard operations through the bot's API (one queue owner); use a
-shared PostgreSQL URL for application records, while recognizing that this
-alone does not centralize the SQLite queue. A future multi-container queue
-needs a shared queue backend with explicit single-owner/executor semantics.
+between containers is fragile even with a shared writable mount. The repository's
+default Compose bot uses the Dockerfile's polling command and does not serve an
+HTTP API, so routing dashboard operations through that bot is **not currently
+available** in the default Compose topology. A future or separately configured
+single-queue-owner topology could route dashboard requests through a bot API,
+but it must first provide and verify that API and avoid a second executor. A
+shared PostgreSQL URL only centralizes application records; it does not
+centralize the SQLite queue.

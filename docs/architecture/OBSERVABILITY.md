@@ -65,7 +65,7 @@ Why no Prometheus exporter: the deployment target is a single scale-to-zero proc
 | Endpoint | Contract | Why |
 |---|---|---|
 | `GET /healthz` | 200 `{"status": "ok"}`, **touches no database and no engine** | liveness only: it distinguishes a live process from a dead one without making database availability part of that signal |
-| `GET /readyz` | 200 only when the database and bot startup are ready; 503 with a sanitized failure reason otherwise | Koyeb's `koyeb.yaml` health check gates traffic on readiness; an unavailable database keeps the instance unready |
+| `GET /readyz` | 200 plain-text `ok` only after DB and application/bot startup are ready; otherwise 503 with one fixed reason (`DATABASE_UNAVAILABLE`, `STARTUP_NOT_COMPLETE`, or `NOT_READY`) | Koyeb's `koyeb.yaml` health check gates traffic on readiness; no deploy identity, exception text, credential, or filesystem path is returned |
 | `POST /webhook/telegram` | 403 on secret mismatch, 400 on malformed payload, **503 when the application is not yet published** | 503 makes Telegram retry instead of dropping an update — a "ready" signal, not a "healthy" one |
 | `GET /creative/jobs/{job_id}` | job status or 404 | the queue is the source of truth for long work; the surface never guesses |
 
