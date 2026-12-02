@@ -1,0 +1,113 @@
+{
+  "head_sha": "a852f28a2d31abf647d4936fb3ffd340ca37f546",
+  "worktree_dirty": false,
+  "trials": 3,
+  "python": "3.11.2",
+  "workloads": [
+    {
+      "workload": "W1",
+      "label": "portfolio + Kahn DAG compilation (500 nodes)",
+      "stats": {
+        "min_ms": 37.3816959998976,
+        "median_ms": 38.770652999915,
+        "mean_ms": 44.69658999994408,
+        "sd_ms": 11.487906883605724,
+        "max_ms": 57.93742100001964
+      },
+      "detail": {
+        "nodes": 500,
+        "levels": 20,
+        "peak_wavefront_ram_mb": 8064,
+        "dag_digest": "sha256:66dc3bf42b87a4002ce5636b2836c691844cefe712fd8089779a47f940f07515"
+      }
+    },
+    {
+      "workload": "W2",
+      "label": "AETHEL 201 shots (67 scenes) + ATLAS optics + MORPHEUS Procrustes",
+      "stats": {
+        "min_ms": 90.96587300007286,
+        "median_ms": 91.66077800000494,
+        "mean_ms": 95.13150933336571,
+        "sd_ms": 6.622409425199204,
+        "max_ms": 102.76787700001933
+      },
+      "detail": {
+        "shots": 201,
+        "transmittance": 0.005976023,
+        "phase": 0.103131395,
+        "coc_mm": 0.152625153,
+        "procrustes_residual": 0.0,
+        "procrustes_condition": 107.049573151
+      }
+    },
+    {
+      "workload": "W3",
+      "label": "OMEGA BS.1770-4 mastering + CHRONOS CIEDE2000",
+      "stats": {
+        "min_ms": 320.0616919999675,
+        "median_ms": 321.7055979999941,
+        "mean_ms": 335.9552379999968,
+        "sd_ms": 26.117701916681494,
+        "max_ms": 366.0984240000289
+      },
+      "detail": {
+        "lufs": -9.11927,
+        "true_peak_dbtp": -7.933202,
+        "max_delta_e00": 0.009984,
+        "frame_bytes": 3176
+      }
+    },
+    {
+      "workload": "W4",
+      "label": "VERITAS GUM covariance + PROMETHEUS Merkle (1,000)",
+      "stats": {
+        "min_ms": 1.9265500000074098,
+        "median_ms": 1.9548669999949198,
+        "mean_ms": 1.9932973333046295,
+        "sd_ms": 0.09218036280429794,
+        "max_ms": 2.0984749999115593
+      },
+      "detail": {
+        "lambda_min": 0.95,
+        "combined_variance": 2.156385865,
+        "merkle_leaves": 1000,
+        "merkle_root": "4d3f210f369880a21da46462d99410803f1182b56c73b395583269ff8d9c977f"
+      }
+    },
+    {
+      "workload": "W5",
+      "label": "NAGAR-GOLDEN-MEDIA-PIPELINE-V1 end to end",
+      "stats": {
+        "min_ms": 263.58161799998925,
+        "median_ms": 266.2729929999159,
+        "mean_ms": 267.4752523333079,
+        "sd_ms": 4.613780883870964,
+        "max_ms": 272.5711460000184
+      },
+      "detail": {
+        "pipeline": "NAGAR-GOLDEN-MEDIA-PIPELINE-V1",
+        "verdict": "PASS",
+        "nodes": 5,
+        "merkle_root": "be459fffbae6b5515bbdfe6380f71b64a168c83a43f39627ea59ea461b3abc90"
+      }
+    },
+    {
+      "workload": "W6",
+      "label": "NAGAR-CINEMATIC-PRODUCTION-V2 end to end",
+      "stats": {
+        "min_ms": 267.093157999966,
+        "median_ms": 268.29338900006405,
+        "mean_ms": 269.58088233334365,
+        "sd_ms": 3.32405474328864,
+        "max_ms": 273.3561000000009
+      },
+      "detail": {
+        "pipeline": "NAGAR-CINEMATIC-PRODUCTION-V2",
+        "verdict": "PASS",
+        "nodes": 9,
+        "merkle_root": "94dd93681480b00ebcc5218b30dd55de6e32d162ab0b25281739c51bb82a4482"
+      }
+    }
+  ],
+  "failures": 0
+}
