@@ -980,11 +980,14 @@ def _verify_wiener_denoise() -> _Measured:
 def _verify_portrait_ops_registry() -> _Measured:
     from nexus_ai_agent.creative.composition import portrait_ops as po
 
+    # ``DOMAIN`` is defined here; ``portrait_ops`` only re-exports the name.
+    from nexus_ai_agent.creative.packs.portrait.models import DOMAIN as PORTRAIT_DOMAIN
+
     registry = po.build_portrait_registry()
-    operations = tuple(sorted(registry.list_operations(po.DOMAIN)))
+    operations = tuple(sorted(registry.list_operations(PORTRAIT_DOMAIN)))
     digest = hashlib.sha256("|".join(operations).encode()).hexdigest()
     again = hashlib.sha256(
-        "|".join(sorted(po.build_portrait_registry().list_operations(po.DOMAIN))).encode()
+        "|".join(sorted(po.build_portrait_registry().list_operations(PORTRAIT_DOMAIN))).encode()
     ).hexdigest()
     deterministic = all(registry.get_spec(op).deterministic for op in operations)
     passed = len(operations) == 11 and digest == again and deterministic
@@ -1001,11 +1004,14 @@ def _verify_portrait_ops_registry() -> _Measured:
 def _verify_scene_ops_registry() -> _Measured:
     from nexus_ai_agent.creative.composition import scene_ops as so
 
+    # ``DOMAIN`` is defined here; ``scene_ops`` only re-exports the name.
+    from nexus_ai_agent.creative.packs.scene.models import DOMAIN as SCENE_DOMAIN
+
     registry = so.build_scene_registry()
-    operations = tuple(sorted(registry.list_operations(so.DOMAIN)))
+    operations = tuple(sorted(registry.list_operations(SCENE_DOMAIN)))
     digest = hashlib.sha256("|".join(operations).encode()).hexdigest()
     again = hashlib.sha256(
-        "|".join(sorted(so.build_scene_registry().list_operations(so.DOMAIN))).encode()
+        "|".join(sorted(so.build_scene_registry().list_operations(SCENE_DOMAIN))).encode()
     ).hexdigest()
     deterministic = all(registry.get_spec(op).deterministic for op in operations)
     passed = len(operations) == 14 and digest == again and deterministic

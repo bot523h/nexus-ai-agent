@@ -77,11 +77,12 @@ def to_uint8(img: np.ndarray) -> np.ndarray:
 def luminance(img: np.ndarray) -> np.ndarray:
     """Rec. 709 relative luminance of a float ``[0, 1]`` RGB image."""
     arr = np.asarray(img, dtype=np.float32)
-    return (
+    out: np.ndarray = (
         np.float32(0.2126) * arr[..., 0]
         + np.float32(0.7152) * arr[..., 1]
         + np.float32(0.0722) * arr[..., 2]
     )
+    return out
 
 
 def relative_luminance_mean(img: np.ndarray, mask: np.ndarray | None = None) -> float:
@@ -135,7 +136,8 @@ def illumination_invariant_identity(
     def normalised(img: np.ndarray) -> np.ndarray:
         lum = luminance(img)
         illumination = np.maximum(luminance(_pi.gaussian_blur(img, sigma)), 1e-3)
-        return lum / illumination
+        out: np.ndarray = lum / illumination
+        return out
 
     return pearson(_block_mean(normalised(before), cells), _block_mean(normalised(after), cells))
 
@@ -192,7 +194,8 @@ def ellipse_mask(
     cy, cx = center
     ry, rx = radii
     inside = ((ys - cy) / max(ry, 1e-6)) ** 2 + ((xs - cx) / max(rx, 1e-6)) ** 2 <= 1.0
-    return inside.astype(np.float32)
+    out: np.ndarray = inside.astype(np.float32)
+    return out
 
 
 def rect_mask(shape: tuple[int, int], origin: tuple[int, int], size: tuple[int, int]) -> np.ndarray:

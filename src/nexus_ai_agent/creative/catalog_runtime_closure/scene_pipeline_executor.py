@@ -331,7 +331,8 @@ def _sunset_sky(shape: tuple[int, int]) -> np.ndarray:
     t = np.clip(ys / max(h - 1, 1), 0, 1)[..., None]
     top = np.array([0.35, 0.30, 0.55], dtype=np.float32)
     bottom = np.array([1.00, 0.62, 0.30], dtype=np.float32)
-    return (top * (1 - t) + bottom * t).astype(np.float32)
+    gradient: np.ndarray = (top * (1 - t) + bottom * t).astype(np.float32)
+    return gradient
 
 
 def _shadow_displacement(
@@ -447,12 +448,13 @@ def _fit_horizon_line(mask: np.ndarray, *, min_columns: int = 16) -> HorizonLine
 def _open_sky_columns(sky_mask: np.ndarray, frame: SceneFrame, y0: int, y1: int) -> np.ndarray:
     """Columns of rows ``y0:y1`` that are sky/ground transition (no facade/tree)."""
     frac = sky_mask[y0:y1].mean(axis=0)
-    return (
+    columns: np.ndarray = (
         (frac > 0.2)
         & (frac < 0.8)
         & (frame.architecture_mask[y0:y1].max(axis=0) <= 0.5)
         & (frame.foliage_mask[y0:y1].max(axis=0) <= 0.5)
     )
+    return columns
 
 
 def _horizon_tilt_of(frame: SceneFrame, img: np.ndarray, sky_mask: np.ndarray) -> float:
@@ -490,7 +492,8 @@ def _level_quad(shape: tuple[int, int], tilt_deg: float) -> np.ndarray:
         [[math.cos(rad), -math.sin(rad)], [math.sin(rad), math.cos(rad)]], dtype=np.float64
     )
     rotated = corners @ rot.T
-    return (rotated + np.array([cx, cy])).astype(np.float32)
+    corners_f32: np.ndarray = (rotated + np.array([cx, cy])).astype(np.float32)
+    return corners_f32
 
 
 def _op_horizon_lock(frame: SceneFrame) -> np.ndarray:
@@ -516,7 +519,8 @@ def _op_anamorphic_flare(frame: SceneFrame) -> np.ndarray:
         0.0,
         1.0,
     )
-    return out.astype(np.float32)
+    result: np.ndarray = out.astype(np.float32)
+    return result
 
 
 def _op_day_to_night(frame: SceneFrame) -> np.ndarray:
@@ -539,7 +543,8 @@ def _op_day_to_night(frame: SceneFrame) -> np.ndarray:
 
 def _ground_top_rows(sky_mask: np.ndarray) -> np.ndarray:
     """Per-column first ground row below the contiguous top-of-frame sky."""
-    return np.asarray(sky_mask, dtype=np.float32).sum(axis=0) + 0.5
+    rows: np.ndarray = np.asarray(sky_mask, dtype=np.float32).sum(axis=0) + 0.5
+    return rows
 
 
 def _op_crowd_depth_layering(frame: SceneFrame) -> np.ndarray:
@@ -977,9 +982,10 @@ def _foliage_displacement_field(frame: SceneFrame) -> np.ndarray:
     canopy_height = float(ys[canopy].max() - ys[canopy].min())
     s = np.clip((canopy_bottom - ys) / max(canopy_height, 1.0), 0.0, 1.0)
     shape = stem.mode_shape(1, s.astype(np.float64)).astype(np.float32)
-    return (np.float32(0.08 * w) * np.float32(tip_now) * shape * frame.foliage_mask).astype(
-        np.float32
-    )
+    sway: np.ndarray = (
+        np.float32(0.08 * w) * np.float32(tip_now) * shape * frame.foliage_mask
+    ).astype(np.float32)
+    return sway
 
 
 def execute_scene_operation(

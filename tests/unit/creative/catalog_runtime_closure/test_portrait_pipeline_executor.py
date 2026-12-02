@@ -20,7 +20,9 @@ from types import MappingProxyType
 import numpy as np
 import pytest
 
+from nexus_ai_agent.creative.catalog_runtime_closure import _real_bytes as rb
 from nexus_ai_agent.creative.catalog_runtime_closure import portrait_pipeline_executor as pp
+from nexus_ai_agent.creative.composition import portrait_imaging as kernels
 
 KEY: bytes = b"wave7-portrait-signing-key-0123456789"
 OPS = pp.PORTRAIT_OPERATION_IDS
@@ -222,7 +224,7 @@ def test_verifier_rejects_shape_drift_and_non_finite_output(frame: pp.PortraitFr
     with pytest.raises(pp.PortraitInvariantError, match="output shape"):
         pp._verify("portrait.eye_clarity_enhance", frame, _float_image(frame)[:48])
     # NaN never even reaches the verifier: the 8-bit quantiser refuses it.
-    with pytest.raises(pp.rb.PngError, match="NaN/Inf"):
+    with pytest.raises(rb.PngError, match="NaN/Inf"):
         pp._verify("portrait.eye_clarity_enhance", frame, np.full_like(frame.image, np.nan))
     with pytest.raises(pp.PortraitInvariantError, match="not finite in"):
         pp._verify("portrait.eye_clarity_enhance", frame, np.full_like(frame.image, 1.2))
@@ -262,7 +264,7 @@ def test_verifier_guards_skin_chromophores_and_pores(frame: pp.PortraitFrame) ->
     _, violations = pp._verify("portrait.eye_clarity_enhance", frame, tinted)
     assert any("skin chromophores changed" in v for v in violations)
     # Smoothing the skin removes pore energy: guarded for retouch ops ...
-    smoothed = pp.kernels.gaussian_blur(_float_image(frame), 6.0).astype(np.float32)
+    smoothed = kernels.gaussian_blur(_float_image(frame), 6.0).astype(np.float32)
     _, violations = pp._verify("portrait.skin_retouch_natural", frame, smoothed)
     assert any(v.startswith("pore energy ratio") for v in violations)
     # ... outside the re-lighting band for the re-light ...

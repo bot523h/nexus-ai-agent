@@ -282,20 +282,21 @@ def test_both_composition_roots_mount_the_production_dr_surface() -> None:
 
 
 def test_every_route_requires_the_studio_caller() -> None:
-    from nexus_ai_agent.api.studio_production_dr_api import (
-        PRODUCTION_DR_PREFIX,
-        require_studio_caller,
-        router,
-    )
+    from fastapi.routing import APIRoute
 
-    operations = sorted(route.path for route in router.routes)
+    from nexus_ai_agent.api.studio_production_dr_api import PRODUCTION_DR_PREFIX, router
+    from nexus_ai_agent.api.studio_session import require_studio_caller
+
+    api_routes = [route for route in router.routes if isinstance(route, APIRoute)]
+    assert len(api_routes) == len(router.routes), "every mounted route is a concrete API route"
+    operations = sorted(route.path for route in api_routes)
     assert operations == [
         f"{PRODUCTION_DR_PREFIX}/execute-catalog-op",
         f"{PRODUCTION_DR_PREFIX}/execute-restore-drill",
         f"{PRODUCTION_DR_PREFIX}/status",
         f"{PRODUCTION_DR_PREFIX}/verify-pwa-conformance",
     ]
-    for route in router.routes:
+    for route in api_routes:
         guards = [getattr(dep, "call", None) for dep in route.dependant.dependencies]
         assert require_studio_caller in guards, f"{route.path} is not behind require_studio_caller"
         # The gate must run before any body/query validation FastAPI performs.

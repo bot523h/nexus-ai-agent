@@ -221,7 +221,9 @@ def test_status_fingerprints_the_runtime_without_verdicts(client: TestClient) ->
         ({"operation_id": "portrait.skin_retouch_natural", "tenant_id": 3}, "invalid_tenant_id"),
     ],
 )
-def test_catalog_op_validates_its_body(client: TestClient, payload: dict, detail: Any) -> None:  # noqa: ANN401
+def test_catalog_op_validates_its_body(
+    client: TestClient, payload: dict[str, Any], detail: Any
+) -> None:  # noqa: ANN401
     response = _post(client, "/execute-catalog-op", payload)
     assert response.status_code == 400, response.text
     assert response.json()["detail"] == detail

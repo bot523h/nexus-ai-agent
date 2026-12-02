@@ -20,7 +20,12 @@ from types import MappingProxyType
 import numpy as np
 import pytest
 
+from nexus_ai_agent.creative.atlas import eikonal_crowd_social_force as crowd
 from nexus_ai_agent.creative.catalog_runtime_closure import scene_pipeline_executor as sp
+from nexus_ai_agent.creative.catalog_runtime_closure.portrait_pipeline_executor import (
+    CatalogRuntimeError,
+    bind_artifact_passport,
+)
 
 KEY: bytes = b"wave7-scene-signing-key-0123456789abcd"
 OPS = sp.SCENE_OPERATION_IDS
@@ -80,7 +85,8 @@ def _sky_mask(
     boundary = h * sky_fraction + math.tan(math.radians(tilt_deg)) * (xs - 0.5 * w)
     if step_rows:
         boundary = boundary - np.where(xs < w / 2, 0.0, float(step_rows))
-    return (ys < boundary).astype(np.float32)
+    sky: np.ndarray = (ys < boundary).astype(np.float32)
+    return sky
 
 
 # --------------------------------------------------------------------------- #
@@ -202,8 +208,8 @@ def test_unknown_operation_and_weak_key_are_refused(frame: sp.SceneFrame) -> Non
         sp.execute_scene_operation("scene.nope", frame)
     with pytest.raises(sp.ScenePipelineError, match="unknown scene operation"):
         sp.run_scene_pipeline(frame, operations=(OP_SKY, "scene.nope"))
-    with pytest.raises(sp.CatalogRuntimeError, match="passport signing key"):
-        sp.bind_artifact_passport(
+    with pytest.raises(CatalogRuntimeError, match="passport signing key"):
+        bind_artifact_passport(
             operation_id=OP_SKY,
             png_bytes=b"png",
             input_sha256="00" * 32,
@@ -220,7 +226,7 @@ def test_scene_invariant_error_is_a_typed_pipeline_error() -> None:
     assert exc.operation_id == "scene.x" and exc.violations == ("a", "b")
     assert str(exc) == "scene.x: a; b"
     assert isinstance(exc, sp.ScenePipelineError)
-    assert isinstance(exc, sp.CatalogRuntimeError)
+    assert isinstance(exc, CatalogRuntimeError)
 
 
 def test_execute_refuses_a_non_finite_or_out_of_range_operation_output(
@@ -598,13 +604,11 @@ def test_crowd_solver_garbage_fails_closed(
     from types import SimpleNamespace
 
     empty = SimpleNamespace(positions=np.zeros((0, 9, 2)), max_overlap=0.0)
-    monkeypatch.setattr(sp.crowd, "simulate_and_heal_crowd_trajectories", lambda *a, **k: empty)
+    monkeypatch.setattr(crowd, "simulate_and_heal_crowd_trajectories", lambda *a, **k: empty)
     with pytest.raises(sp.ScenePipelineError, match="no trajectories"):
         sp._op_crowd_depth_layering(frame)
     overlapping = SimpleNamespace(positions=np.ones((2, 9, 2)), max_overlap=0.5)
-    monkeypatch.setattr(
-        sp.crowd, "simulate_and_heal_crowd_trajectories", lambda *a, **k: overlapping
-    )
+    monkeypatch.setattr(crowd, "simulate_and_heal_crowd_trajectories", lambda *a, **k: overlapping)
     with pytest.raises(sp.ScenePipelineError, match="overlapping agents"):
         sp._op_crowd_depth_layering(frame)
 
