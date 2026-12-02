@@ -433,11 +433,8 @@ class L4CertificationBundle:
 
     @property
     def gate_verdicts(self) -> Mapping[str, bool]:
-        entry = self.proof_record.to_registry_entry()
-        gates = entry.get("gates_g1_g10", {})
-        if isinstance(gates, Mapping):
-            return MappingProxyType({gid: bool(gates.get(gid, False)) for gid in GATE_ORDER})
-        return MappingProxyType({gid: False for gid in GATE_ORDER})
+        by_id = {gate.gate_id.value: bool(gate.passed) for gate in self.proof_record.gates}
+        return MappingProxyType({gid: bool(by_id.get(gid, False)) for gid in GATE_ORDER})
 
     def signing_payload(self) -> dict[str, Any]:
         """Domain-separated canonical payload covered by Ed25519 and HMAC-SHA256."""

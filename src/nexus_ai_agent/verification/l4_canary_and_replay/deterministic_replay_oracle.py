@@ -1193,9 +1193,9 @@ class DeterministicReplayOracle:
                 ):  # pragma: no cover - defensive proof tamper check
                     raise PermissionError("StudioUnifiedAuthorityBridge proof integrity failed")
                 authority_ok_trials.append(True)
-                handler_invoked_trials.append(True)
                 project, context = _build_runtime_trial_fixture(operation_id, spec, trial_payload)
                 outcome = spec.handler(project, context)
+                handler_invoked_trials.append(True)
                 envelope = {
                     "assets": [a.model_dump(mode="json") for a in outcome.project.assets],
                     "authority_principal": auth_proof.principal_id,

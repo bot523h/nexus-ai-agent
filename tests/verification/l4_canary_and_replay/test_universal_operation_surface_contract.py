@@ -272,7 +272,7 @@ def test_operation_surface_contract_and_receipt_invariants() -> None:
             domain="custom",
             required_fields=(),
             idempotency_scope="s",
-            slo_target_p95_ms=10**400,  # type: ignore[arg-type]
+            slo_target_p95_ms=10**400,
             max_memory_mb=64.0,
         )
     overflow_rec = reg.validate_payload("custom.Op", "actor-1", {"huge": 10**400})

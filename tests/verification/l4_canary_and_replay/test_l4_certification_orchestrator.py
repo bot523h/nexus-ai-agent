@@ -56,7 +56,8 @@ def test_sqlite_wal_pragmas_context_manager_and_close_lifecycle(tmp_path: Path) 
         finally:
             raw_conn.close()
 
-    assert store.closed is True
+    closed_after_exit = bool(store.closed)
+    assert closed_after_exit is True
     store.close()  # idempotent
     with pytest.raises(L4CertificationError, match="closed"):
         store.list_certified_operations()
@@ -358,7 +359,7 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
         dataclasses.replace(bundle_k2, certified="yes")  # type: ignore[arg-type]
     plain_summary_bundle = dataclasses.replace(
         bundle_k2,
-        golden_certificate_summary={"invoked": False},  # type: ignore[arg-type]
+        golden_certificate_summary={"invoked": False},
     )
     assert plain_summary_bundle.golden_certificate_summary["invoked"] is False
 
@@ -452,7 +453,7 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
             canary_latencies_ms=_sample_latencies(15.1, 30),
             trial_count=3,
             run_golden_workflow=False,
-            replay_target=lambda i, w, p: b"custom-deterministic-bytes",  # type: ignore[arg-type]
+            replay_target=lambda i, w, p: b"custom-deterministic-bytes",
         )
         assert b_custom.certified is False
 

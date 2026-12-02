@@ -875,13 +875,13 @@ def test_trim_and_api_validation_error_branches(
     with pytest.raises(TypeError):
         TrimOperationResult(
             "op",
-            ("bad",),
+            ("bad",),  # type: ignore[arg-type]
             c1.timeline_duration,
             c1.timeline_duration,
             make_rational_time(0, FPS_24),
             (),
             "a" * 64,
-        )  # type: ignore[arg-type]
+        )
     for bad_sol in ({"mode": "BAD"}, {"playback_rate": Fraction(0, 1)}, {"cadence_mode": "BAD"}):
         skw = {
             "mode": EditSolveMode.THREE_POINT_EDIT,
@@ -985,8 +985,8 @@ def test_trim_and_api_validation_error_branches(
                 right_clip=c2,
                 audio_cut_offset=make_rational_time(0, FPS_24),
                 crossfade_duration=make_rational_time(4, FPS_24),
-                left_rms_samples=bad_l,  # type: ignore[arg-type]
-                right_rms_samples=bad_r,  # type: ignore[arg-type]
+                left_rms_samples=bad_l,
+                right_rms_samples=bad_r,
                 rho=0.0,
             )
     with pytest.raises(EditorialTrimError):
@@ -1054,7 +1054,12 @@ def test_trim_and_api_validation_error_branches(
         },
     ):
         with pytest.raises(EditorialTrimError):
-            solve_three_point_and_four_point_edit(**bad_3pt)
+            solve_three_point_and_four_point_edit(
+                source_in=bad_3pt.get("source_in"),
+                source_out=bad_3pt.get("source_out"),
+                record_in=bad_3pt.get("record_in"),
+                record_out=bad_3pt.get("record_out"),
+            )
 
     # Temp fallback ledger (when ENV_L4_CERT_LEDGER_DB is unset):
     # "studio-default-certifier" is NEVER auto-seeded and must fail closed with 403!

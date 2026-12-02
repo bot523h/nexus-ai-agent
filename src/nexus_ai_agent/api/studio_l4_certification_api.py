@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from nexus_ai_agent.api.studio_editorial_trim_api import (
     _float_sequence,
@@ -286,17 +287,49 @@ def _verify_bound_actor(
     return (actor_id, actor_rec.role.value)
 
 
-@router.post("/replay-verify", dependencies=[Depends(require_studio_caller)])
+_SURFACE_REGISTRY_LOCK = threading.Lock()
+_SURFACE_REGISTRY_SINGLETON: Any = None
+
+
+def _get_surface_contract_registry() -> Any:
+    """Lazy-cached ``UniversalSurfaceContractRegistry`` for 422 unknown-op validation (F3)."""
+    global _SURFACE_REGISTRY_SINGLETON
+    if _SURFACE_REGISTRY_SINGLETON is not None:
+        return _SURFACE_REGISTRY_SINGLETON
+    from nexus_ai_agent.verification.l4_canary_and_replay import (
+        universal_operation_surface_contract as _usc,
+    )
+
+    with _SURFACE_REGISTRY_LOCK:
+        if _SURFACE_REGISTRY_SINGLETON is None:
+            _SURFACE_REGISTRY_SINGLETON = (
+                _usc.UniversalSurfaceContractRegistry.from_runtime_registry()
+            )
+        return _SURFACE_REGISTRY_SINGLETON
+
+
+def _unknown_operation_response(operation_id: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": "UNKNOWN_OPERATION",
+            "error": "UNKNOWN_OPERATION",
+            "operation_id": operation_id,
+        },
+    )
+
+
+@router.post("/replay-verify", dependencies=[Depends(require_studio_caller)], response_model=None)
 async def replay_verify(
     request: Request,
     payload: dict[str, object] = _JSON_BODY,
-) -> dict[str, object]:
+) -> dict[str, object] | JSONResponse:
     """Run ``DeterministicReplayOracle`` across ``K`` isolated trials."""
     from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
         DeterministicReplayOracle,
     )
 
-    enforce_project_allowlist(request, payload)
+    # Status order (F3): 401 -> 400/422 (malformed / unknown op) -> 403 (unauthorized project)
     operation_id = _non_empty_str(payload.get("operation_id"), "operation_id")
     trial_count = _strict_int(payload.get("trial_count", 3), "trial_count")
     if trial_count < 1 or trial_count > 50:
@@ -304,6 +337,12 @@ async def replay_verify(
     op_payload = payload.get("operation_payload", payload.get("payload", {}))
     if not isinstance(op_payload, Mapping):
         raise HTTPException(status_code=400, detail="invalid_operation_payload")
+
+    surface_registry = await asyncio.to_thread(_get_surface_contract_registry)
+    if operation_id not in surface_registry.contracts:
+        return _unknown_operation_response(operation_id)
+
+    enforce_project_allowlist(request, payload)
 
     def _run_replay() -> dict[str, object]:
         oracle = DeterministicReplayOracle()
@@ -320,11 +359,11 @@ async def replay_verify(
         raise HTTPException(status_code=400, detail=f"replay_error:{exc}") from exc
 
 
-@router.post("/canary-evaluate", dependencies=[Depends(require_studio_caller)])
+@router.post("/canary-evaluate", dependencies=[Depends(require_studio_caller)], response_model=None)
 async def canary_evaluate(
     request: Request,
     payload: dict[str, object] = _JSON_BODY,
-) -> dict[str, object]:
+) -> dict[str, object] | JSONResponse:
     """Run ``WaldSPRTCanaryGate`` + ``W_1/KS`` latency shift + ``l4_proof_engine`` check."""
     from nexus_ai_agent.nagar.l4_proof_engine import GATE_ORDER
     from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate import (
@@ -332,7 +371,7 @@ async def canary_evaluate(
         WaldSPRTConfig,
     )
 
-    enforce_project_allowlist(request, payload)
+    # Status order (F3): 401 -> 400/422 (malformed / unknown op) -> 403 (unauthorized project)
     operation_id = _non_empty_str(payload.get("operation_id"), "operation_id")
     observations = _strict_int(payload.get("canary_observations"), "canary_observations")
     failures = _strict_int(payload.get("canary_failures"), "canary_failures")
@@ -377,6 +416,12 @@ async def canary_evaluate(
         if payload.get("max_staleness_seconds") is None
         else _strict_float(payload["max_staleness_seconds"], "max_staleness_seconds")
     )
+
+    surface_registry = await asyncio.to_thread(_get_surface_contract_registry)
+    if operation_id not in surface_registry.contracts:
+        return _unknown_operation_response(operation_id)
+
+    enforce_project_allowlist(request, payload)
 
     def _run_canary() -> dict[str, object]:
         sprt_cfg = WaldSPRTConfig(p0=p0, p1=p1, alpha=alpha, beta=beta, min_observations=min_obs)

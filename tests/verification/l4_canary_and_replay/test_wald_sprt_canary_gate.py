@@ -59,13 +59,13 @@ def test_wald_sprt_config_and_input_validation_errors() -> None:
     with pytest.raises(ValueError):
         WaldSPRTConfig(min_observations=0)
     with pytest.raises(TypeError):
-        WaldSPRTConfig(p0=True)  # type: ignore[arg-type]
+        WaldSPRTConfig(p0=True)
 
     cfg = WaldSPRTConfig()
     with pytest.raises(ValueError):
         evaluate_wald_sprt(observations=5, failures=6, config=cfg)
     with pytest.raises(TypeError):
-        evaluate_wald_sprt(observations=True, failures=0, config=cfg)  # type: ignore[arg-type]
+        evaluate_wald_sprt(observations=True, failures=0, config=cfg)
     with pytest.raises(TypeError):
         evaluate_wald_sprt(observations=5, failures=0, config="bad")  # type: ignore[arg-type]
 
@@ -412,7 +412,7 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         {"m_canary": 0},
         {"rejected_null": "no"},
     ):
-        kw_ks = {
+        kw_ks: dict[str, object] = {
             "statistic_d": 0.1,
             "critical_value": 0.3,
             "asymptotic_p_value": 0.5,
