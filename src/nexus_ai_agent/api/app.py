@@ -623,13 +623,13 @@ async def _download_video_to_temp(video_url: str) -> str:
     suffix = Path(urlparse(video_url).path).suffix or ".mp4"
     fd, temp_path = tempfile.mkstemp(prefix="creative-url-", suffix=suffix, dir=temp_dir)
     os.close(fd)
-    try:
+    async def _stream_download() -> None:
+        max_download_bytes = 512 * 1024 * 1024
         async with httpx.AsyncClient(
             timeout=60.0, transport=SafeAsyncTransport(), follow_redirects=True
         ) as client:
             async with client.stream("GET", video_url) as response:
                 response.raise_for_status()
-                max_download_bytes = 512 * 1024 * 1024
                 content_length = response.headers.get("content-length")
                 if content_length is not None:
                     try:
@@ -655,8 +655,11 @@ async def _download_video_to_temp(video_url: str) -> str:
                                 status_code=413, detail="Video download exceeds the 512 MiB limit"
                             )
                         handle.write(chunk)
-    except Exception:
-        # A refused/blocked/failed download never leaves a partial file.
+
+    try:
+        await asyncio.wait_for(_stream_download(), timeout=300.0)
+    except BaseException:
+        # Failures, timeouts, and task cancellation must not leave partial files.
         Path(temp_path).unlink(missing_ok=True)
         raise
     return temp_path

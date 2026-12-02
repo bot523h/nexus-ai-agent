@@ -177,7 +177,7 @@ async def test_download_refuses_private_url_before_temp_file(temp_download_dir: 
     assert not list(temp_download_dir.glob("creative-url-*"))
 
 
-@pytest.mark.parametrize("oversize_mode", ["declared", "streamed"])
+@pytest.mark.parametrize("oversize_mode", ["declared", "streamed", "timeout", "cancelled"])
 async def test_download_rejects_over_limit_and_cleans_temp_file(
     temp_download_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -212,6 +212,8 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
             return None
 
         async def aiter_bytes(self):
+            if oversize_mode in {"timeout", "cancelled"}:
+                await asyncio.sleep(10)
             yield OversizedChunk(b"x")
 
     class FakeClient:
@@ -228,9 +230,28 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
             return FakeResponse()
 
     monkeypatch.setattr(app_module.httpx, "AsyncClient", FakeClient)
-    with pytest.raises(HTTPException) as excinfo:
-        await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
-    assert excinfo.value.status_code == 413
+    if oversize_mode == "timeout":
+        original_wait_for = asyncio.wait_for
+
+        async def short_deadline(awaitable: Any, timeout: float) -> Any:
+            assert timeout == 300.0
+            return await original_wait_for(awaitable, timeout=0.01)
+
+        monkeypatch.setattr(app_module.asyncio, "wait_for", short_deadline)
+        with pytest.raises(asyncio.TimeoutError):
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+    elif oversize_mode == "cancelled":
+        task = asyncio.create_task(
+            app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+        )
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        with pytest.raises(HTTPException) as excinfo:
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+        assert excinfo.value.status_code == 413
     assert not list(temp_download_dir.glob("creative-url-*"))
 
 
