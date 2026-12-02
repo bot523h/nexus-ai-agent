@@ -226,8 +226,7 @@ def _compute_latency_memory_covariance(
     )
     cov_lm = (
         kahan_neumaier_sum(
-            (x - mean_lat) * (y - mean_mem)
-            for x, y in zip(latencies_ms, mem_kb, strict=True)
+            (x - mean_lat) * (y - mean_mem) for x, y in zip(latencies_ms, mem_kb, strict=True)
         )
         / denom
     )
@@ -895,6 +894,7 @@ class DeterministicReplayOracle:
         try:
             spec = live_registry.get_spec(operation_id)
         except (UnknownOperationError, KeyError):
+
             def _unregistered_target(
                 _idx: int, _ws: Path, _tp: Mapping[str, Any]
             ) -> ReplayExecutionOutcome:

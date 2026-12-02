@@ -67,9 +67,9 @@ def reset_ledger_cache() -> None:
 
 def derive_studio_caller_id(credential_material: str) -> str:
     """Derive deterministic server-authenticated caller principal ID from credential."""
-    digest = hashlib.sha256(
-        b"nexus.studio.caller.v1:" + credential_material.encode()
-    ).hexdigest()[:16]
+    digest = hashlib.sha256(b"nexus.studio.caller.v1:" + credential_material.encode()).hexdigest()[
+        :16
+    ]
     return f"studio-caller-{digest}"
 
 
@@ -133,12 +133,8 @@ def verify_actor_binding_signature(
     """Constant-time verification of ``x-nexus-actor-signature``."""
     if not isinstance(signature, str) or not signature.strip():
         return False
-    expected = issue_actor_binding_signature(
-        caller_id, actor_id, actor_role, secret=secret
-    )
-    normalized = (
-        signature if signature.startswith("hmac-sha256:") else f"hmac-sha256:{signature}"
-    )
+    expected = issue_actor_binding_signature(caller_id, actor_id, actor_role, secret=secret)
+    normalized = signature if signature.startswith("hmac-sha256:") else f"hmac-sha256:{signature}"
     return hmac.compare_digest(expected.encode("ascii"), normalized.encode("ascii"))
 
 
@@ -240,9 +236,7 @@ def _verify_bound_actor(
 
     if actor_id != caller_id:
         sig = str(
-            request.headers.get("x-nexus-actor-signature")
-            or payload.get("actor_signature")
-            or ""
+            request.headers.get("x-nexus-actor-signature") or payload.get("actor_signature") or ""
         )
         secret = resolve_actor_binding_secret(store)
         if not verify_actor_binding_signature(
@@ -337,11 +331,7 @@ async def canary_evaluate(
         if payload.get("short_window_observations") is not None
         else payload.get("short_window_total")
     )
-    sw_obs = (
-        None
-        if sw_obs_raw is None
-        else _strict_int(sw_obs_raw, "short_window_observations")
-    )
+    sw_obs = None if sw_obs_raw is None else _strict_int(sw_obs_raw, "short_window_observations")
     lw_fail = (
         None
         if payload.get("long_window_failures") is None
@@ -352,11 +342,7 @@ async def canary_evaluate(
         if payload.get("long_window_observations") is not None
         else payload.get("long_window_total")
     )
-    lw_obs = (
-        None
-        if lw_obs_raw is None
-        else _strict_int(lw_obs_raw, "long_window_observations")
-    )
+    lw_obs = None if lw_obs_raw is None else _strict_int(lw_obs_raw, "long_window_observations")
     max_stale = (
         None
         if payload.get("max_staleness_seconds") is None
@@ -549,11 +535,7 @@ async def certify_operation(
         if payload.get("short_window_observations") is not None
         else payload.get("short_window_total")
     )
-    sw_obs = (
-        None
-        if sw_obs_raw is None
-        else _strict_int(sw_obs_raw, "short_window_observations")
-    )
+    sw_obs = None if sw_obs_raw is None else _strict_int(sw_obs_raw, "short_window_observations")
     lw_fail = (
         None
         if payload.get("long_window_failures") is None
@@ -564,11 +546,7 @@ async def certify_operation(
         if payload.get("long_window_observations") is not None
         else payload.get("long_window_total")
     )
-    lw_obs = (
-        None
-        if lw_obs_raw is None
-        else _strict_int(lw_obs_raw, "long_window_observations")
-    )
+    lw_obs = None if lw_obs_raw is None else _strict_int(lw_obs_raw, "long_window_observations")
     max_stale = (
         None
         if payload.get("max_staleness_seconds") is None
@@ -620,9 +598,7 @@ async def certify_operation(
         )
         return {
             "bundle": bundle.to_dict(),
-            "proof_registry_records": [
-                dict(rec) for rec in bundle.export_proof_registry_records()
-            ],
+            "proof_registry_records": [dict(rec) for rec in bundle.export_proof_registry_records()],
         }
 
     try:

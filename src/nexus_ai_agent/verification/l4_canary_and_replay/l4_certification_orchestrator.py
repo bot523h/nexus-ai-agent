@@ -34,7 +34,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -182,7 +182,7 @@ ALLOWED_APPROVER_ROLES: Final[frozenset[str]] = frozenset(
 
 
 def _utc_iso_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _raw_ed25519_public_hex(seed_bytes: bytes) -> str:
@@ -1043,9 +1043,7 @@ class L4CertificationLedgerStore:
                 status=KeyStatus(str(r["status"])),
                 ed25519_public_key_hex=_raw_ed25519_public_hex(bytes(r["ed25519_seed"])),
                 created_at_utc=str(r["created_at_utc"]),
-                rotated_at_utc=(
-                    None if r["rotated_at_utc"] is None else str(r["rotated_at_utc"])
-                ),
+                rotated_at_utc=(None if r["rotated_at_utc"] is None else str(r["rotated_at_utc"])),
             )
             for r in rows
         )
@@ -1626,18 +1624,14 @@ class L4CertificationLedgerStore:
                     + "; ".join(validation.violations)
                 )
             strict_pydantic_ok = validation.strict_pydantic_verified
-            slo_target_p95_ms = self._contract_registry.get_contract(
-                operation_id
-            ).slo_target_p95_ms
+            slo_target_p95_ms = self._contract_registry.get_contract(operation_id).slo_target_p95_ms
         elif operation_id not in CERTIFIED_OPERATIONS:
             raise InvalidCertificationRequestError(f"unknown operation_id {operation_id!r}")
         else:
             strict_pydantic_ok = True
 
         effective_golden = (
-            certify_golden_workflow
-            if certify_golden_workflow is not None
-            else run_golden_workflow
+            certify_golden_workflow if certify_golden_workflow is not None else run_golden_workflow
         )
         eff_sw_obs = (
             short_window_observations
@@ -1645,9 +1639,7 @@ class L4CertificationLedgerStore:
             else short_window_total
         )
         eff_lw_obs = (
-            long_window_observations
-            if long_window_observations is not None
-            else long_window_total
+            long_window_observations if long_window_observations is not None else long_window_total
         )
 
         try:
@@ -1701,9 +1693,7 @@ class L4CertificationLedgerStore:
                             f"idempotency_key {resolved_idem_key!r} reused with mutated request"
                         )
                     conn.commit()
-                    return L4CertificationBundle.from_dict(
-                        json.loads(str(existing["bundle_json"]))
-                    )
+                    return L4CertificationBundle.from_dict(json.loads(str(existing["bundle_json"])))
 
                 self._resolve_dual_control_approval_in_tx(
                     conn,
@@ -1783,9 +1773,7 @@ class L4CertificationLedgerStore:
             )
 
             staging_dir = Path(
-                tempfile.mkdtemp(
-                    prefix="nexus_l4_stage_", dir=str(self._db_path.parent)
-                )
+                tempfile.mkdtemp(prefix="nexus_l4_stage_", dir=str(self._db_path.parent))
             )
             try:
                 stage_bytes = canonicalization.canonical_bytes(
@@ -1845,9 +1833,7 @@ class L4CertificationLedgerStore:
                     (operation_id,),
                 ).fetchone()
                 max_completed_tok = (
-                    0
-                    if max_row is None or max_row["max_tok"] is None
-                    else int(max_row["max_tok"])
+                    0 if max_row is None or max_row["max_tok"] is None else int(max_row["max_tok"])
                 )
                 if max_completed_tok > attempt_fencing_token:
                     raise StaleCertificationAttemptError(
@@ -1871,9 +1857,12 @@ class L4CertificationLedgerStore:
                 )
 
                 recorded_at = self._clock()
-                cert_id = "l4cert-" + hashlib.sha256(
-                    f"{resolved_idem_key}:{recorded_at}:{attempt_fencing_token}".encode()
-                ).hexdigest()[:20]
+                cert_id = (
+                    "l4cert-"
+                    + hashlib.sha256(
+                        f"{resolved_idem_key}:{recorded_at}:{attempt_fencing_token}".encode()
+                    ).hexdigest()[:20]
+                )
 
                 # Active 1-byte tamper probe on probe bundle before sealing final G9
                 probe_record, _ = self._build_sealed_proof_record(

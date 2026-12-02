@@ -247,9 +247,9 @@ def _load_static_nagar_sources(
     runtime_ids: tuple[str, ...],
 ) -> tuple[tuple[str, ...], frozenset[str], frozenset[str]]:
     """Memoize static repository catalog, executable surface, and AST suite proof scan."""
-    cache: dict[
-        tuple[str, ...], tuple[tuple[str, ...], frozenset[str], frozenset[str]]
-    ] | None = getattr(nagar_sources, "_WAVE8_STATIC_TRUTH_CACHE", None)
+    cache: dict[tuple[str, ...], tuple[tuple[str, ...], frozenset[str], frozenset[str]]] | None = (
+        getattr(nagar_sources, "_WAVE8_STATIC_TRUTH_CACHE", None)
+    )
     if cache is None:
         cache = {}
         nagar_sources.__dict__["_WAVE8_STATIC_TRUTH_CACHE"] = cache

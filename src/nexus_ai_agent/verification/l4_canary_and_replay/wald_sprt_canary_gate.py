@@ -21,7 +21,7 @@ import hmac
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
@@ -98,7 +98,7 @@ def _parse_utc_timestamp(value: str | datetime, *, name: str) -> datetime:
         raise TypeError(f"{name} must be an ISO-8601 string or datetime")
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError(f"{name} must be timezone-aware UTC")
-    return dt.astimezone(UTC)
+    return dt.astimezone(timezone.utc)
 
 
 def sign_canary_telemetry(payload: Mapping[str, Any], *, secret: bytes) -> str:
@@ -605,9 +605,7 @@ def evaluate_multi_window_burn_rate(
             "short_window_start_utc and short_window_end_utc must be provided together"
         )
     if (long_window_start_utc is None) != (long_window_end_utc is None):
-        raise ValueError(
-            "long_window_start_utc and long_window_end_utc must be provided together"
-        )
+        raise ValueError("long_window_start_utc and long_window_end_utc must be provided together")
 
     short_dur = 3600.0
     long_dur = 21600.0
@@ -676,9 +674,7 @@ def evaluate_multi_window_burn_rate(
     variance, std_lat = welford_variance_and_std(cleaned_lat, ddof=1)
     if not verify_covariance_psd(((variance,),)):  # pragma: no cover - Welford >= 0
         raise ValueError("computed latency variance violated PSD invariant")
-    raw_sem = (
-        2.0 * (std_lat / math.sqrt(float(len(cleaned_lat)))) if len(cleaned_lat) > 1 else 0.0
-    )
+    raw_sem = 2.0 * (std_lat / math.sqrt(float(len(cleaned_lat)))) if len(cleaned_lat) > 1 else 0.0
     sem_expanded = max(1.0e-6, raw_sem)
     total_obs = max(1, long_window_total)
     obs_fail_rate = min(1.0, max(0.0, float(long_window_failures) / float(total_obs)))
@@ -827,9 +823,7 @@ class WaldSPRTCanaryGate:
             else short_window_total
         )
         eff_lw_total = (
-            long_window_observations
-            if long_window_observations is not None
-            else long_window_total
+            long_window_observations if long_window_observations is not None else long_window_total
         )
         sw_fail = canary_failures if short_window_failures is None else short_window_failures
         sw_total = canary_observations if eff_sw_total is None else eff_sw_total
@@ -865,7 +859,7 @@ class WaldSPRTCanaryGate:
             ref_dt = (
                 _parse_utc_timestamp(reference_now_utc, name="reference_now_utc")
                 if reference_now_utc is not None
-                else datetime.now(UTC)
+                else datetime.now(timezone.utc)
             )
             staleness_seconds = (ref_dt - end_dt).total_seconds()
             if staleness_seconds > stale_limit or staleness_seconds < -60.0:

@@ -752,12 +752,10 @@ def estimate_pearson_correlation(
     if len(left_samples) < 2 or len(left_samples) != len(right_samples):
         raise EditorialTrimError("left_samples and right_samples must have equal length >= 2")
     xs = [
-        _strict_finite_float(v, name=f"left_samples[{idx}]")
-        for idx, v in enumerate(left_samples)
+        _strict_finite_float(v, name=f"left_samples[{idx}]") for idx, v in enumerate(left_samples)
     ]
     ys = [
-        _strict_finite_float(v, name=f"right_samples[{idx}]")
-        for idx, v in enumerate(right_samples)
+        _strict_finite_float(v, name=f"right_samples[{idx}]") for idx, v in enumerate(right_samples)
     ]
     n = float(len(xs))
     mean_x = kahan_neumaier_sum(xs) / n
@@ -938,9 +936,7 @@ def apply_jl_split_edit(
         inst_mix_p = max(0.0, kahan_neumaier_sum((uncorr_p, cross_p)))
         energy_terms.append(inst_mix_p)
         uncorrelated_power_terms.append(uncorr_p)
-        max_interference_deviation = max(
-            max_interference_deviation, abs(inst_mix_p - uncorr_p)
-        )
+        max_interference_deviation = max(max_interference_deviation, abs(inst_mix_p - uncorr_p))
 
     max_unity_err = max(unity_errors)
     gain_power_normalized = max_unity_err <= 1.0e-12

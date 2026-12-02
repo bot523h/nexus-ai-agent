@@ -81,9 +81,7 @@ def _strict_float(value: object, field_name: str) -> float:
     return out
 
 
-def _float_sequence(
-    value: object, field_name: str, *, allow_negative: bool = False
-) -> list[float]:
+def _float_sequence(value: object, field_name: str, *, allow_negative: bool = False) -> list[float]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)) or len(value) == 0:
         raise HTTPException(status_code=400, detail=f"invalid_{field_name}")
     out: list[float] = []

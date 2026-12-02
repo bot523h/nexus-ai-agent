@@ -6,7 +6,7 @@ import dataclasses
 import random
 import sqlite3
 import tracemalloc
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
@@ -266,9 +266,9 @@ def test_universal_contract_and_wald_sprt_branch_closure() -> None:
 
     # UTC timestamp branches: datetime object, invalid string, non-str, naive datetime, mismatched
     # pairs
-    dt_start = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
-    dt_end = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
-    dt_long_start = datetime(2026, 11, 30, 3, 0, tzinfo=UTC)
+    dt_start = datetime(2026, 11, 30, 8, 0, tzinfo=timezone.utc)
+    dt_end = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
+    dt_long_start = datetime(2026, 11, 30, 3, 0, tzinfo=timezone.utc)
     state, wins, _ = evaluate_multi_window_burn_rate(
         short_window_failures=0,
         short_window_total=100,
