@@ -14,13 +14,15 @@ are not production measurements and they are not L4 evidence.
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
+import os
 import platform
 import re
+import shutil
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -49,6 +51,19 @@ TRUTH_STATEMENT: Final[str] = (
 def _git(*args: str) -> str:
     completed = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True)
     return completed.stdout.strip()
+
+
+def _scratch_dir() -> Path:
+    """Explicit per-run scratch root for the timed fixtures, removed at exit.
+
+    The name is unique (pid + monotonic nanoseconds) and created with mode 0o700,
+    so concurrent runs cannot collide and the fixtures are never world-readable.
+    """
+    root = Path(os.environ.get("NEXUS_BENCH_SCRATCH") or "/tmp")
+    scratch = root / f"wave9-bench-{os.getpid()}-{time.monotonic_ns()}"
+    scratch.mkdir(mode=0o700, parents=True, exist_ok=False)
+    atexit.register(shutil.rmtree, scratch, ignore_errors=True)
+    return scratch
 
 
 def _frames() -> np.ndarray:
@@ -169,7 +184,7 @@ def run(trials: int) -> dict[str, Any]:
     frames = _frames()
     audio = _audio()
     executor = PortraitSceneOmegaExecutor()
-    scratch = Path(tempfile.mkdtemp(prefix="wave9-bench-"))
+    scratch = _scratch_dir()
     source = scratch / "source.avi"
     encode_media_container(
         source,

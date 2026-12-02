@@ -589,6 +589,8 @@ class RealMediaVerticalSliceOrchestrator:
             key = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
             _require_key_length(key)
         else:
+            # Generated once and persisted (keyfile + keyring row) so a later
+            # instance verifies the same passports: never an ephemeral per-instance key.
             key = secrets.token_bytes(32)
             self._persist_keyfile(key)
         connection.execute(
