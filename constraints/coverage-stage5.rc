@@ -1,0 +1,14 @@
+# Coverage rc for the Stage 5 workbench + memory floor (CI job `lint`).
+#
+# The floor is per-module on purpose: `nexus_ai_agent.memory` also contains
+# three PRE-EXISTING modules (eval, long_term, riemannian_vector_fallback) that
+# predate Stage 5 and sit at 0%.  Measuring the whole package without omitting
+# them would force the floor to be lowered until it measured nothing, so the
+# package source is requested (that is how `memory/__init__.py` — the lazy
+# PEP 562 export table — gets measured) and the three legacy modules are
+# omitted here, by path, rather than by lowering the number.
+[run]
+omit =
+    src/nexus_ai_agent/memory/eval.py
+    src/nexus_ai_agent/memory/long_term.py
+    src/nexus_ai_agent/memory/riemannian_vector_fallback.py
