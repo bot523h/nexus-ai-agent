@@ -178,7 +178,17 @@ async def test_download_refuses_private_url_before_temp_file(temp_download_dir: 
 
 
 @pytest.mark.parametrize(
-    "oversize_mode", ["declared", "streamed", "timeout", "cancelled", "terminal"]
+    "oversize_mode",
+    [
+        "declared",
+        "invalid-length",
+        "negative-length",
+        "streamed",
+        "timeout",
+        "cancelled",
+        "terminal",
+        "success",
+    ]
 )
 async def test_download_rejects_over_limit_and_cleans_temp_file(
     temp_download_dir: Path,
@@ -198,11 +208,12 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
             return 512 * 1024 * 1024 + 1
 
     class FakeResponse:
-        headers = (
-            {"content-length": str(512 * 1024 * 1024 + 1)}
-            if oversize_mode == "declared"
-            else {}
-        )
+        headers = {
+            "declared": {"content-length": str(512 * 1024 * 1024 + 1)},
+            "invalid-length": {"content-length": "unknown"},
+            "negative-length": {"content-length": "-1"},
+            "success": {"content-length": "7"},
+        }.get(oversize_mode, {})
 
         async def __aenter__(self) -> FakeResponse:
             return self
@@ -217,7 +228,10 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
         async def aiter_bytes(self):
             if oversize_mode in {"timeout", "cancelled"}:
                 await asyncio.sleep(10)
-            yield OversizedChunk(b"x")
+            if oversize_mode == "success":
+                yield b"payload"
+            else:
+                yield OversizedChunk(b"x")
 
     class FakeClient:
         def __init__(self, **kwargs: object) -> None:
@@ -254,10 +268,17 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
     elif oversize_mode == "terminal":
         with pytest.raises(RuntimeError, match="terminal failure"):
             await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+    elif oversize_mode == "success":
+        downloaded = Path(
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+        )
+        assert downloaded.read_bytes() == b"payload"
+        downloaded.unlink()
     else:
         with pytest.raises(HTTPException) as excinfo:
             await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
-        assert excinfo.value.status_code == 413
+        expected_status = 502 if oversize_mode in {"invalid-length", "negative-length"} else 413
+        assert excinfo.value.status_code == expected_status
     assert not list(temp_download_dir.glob("creative-url-*"))
 
 
