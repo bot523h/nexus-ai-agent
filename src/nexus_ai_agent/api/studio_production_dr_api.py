@@ -441,11 +441,27 @@ async def execute_restore_drill(
 # ---------------------------------------------------------------------------
 
 
+# PROCESS_EPHEMERAL by decision (see _passport_signing_key): the key exists only in
+# this interpreter's memory. It seals a passport and re-verifies it inside the same
+# request (execute_catalog_op); the server never persists a passport, never accepts
+# one for verification, and never hands the key out -- so nothing that would need
+# the same key survives a restart or reaches another replica. A passport checked
+# under another process's key (or after a restart) MUST fail; tests prove both.
 _PASSPORT_KEY: bytes | None = None
 
 
 def _passport_signing_key() -> bytes:
-    """Process-scoped sealing key for catalog passports (never persisted, never logged)."""
+    """Return this process's catalog-passport sealing key, minting it on first use.
+
+    Scope: PROCESS_EPHEMERAL. ``secrets.token_bytes(32)`` once per process, kept
+    only in module memory: never persisted, never logged, never returned to a
+    client (responses carry ``passport_key_id`` / ``passport_key_scope`` only).
+    The only verification site is the request that minted the passport
+    (``execute_catalog_op`` -> ``_verify_catalog_passport``), so no restart or
+    other replica ever has to verify a passport sealed here. A passport checked
+    under a different process's key is rejected by its HMAC -- intended
+    behaviour, not a key-rotation gap.
+    """
     global _PASSPORT_KEY  # one lazily minted process-wide secret
     if _PASSPORT_KEY is None:
         _PASSPORT_KEY = secrets.token_bytes(32)

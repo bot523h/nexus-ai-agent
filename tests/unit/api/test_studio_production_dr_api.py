@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -567,3 +568,88 @@ def test_png_tamper_is_a_change_for_every_value_of_the_last_byte() -> None:
         tampered = _flip_last_byte(data)
         assert tampered != data, value
         assert tampered[:-1] == data[:-1] and tampered[-1] == value ^ 0x01
+
+
+# --------------------------------------------------------------------------- #
+# Passport sealing key: PROCESS_EPHEMERAL scope (see _passport_signing_key)
+# --------------------------------------------------------------------------- #
+
+
+def _mint_passport_through_the_route(client: TestClient) -> tuple[dict[str, Any], bytes]:
+    response = _post(
+        client,
+        "/execute-catalog-op",
+        {
+            "operation_id": "portrait.teeth_whiten_natural",
+            "project_id": "proj-1",
+            "job_id": "job-1",
+            "tenant_id": "t-1",
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return body, base64.b64decode(body["png_base64"], validate=True)
+
+
+_OTHER_PROCESS = """\
+import base64, json, sys
+from nexus_ai_agent.api import studio_production_dr_api as dr
+passport, png_b64 = json.loads(sys.stdin.read())
+key = dr._passport_signing_key()
+ok = dr._verify_catalog_passport(passport, base64.b64decode(png_b64), key) if passport else None
+print(json.dumps({"verified": ok, "key_hex": key.hex()}))
+"""
+
+
+def _run_other_process(passport: dict[str, Any], png: bytes) -> dict[str, Any]:
+    # A *real* second interpreter: its own lazily minted key, nothing shared.
+    out = subprocess.run(
+        [sys.executable, "-c", _OTHER_PROCESS],
+        input=json.dumps([passport, base64.b64encode(png).decode("ascii")]),
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=Path.cwd(),
+    )
+    return dict(json.loads(out.stdout))
+
+
+def test_signing_key_is_process_ephemeral_and_never_leaks_into_text(client: TestClient) -> None:
+    key = dr_api._passport_signing_key()
+    assert len(key) == 32 and dr_api._passport_signing_key() is key  # minted once per process
+    assert "PROCESS_EPHEMERAL" in (dr_api._passport_signing_key.__doc__ or "")
+    # Two fresh interpreters each mint their own key; none equals this process's.
+    # (an empty passport only skips verification in the child; the key is what matters here)
+    first = _run_other_process({}, b"")
+    second = _run_other_process({}, b"")
+    assert first["verified"] is None and second["verified"] is None
+    assert len({first["key_hex"], second["key_hex"], key.hex()}) == 3
+    # The key material never appears in any textual form of the response or passport.
+    body, _ = _mint_passport_through_the_route(client)
+    passport = body["passport"]
+    texts = [json.dumps(body), repr(body), str(body), repr(passport), str(passport)]
+    for secret in (key.hex(), repr(key), str(key), base64.b64encode(key).decode("ascii")):
+        assert secret not in texts, "signing key leaked into a response/passport text form"
+    assert (
+        body["passport_key_id"] == dr_api._PASSPORT_KEY_ID
+        and body["passport_key_scope"] == "process"
+    )
+    assert body["passport_verified"] is True
+
+
+def test_a_passport_from_another_process_or_after_a_restart_fails_verification(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body, png = _mint_passport_through_the_route(client)
+    passport = body["passport"]
+    key = dr_api._passport_signing_key()
+    # Sealed and re-verified under this process's key: PASS ...
+    assert dr_api._verify_catalog_passport(passport, png, key) is True
+    # ... under a real other interpreter's key (its own mint): FAIL ...
+    other = _run_other_process(passport, png)
+    assert other["verified"] is False and other["key_hex"] != key.hex()
+    # ... and after a restart (module state gone, a fresh key is minted): FAIL.
+    monkeypatch.setattr(dr_api, "_PASSPORT_KEY", None)
+    fresh = dr_api._passport_signing_key()
+    assert fresh != key
+    assert dr_api._verify_catalog_passport(passport, png, fresh) is False
