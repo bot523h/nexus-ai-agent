@@ -1,0 +1,82 @@
+{
+  "benchmarks": {
+    "container_decode_trim_encode_verify": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.134263,
+      "median": 0.133953,
+      "min": 0.133349,
+      "per_second": 7.465,
+      "seconds": [
+        0.133953,
+        0.135487,
+        0.133349
+      ],
+      "std": 0.0009
+    },
+    "full_vertical_slice": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.295482,
+      "median": 0.299741,
+      "min": 0.285879,
+      "per_second": 3.336,
+      "seconds": [
+        0.299741,
+        0.300826,
+        0.285879
+      ],
+      "std": 0.006805
+    },
+    "portrait_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.142525,
+      "median": 0.141881,
+      "min": 0.141778,
+      "per_second": 7.048,
+      "seconds": [
+        0.141778,
+        0.143915,
+        0.141881
+      ],
+      "std": 0.000984
+    },
+    "scene_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.203919,
+      "median": 0.202964,
+      "min": 0.20031,
+      "per_second": 4.927,
+      "seconds": [
+        0.20031,
+        0.208483,
+        0.202964
+      ],
+      "std": 0.003404
+    }
+  },
+  "fixture": {
+    "audio_sample_rate": 48000,
+    "audio_seconds": 1.0,
+    "frame_rate": "24/1",
+    "frames": 12,
+    "height": 64,
+    "width": 96
+  },
+  "generated_at": "2026-12-02T10:12:11.523696+00:00",
+  "git": {
+    "branch": "arena/wave9-real-media-vertical-slice-and-orphan-closure",
+    "dirty": false,
+    "head_sha": "20f3fba20b268dfe0578c2fcd269b1cc8cc8928f",
+    "short": "20f3fba20b26"
+  },
+  "platform": "Linux-6.8.0-1055-gke-x86_64-with-glibc2.41",
+  "python": "3.13.15",
+  "schema": "nexus.benchmark.wave9.v2",
+  "source_revision": "20f3fba20b268dfe0578c2fcd269b1cc8cc8928f",
+  "trials": 3,
+  "truth": {
+    "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
+    "l4": false,
+    "production": false
+  },
+  "warmups": 1
+}
