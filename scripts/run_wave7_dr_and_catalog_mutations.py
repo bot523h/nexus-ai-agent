@@ -101,6 +101,16 @@ _INFRA_TOKENS = ("ERROR collecting", "SyntaxError", "collected 0 items", "no tes
 
 TEST_TIMEOUT_S = 300
 
+#: The only verdicts classified as infrastructure failures, and therefore the
+#: only ones a single retry may follow: our own wall clock expired (``TIMEOUT``),
+#: pytest reported a collection/infrastructure crash (``INVALID_INFRA``), the run
+#: was interrupted (exit 2) or pytest died of an internal error (exit 3).  Every
+#: other reading -- ``SURVIVED``, a red baseline, a usage error (exit 4), no
+#: tests collected (exit 5), a non-zero exit without a ``FAILED`` line -- is a
+#: semantic measurement of the mutant and is final: it is reported as measured
+#: and a retry can never turn it into a kill.
+_INFRA_VERDICTS = frozenset({"TIMEOUT", "INVALID_INFRA", "INVALID_EXIT_2", "INVALID_EXIT_3"})
+
 
 @dataclass(frozen=True)
 class Mutant:
@@ -837,25 +847,86 @@ def _annotate(level: str, title: str, message: str) -> None:
     print(f"::{level} title={title}::{text}", flush=True)
 
 
-def _judge(tests: Sequence[str], *, accept: str) -> tuple[str, str]:
-    """Run ``tests`` and return ``(verdict, tail)``.
+@dataclass(frozen=True)
+class Judgement:
+    """One evaluation of ``tests``: the final verdict and its full provenance."""
 
-    ``accept`` is the verdict that ends the evaluation at once (``SURVIVED`` for
-    an unmutated tree, ``VALID_KILL`` for a mutant).  Anything else — a timeout,
-    an infrastructure verdict, a red baseline — is retried exactly once, because
-    a shared runner can hiccup once but a deterministic property cannot: a
-    second identical reading is reported as the result.
+    verdict: str
+    first_verdict: str
+    retried: bool
+    tail: str
+
+    @property
+    def provenance(self) -> str:
+        if not self.retried:
+            return "first attempt"
+        return f"retry after infra verdict {self.first_verdict}"
+
+
+def _judge(tests: Sequence[str], *, accept: str) -> Judgement:
+    """Run ``tests`` once; retry exactly once, and only after an infra verdict.
+
+    ``accept`` is the verdict that ends the evaluation at once (``SURVIVED``
+    for an unmutated tree, ``VALID_KILL`` for a mutant).  A semantic reading is
+    final and is never retried into a different verdict; only
+    :data:`_INFRA_VERDICTS` earn one retry, after which the second reading is
+    the result whatever it is.  Both readings are kept in the Judgement so the
+    report can state the first attempt, the retry reason and the final result
+    separately.
     """
     completed = _run(tests)
-    verdict = _verdict(completed)
-    if verdict == accept:
-        return verdict, _tail(completed, 400)
+    first = _verdict(completed)
+    if first == accept or first not in _INFRA_VERDICTS:
+        return Judgement(first, first, False, _tail(completed))
     retry = _run(tests)
-    return _verdict(retry), _tail(retry)
+    return Judgement(_verdict(retry), first, True, _tail(retry))
 
 
-def run(mutants: Sequence[Mutant], *, verbose: bool = True) -> tuple[int, list[str]]:
+def _import_root_problem() -> str | None:
+    """Prove a pytest subprocess in :func:`_test_env` imports THIS tree.
+
+    Returns ``None`` when ``nexus_ai_agent`` resolves under ``REPO/src`` (the
+    isolated worktree when the campaign runs from one), otherwise a one-line
+    description of where it resolved instead.  A campaign that mutated one tree
+    while importing another would score every mutant SURVIVED; this fails
+    closed before the first mutant is written.
+    """
+    probe = "import nexus_ai_agent, sys; sys.stdout.write(nexus_ai_agent.__file__ or '')"
+    expected = str(REPO / "src")
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", probe],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            env=_test_env(),
+            timeout=120,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "the import probe timed out"
+    if completed.returncode != 0:
+        return f"the import probe exited {completed.returncode}: {_tail(completed, 300)}"
+    resolved = (completed.stdout or "").strip()
+    if not resolved.startswith(expected + os.sep):
+        return f"nexus_ai_agent resolved to {resolved or '<none>'}, not under {expected}"
+    return None
+
+
+def run(
+    mutants: Sequence[Mutant], *, verbose: bool = True
+) -> tuple[int, list[str], dict[str, int]]:
+    """Mutate, judge and restore every mutant.
+
+    Returns ``(killed, failures, stats)``.  ``stats`` keeps the retry
+    classification apart from the verdicts: ``first_attempt_kills`` versus
+    ``infra_retry_kills`` and the total number of infra retries spent.
+    """
     failures: list[str] = []
+    stats = {"first_attempt_kills": 0, "infra_retry_kills": 0, "infra_retries": 0}
+
+    def note_retries(*judgements: Judgement) -> None:
+        stats["infra_retries"] += sum(1 for j in judgements if j.retried)
 
     def fail(mutant_id: str, message: str, detail: str = "") -> None:
         failures.append(f"{mutant_id}: {message}")
@@ -874,44 +945,70 @@ def run(mutants: Sequence[Mutant], *, verbose: bool = True) -> tuple[int, list[s
         original = mutant.module.read_bytes()
         digest = hashlib.sha256(original).hexdigest()
         text = original.decode("utf-8")
-        statement, node = _ast_delta(text, text.replace(mutant.anchor, mutant.replacement))
+        mutated_text = text.replace(mutant.anchor, mutant.replacement)
+        statement, node = _ast_delta(text, mutated_text)
         if verbose:
             print(f"\n=== {mutant.mutant_id}  {mutant.property_broken}")
             print(f"  ast: {mutant.module.name} {statement} / {node}")
 
-        baseline, tail = _judge(mutant.tests, accept="SURVIVED")  # exit 0 on unmutated code
-        if baseline != "SURVIVED":
+        baseline = _judge(mutant.tests, accept="SURVIVED")  # exit 0 on unmutated code
+        note_retries(baseline)
+        if baseline.verdict != "SURVIVED":
             fail(
                 mutant.mutant_id,
-                f"baseline not GREEN ({baseline}) — mutant is not meaningful",
-                tail,
+                f"baseline not GREEN ({baseline.verdict}; {baseline.provenance}) — "
+                "mutant is not meaningful",
+                baseline.tail,
             )
             continue
         if verbose:
-            print("  baseline: GREEN")
+            print(f"  baseline: GREEN [{baseline.provenance}]")
 
         _purge_bytecode(mutant.module)
-        mutant.module.write_text(text.replace(mutant.anchor, mutant.replacement), encoding="utf-8")
+        mutant.module.write_text(mutated_text, encoding="utf-8")
+        applied = mutant.module.read_text(encoding="utf-8") == mutated_text  # applied as intended
         try:
-            verdict, tail = _judge(mutant.tests, accept="VALID_KILL")
+            judgement = _judge(mutant.tests, accept="VALID_KILL")
         finally:
             mutant.module.write_bytes(original)
             _purge_bytecode(mutant.module)
-        if _sha256(mutant.module) != hashlib.sha256(original).digest():  # restoration guard
+        note_retries(judgement)
+        restored_sha = _sha256(mutant.module)
+        if restored_sha != hashlib.sha256(original).digest():  # restoration guard
             fail(mutant.mutant_id, "source NOT restored byte-identically")
             continue
-        if verdict != "VALID_KILL":
-            fail(mutant.mutant_id, f"{verdict} — property NOT caught", tail)
+        if not applied:
+            fail(mutant.mutant_id, "mutation NOT applied to the intended source file")
+            continue
+        if judgement.verdict != "VALID_KILL":
+            fail(
+                mutant.mutant_id,
+                f"{judgement.verdict} — property NOT caught "
+                f"(first attempt: {judgement.first_verdict}; {judgement.provenance})",
+                judgement.tail,
+            )
             continue
 
-        restored, tail = _judge(mutant.tests, accept="SURVIVED")
-        if restored != "SURVIVED":
-            fail(mutant.mutant_id, f"restored tree not GREEN ({restored})", tail)
+        restored = _judge(mutant.tests, accept="SURVIVED")
+        note_retries(restored)
+        if restored.verdict != "SURVIVED":
+            fail(
+                mutant.mutant_id,
+                f"restored tree not GREEN ({restored.verdict}; {restored.provenance})",
+                restored.tail,
+            )
             continue
         killed += 1
+        if judgement.retried:
+            stats["infra_retry_kills"] += 1
+        else:
+            stats["first_attempt_kills"] += 1
         if verbose:
-            print(f"  mutant: VALID_KILL; restored: GREEN; sha {digest[:12]}")
-    return killed, failures
+            print(
+                f"  mutant: VALID_KILL [{judgement.provenance}]; "
+                f"restored: GREEN [{restored.provenance}]; sha {digest[:12]}"
+            )
+    return killed, failures, stats
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -948,12 +1045,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not selected:
             raise SystemExit(f"no mutant matched {sorted(wanted)}")
 
-    killed, failures = run(selected)
-    print(f"\n=== summary: {killed}/{len(selected)} VALID_KILL", flush=True)
+    root_problem = _import_root_problem()
+    if root_problem is not None:
+        raise SystemExit(f"FAIL CLOSED — {root_problem}")
+    print(f"import root: {REPO / 'src'} (verified by a subprocess probe)", flush=True)
+
+    killed, failures, stats = run(selected)
+    print(
+        f"\n=== summary: {killed}/{len(selected)} VALID_KILL "
+        f"(first attempt {stats['first_attempt_kills']}, "
+        f"after infra retry {stats['infra_retry_kills']}; "
+        f"infra retries spent {stats['infra_retries']})",
+        flush=True,
+    )
     _annotate(
         "notice" if not failures else "error",
         "wave7 campaign summary",
-        f"{killed}/{len(selected)} VALID_KILL; failures: {len(failures)}",
+        f"{killed}/{len(selected)} VALID_KILL (first attempt "
+        f"{stats['first_attempt_kills']}, after infra retry {stats['infra_retry_kills']}; "
+        f"infra retries spent {stats['infra_retries']}); failures: {len(failures)}",
     )
     if failures:
         for failure in failures:
