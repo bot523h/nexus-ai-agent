@@ -539,7 +539,7 @@ def test_decode_header_mismatch_is_detected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _one_slice(engine, input_media)
-    real_decode = orch_mod.decode_media
+    real_decode = decode_media
 
     def wrong_header(path: Path, **kwargs: object) -> object:
         stream = real_decode(path, **kwargs)  # type: ignore[arg-type]
@@ -639,5 +639,5 @@ def test_gc_tolerates_a_vanished_entry(
             raise OSError("gone")
         return real_lstat(path)
 
-    monkeypatch.setattr(orch_mod.os, "lstat", flaky_lstat)
+    monkeypatch.setattr(os, "lstat", flaky_lstat)
     assert orchestrator.gc_unreferenced_cas_blobs() == 0

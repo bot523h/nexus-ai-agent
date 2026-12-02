@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from real_media_fixtures import FRAME_RATE, SAMPLE_RATE, synthetic_audio, synthetic_frames
 
+from nexus_ai_agent.creative.composition import scene_imaging
 from nexus_ai_agent.creative.real_media_vertical_slice import (
     portrait_scene_omega_executor as omega,
 )
@@ -299,9 +300,7 @@ def test_perspective_correct_guards_an_ill_conditioned_homography(
     def _bad_rectification(img: np.ndarray, quad: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return img, np.diag([1e9, 1.0, 1.0])
 
-    monkeypatch.setattr(
-        omega.scene_imaging, "homography_perspective_rectification", _bad_rectification
-    )
+    monkeypatch.setattr(scene_imaging, "homography_perspective_rectification", _bad_rectification)
     with pytest.raises(OperationExecutionError):
         omega._perspective_correct(frame)
 

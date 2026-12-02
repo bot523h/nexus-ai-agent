@@ -28,6 +28,7 @@ from nexus_ai_agent.creative.real_media_vertical_slice.media_container_io import
     decode_media,
     encode_media_container,
     encode_y4m,
+    probe_and_verify_decoded_output,
 )
 from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
     RealMediaVerticalSliceOrchestrator,
@@ -225,7 +226,7 @@ def test_load_passport_and_valid_chain(tmp_path: Path, monkeypatch: pytest.Monke
 def test_probe_failure_cleans_the_claim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     orchestrator = _engine(tmp_path, monkeypatch)
     source = _source(tmp_path)
-    real_probe = orch_mod.probe_and_verify_decoded_output
+    real_probe = probe_and_verify_decoded_output
 
     def failed_probe(*args: object, **kwargs: object) -> object:
         return replace(real_probe(*args, **kwargs), verified=False)  # type: ignore[arg-type]

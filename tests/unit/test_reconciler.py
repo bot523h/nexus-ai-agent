@@ -65,7 +65,9 @@ def _open(db: Path) -> tuple[SQLiteCheckpointAdapter, SQLiteCheckpointLifecycleS
 def _count_rows(db: Path, table: str) -> int:
     conn = sqlite3.connect(db)
     try:
-        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        row = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+        assert row is not None
+        return int(row[0])
     finally:
         conn.close()
 
@@ -256,7 +258,7 @@ def test_scan_error_disables_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     adapter = SQLiteCheckpointAdapter(str(db))
     reconciler = CheckpointReconciler(adapter, store)
 
-    def _boom(thread_id: str) -> list:
+    def _boom(thread_id: str) -> list[object]:
         raise sqlite3.OperationalError("simulated connection error")
 
     monkeypatch.setattr(adapter, "list_checkpoints", _boom)

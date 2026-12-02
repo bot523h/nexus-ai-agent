@@ -782,9 +782,9 @@ def _enqueue_job_without_a_worker(
     async def _enqueue() -> str:
         job_id = await registry.create_job(job_type, payload)
         await registry.queue.shutdown()
-        return job_id
+        return str(job_id)
 
-    return _run_async(_enqueue())
+    return str(_run_async(_enqueue()))
 
 
 class _StubApplication:
@@ -811,9 +811,9 @@ class ApiEnv:
 
 def _reset_storage_caches() -> None:
     """Drop the cached engine/session factory so the next path is used."""
-    db_module._engine = None  # type: ignore[attr-defined]
-    db_module._engine_path = None  # type: ignore[attr-defined]
-    db_module._session_factory = None  # type: ignore[attr-defined]
+    db_module._engine = None
+    db_module._engine_path = None
+    db_module._session_factory = None
     db_module._initialized_paths.clear()
 
 
@@ -1070,7 +1070,9 @@ def test_every_gated_operation_fails_closed_without_security_configuration(api_e
     assert deviations == {}, f"operations that are not fail-closed: {deviations}"
 
 
-def test_every_gated_operation_rejects_missing_credentials(api_env: ApiEnv, monkeypatch) -> None:
+def test_every_gated_operation_rejects_missing_credentials(
+    api_env: ApiEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Configured security must reject a caller that presents no credential."""
     _arm_security(monkeypatch)
     inventory = build_inventory(api_env.app)
@@ -1078,7 +1080,9 @@ def test_every_gated_operation_rejects_missing_credentials(api_env: ApiEnv, monk
     assert deviations == {}, f"operations that accepted a missing credential: {deviations}"
 
 
-def test_every_gated_operation_rejects_wrong_credentials(api_env: ApiEnv, monkeypatch) -> None:
+def test_every_gated_operation_rejects_wrong_credentials(
+    api_env: ApiEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Configured security must reject wrong credentials of every kind."""
     _arm_security(monkeypatch)
     inventory = build_inventory(api_env.app)
@@ -1096,7 +1100,8 @@ def test_every_gated_operation_rejects_wrong_credentials(api_env: ApiEnv, monkey
 
 
 def test_the_dashboard_surface_opens_with_the_configured_bearer_token(
-    api_env: ApiEnv, monkeypatch
+    api_env: ApiEnv,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The dashboard is reachable with its own token — and only with it."""
     _arm_security(monkeypatch)
@@ -1115,7 +1120,8 @@ def test_the_dashboard_surface_opens_with_the_configured_bearer_token(
 
 
 def test_the_studio_surface_enforces_project_scope_after_authentication(
-    api_env: ApiEnv, monkeypatch
+    api_env: ApiEnv,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Authentication is not authorization: the project scope still applies."""
     _arm_security(monkeypatch)
@@ -1156,7 +1162,8 @@ def test_the_studio_surface_enforces_project_scope_after_authentication(
 
 
 def test_the_legacy_creative_surface_opens_only_with_a_valid_signature(
-    api_env: ApiEnv, monkeypatch
+    api_env: ApiEnv,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The HMAC gate must run before the handler, and reject stale signatures."""
     _arm_security(monkeypatch)
@@ -1210,7 +1217,9 @@ def test_the_legacy_creative_surface_opens_only_with_a_valid_signature(
 
 
 def test_the_webhook_surface_opens_only_with_the_configured_shared_secret(
-    api_env: ApiEnv, monkeypatch, sample_telegram_update: dict[str, Any]
+    api_env: ApiEnv,
+    monkeypatch: pytest.MonkeyPatch,
+    sample_telegram_update: dict[str, Any],
 ) -> None:
     """The webhook has its own secret boundary, independent of the API token."""
     _arm_security(monkeypatch)
@@ -1255,7 +1264,9 @@ def test_the_webhook_surface_opens_only_with_the_configured_shared_secret(
     assert not stub.update_queue.empty()
 
 
-def test_a_valid_credential_never_opens_another_surface(api_env: ApiEnv, monkeypatch) -> None:
+def test_a_valid_credential_never_opens_another_surface(
+    api_env: ApiEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The gates are independent: one surface's credential opens nothing else."""
     _arm_security(monkeypatch)
 
@@ -1293,7 +1304,8 @@ def test_a_valid_credential_never_opens_another_surface(api_env: ApiEnv, monkeyp
 
 
 def test_a_rejected_creative_request_creates_no_job_and_persists_no_upload(
-    api_env: ApiEnv, monkeypatch
+    api_env: ApiEnv,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The gate must run before the body is parsed and before anything is written."""
     _arm_security(monkeypatch)
@@ -1477,7 +1489,9 @@ def test_nested_root_mount_table_keeps_route_object_identity(api_env: ApiEnv) ->
     assert list(api_env.app.router.routes) == before_routes
 
 
-def test_a_newly_registered_unprotected_route_is_detected(api_env: ApiEnv, monkeypatch) -> None:
+def test_a_newly_registered_unprotected_route_is_detected(
+    api_env: ApiEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A new, unprotected operation must turn the inventory red.
 
     The probe route is registered on the live application for the duration of
@@ -1522,7 +1536,8 @@ def test_a_newly_registered_unprotected_route_is_detected(api_env: ApiEnv, monke
 
 
 def test_a_mounted_sub_application_cannot_hide_from_the_inventory(
-    api_env: ApiEnv, monkeypatch
+    api_env: ApiEnv,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A mounted sub-application is a second way to hide an operation.
 

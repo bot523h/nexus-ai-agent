@@ -17,6 +17,7 @@ Two things are proven here (Wave 3B):
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 from contextlib import asynccontextmanager
@@ -172,7 +173,7 @@ async def test_cli_is_a_dry_run_by_default(
         }
     )
     code = await reconciler._run(
-        reconciler.argparse.Namespace(
+        argparse.Namespace(
             workspace_root=str(tmp_path),
             apply_repair=False,
             queue_db=None,
