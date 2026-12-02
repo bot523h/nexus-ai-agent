@@ -1,0 +1,236 @@
+{
+  "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+  "head_sha": "e07ac716364c22f29b65bdd587e02fc2f177885a",
+  "iterations_per_trial": 1,
+  "live_multi_region_cluster_verified": false,
+  "measured_at_utc": "2026-12-01T17:14:13+00:00",
+  "ok": true,
+  "python": "3.11.2",
+  "schema": "nexus.wave8.l4_and_allen_benchmark.v1",
+  "trials": 3,
+  "workloads": {
+    "allen_interval_algebra_16node_closure": {
+      "max_ms": 12.336465,
+      "median_ms": 11.534864,
+      "min_ms": 11.434183,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 12.336465,
+      "samples_ms": [
+        11.434183,
+        11.534864,
+        12.336465
+      ],
+      "stddev_ms": 0.49443800327341325,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            11.434183
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            11.534864
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            12.336465
+          ]
+        }
+      ]
+    },
+    "deterministic_replay_oracle_k5": {
+      "max_ms": 3.224223,
+      "median_ms": 3.220706,
+      "min_ms": 3.169382,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 3.224223,
+      "samples_ms": [
+        3.169382,
+        3.224223,
+        3.220706
+      ],
+      "stddev_ms": 0.03069760453737918,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            3.169382
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            3.224223
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            3.220706
+          ]
+        }
+      ]
+    },
+    "l4_certification_orchestrator_wal_e2e": {
+      "max_ms": 5096.804458,
+      "median_ms": 5000.981179,
+      "min_ms": 4843.400862,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 5096.804458,
+      "samples_ms": [
+        5000.981179,
+        4843.400862,
+        5096.804458
+      ],
+      "stddev_ms": 127.94988574298857,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            5000.981179
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            4843.400862
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            5096.804458
+          ]
+        }
+      ]
+    },
+    "nonlinear_trim_calculus_6ops_exact_q": {
+      "max_ms": 3.244942,
+      "median_ms": 2.993186,
+      "min_ms": 2.960994,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 3.244942,
+      "samples_ms": [
+        3.244942,
+        2.993186,
+        2.960994
+      ],
+      "stddev_ms": 0.15547983529705708,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            3.244942
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            2.993186
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            2.960994
+          ]
+        }
+      ]
+    },
+    "universal_surface_contracts_94_ops": {
+      "max_ms": 5265.828375,
+      "median_ms": 4920.149921,
+      "min_ms": 4718.675182,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 5265.828375,
+      "samples_ms": [
+        4718.675182,
+        4920.149921,
+        5265.828375
+      ],
+      "stddev_ms": 276.7255802610966,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            4718.675182
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            4920.149921
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            5265.828375
+          ]
+        }
+      ]
+    },
+    "wald_sprt_w1_ks_slo_canary_gate": {
+      "max_ms": 0.74933,
+      "median_ms": 0.707612,
+      "min_ms": 0.701697,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 0.74933,
+      "samples_ms": [
+        0.74933,
+        0.701697,
+        0.707612
+      ],
+      "stddev_ms": 0.02596241333800335,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            0.74933
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            0.701697
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            0.707612
+          ]
+        }
+      ]
+    }
+  },
+  "worktree_dirty": false
+}

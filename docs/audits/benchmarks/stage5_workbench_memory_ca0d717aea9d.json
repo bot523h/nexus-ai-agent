@@ -1,0 +1,111 @@
+{
+  "git_head": "ca0d717aea9d5d7323a513dc08f6b3edc45bdbcc",
+  "git_worktree_clean": true,
+  "measured_at": "2026-12-01T20:17:42.684603+00:00",
+  "numpy": "2.4.6",
+  "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
+  "python": "3.11.2",
+  "results": [
+    {
+      "description": "1,000-clip exact rational ripple insert/delete + conservation verify",
+      "detail": {
+        "clips": 1000,
+        "digest": "24ebda0183c2ffaabf660dc136f38a3f8eab7df6cd00e0d2643952a8f93a719a"
+      },
+      "max_ms": 174.703,
+      "median_ms": 172.569,
+      "min_ms": 169.131,
+      "trials_ms": [
+        172.569,
+        174.703,
+        169.131
+      ],
+      "workload": "timeline_1000_clip_nle"
+    },
+    {
+      "description": "512x512 BT.2020 luma waveform, RGB parade, CbCr vectorscope, CIE 1976 gamut",
+      "detail": {
+        "bands": 256,
+        "gamut": "pass",
+        "grid": 128,
+        "mean_luma": 0.500019
+      },
+      "max_ms": 443.718,
+      "median_ms": 434.227,
+      "min_ms": 422.724,
+      "trials_ms": [
+        434.227,
+        422.724,
+        443.718
+      ],
+      "workload": "viewer_bt2020_scopes_gamut"
+    },
+    {
+      "description": "Myers O(ND) over 500 clips + PSNR/SSIM/CIEDE2000 on a 256x256 frame pair",
+      "detail": {
+        "ops": 501,
+        "psnr": 13.9945
+      },
+      "max_ms": 35.721,
+      "median_ms": 35.565,
+      "min_ms": 32.648,
+      "trials_ms": [
+        32.648,
+        35.565,
+        35.721
+      ],
+      "workload": "myers_revision_comparator"
+    },
+    {
+      "description": "Project->Plan->Pin->Compile->Verify->Seal->Decision with idempotent replay",
+      "detail": {
+        "decision": "accept",
+        "digest": "25748dff67cb03cf"
+      },
+      "max_ms": 198.833,
+      "median_ms": 166.772,
+      "min_ms": 162.497,
+      "trials_ms": [
+        198.833,
+        162.497,
+        166.772
+      ],
+      "workload": "workbench_vertical_slice_e2e"
+    },
+    {
+      "description": "12-node chain, Joseph abduction + do() surgery + prediction, 200 repetitions",
+      "detail": {
+        "mu_y": 2.0,
+        "verdict": "estimated"
+      },
+      "max_ms": 70.451,
+      "median_ms": 59.848,
+      "min_ms": 56.67,
+      "trials_ms": [
+        59.848,
+        70.451,
+        56.67
+      ],
+      "workload": "pearl_counterfactual_joseph"
+    },
+    {
+      "description": "1,000-node provenance DAG orphan/clock-skew/digest reconciliation",
+      "detail": {
+        "nodes": 1000,
+        "signature": "cce3b13839bda127"
+      },
+      "max_ms": 13.202,
+      "median_ms": 12.46,
+      "min_ms": 11.281,
+      "trials_ms": [
+        13.202,
+        11.281,
+        12.46
+      ],
+      "workload": "lineage_reconciler_1000_nodes"
+    }
+  ],
+  "suite": "stage5_workbench_memory",
+  "trials": 3,
+  "version": "3.13.0"
+}

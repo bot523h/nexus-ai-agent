@@ -32,8 +32,10 @@ PRODUCTION_ROOTS = (
 # cannot be added here casually: a module must first become statically reachable
 # from a production root. W3-B/W3-C should remove names as they wire them.
 ORPHAN_CEILING: dict[str, frozenset[str]] = {
-    # ambisonics_binaural_fdn / cinema_kernels / spine_lineage / wiener_denoise
-    # are wired by the Wave 9 real-media vertical slice (PR #380).
+    # ambisonics_binaural_fdn / cinema_kernels are wired by Wave 8
+    # (creative/studio_workbench/scientific_engine_bridge.py) and spine_lineage /
+    # wiener_denoise by the Wave 9 real-media vertical slice; all four left the
+    # ceiling in v3.13.0. The merged ceiling is the intersection of both sides.
     "creative/audio_engine": frozenset(
         {
             "nexus_ai_agent.creative.audio_engine.av_subframe_foley_sync",
