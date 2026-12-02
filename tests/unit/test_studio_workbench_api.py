@@ -39,6 +39,9 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path) -> TestClient:  # type: ig
     monkeypatch.delenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", raising=False)
     monkeypatch.delenv("NEXUS_STUDIO_CALLER_ROLE", raising=False)
     monkeypatch.delenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", raising=False)
+    # Operator-only by default: no gateway key means no elevation path at all.
+    monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
+    monkeypatch.setenv("NEXUS_STUDIO_ROLE_GATEWAY_DB", str(tmp_path / "role_gateway.db"))
     from nexus_ai_agent.config.settings import get_settings
 
     get_settings.cache_clear()
@@ -505,23 +508,34 @@ class TestServerBoundRoleAuthority:
         assert response.status_code == 403
         assert "unknown Studio role" in response.json()["detail"]
 
-    def test_api_honours_a_server_signed_role_binding(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    def test_the_legacy_role_signing_key_no_longer_elevates(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from nexus_ai_agent.api import studio_workbench_api as api
+        """E3 regression: the PR #378 header scheme grants nothing any more.
+
+        ``NEXUS_STUDIO_ROLE_SIGNING_KEY`` fell back to the shared dashboard
+        token, so a signature over ``f"{actor_id}:{role}"`` was mintable by
+        every Studio client.  With no gateway key configured the header is
+        ignored outright and the elevation attempt is refused.
+        """
+        import hashlib
+        import hmac
 
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
         monkeypatch.setenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", "role-signing-secret-0001")
-        signature = api._role_signature("role-signing-secret-0001", "ops-1", "studio_admin")
+        legacy = hmac.new(
+            b"role-signing-secret-0001", b"ops-1:studio_admin", hashlib.sha256
+        ).hexdigest()
         response = self._post(
             client,
-            headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": signature},
+            headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": legacy},
             actor_role="studio_admin",
             actor_id="ops-1",
-            key="key-signed-ok",
+            key="key-legacy-signed",
         )
-        assert response.status_code == 200, response.text
-        assert response.json()["decision"] == "accept"
+        assert response.status_code == 403
+        assert "nor signed by the deployment gateway" in response.json()["detail"]
+        assert not (tmp_path / "ledger.db").exists()
 
         forged = self._post(
             client,
@@ -531,7 +545,7 @@ class TestServerBoundRoleAuthority:
             key="key-signed-bad",
         )
         assert forged.status_code == 403
-        assert "nor signed by the deployment" in forged.json()["detail"]
+        assert "nor signed by the deployment gateway" in forged.json()["detail"]
 
     def test_api_accepts_a_per_actor_server_role_map(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -590,36 +604,50 @@ class TestServerBoundRoleAuthority:
         )
         assert response.status_code == 200, response.text
 
-    def test_a_signed_body_claim_without_a_header_is_accepted(
+    def test_a_legacy_signed_body_claim_no_longer_elevates(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from nexus_ai_agent.api import studio_workbench_api as api
+        """The same regression through the body claim: bound role or nothing."""
+        import hashlib
+        import hmac
 
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
         monkeypatch.setenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", "role-signing-secret-0001")
-        signature = api._role_signature("role-signing-secret-0001", "ops-2", "studio_admin")
-        accepted = self._post(
+        legacy = hmac.new(
+            b"role-signing-secret-0001", b"ops-2:studio_admin", hashlib.sha256
+        ).hexdigest()
+        refused = self._post(
             client,
-            headers={"X-Studio-Role-Signature": signature},
+            headers={"X-Studio-Role-Signature": legacy},
             actor_role="studio_admin",
             actor_id="ops-2",
             key="key-body-signed",
         )
-        assert accepted.status_code == 200, accepted.text
-        refused = self._post(
+        assert refused.status_code == 403
+        assert "bound to role 'studio_operator'" in refused.json()["detail"]
+        forged = self._post(
             client,
             headers={"X-Studio-Role-Signature": "1" * 64},
             actor_role="studio_admin",
             actor_id="ops-2",
             key="key-body-forged",
         )
-        assert refused.status_code == 403
-        assert "signature does not verify" in refused.json()["detail"]
+        assert forged.status_code == 403
+        assert "bound to role 'studio_operator'" in forged.json()["detail"]
 
-    def test_an_unreadable_setting_means_unsigned_only(
+    def test_an_unreadable_setting_means_no_elevation_path(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from nexus_ai_agent.api import studio_workbench_api as api
+        """Unreadable settings: operator-only still works, a key fails closed.
+
+        Without a gateway key there is nothing to audit, so the surface keeps
+        serving bound roles.  With one configured the gateway cannot prove the
+        key differs from the Studio token, and an unproven separation is the
+        exact flaw being fixed — so it refuses with ``503``.
+        """
+        from fastapi import HTTPException
+
+        from nexus_ai_agent.api import studio_role_gateway as gateway
 
         def explode() -> object:
             raise RuntimeError("settings unavailable")
@@ -627,9 +655,18 @@ class TestServerBoundRoleAuthority:
         import nexus_ai_agent.config.settings as settings_module
 
         monkeypatch.delenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", raising=False)
+        monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
         monkeypatch.setattr(settings_module, "get_settings", explode)
-        assert api._role_signature_secret() is None
-        assert api._verify_role_signature("a", "studio_admin", "0" * 64) is False
+        assert gateway.load_gateway_role_key() is None
+        assert gateway.authorize_role_elevation("v2.x.y", actor_id="a") is None
+
+        monkeypatch.setenv(
+            "NEXUS_STUDIO_GATEWAY_ROLE_KEY", "gw-key-7a3F9c1E-b2D4e6F8-0123456789abcdef"
+        )
+        with pytest.raises(HTTPException) as excinfo:
+            gateway.load_gateway_role_key()
+        assert excinfo.value.status_code == 503
+        assert str(excinfo.value.detail).startswith(gateway.CODE_SECRET_AUDIT_UNAVAILABLE)
 
     def test_the_authoritative_role_helper_is_the_only_authority(self) -> None:
         from fastapi import HTTPException

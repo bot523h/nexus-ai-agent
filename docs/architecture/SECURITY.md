@@ -112,6 +112,53 @@ credentials ([ADR 0006](adr/0006-capability-pack-trust-root.md)):
 - Consent flags that widen the boundary (`NEXUS_LLM_STRICT_PRIVACY`, `slideshow_allow_image_upload`, `ai_memory_enabled`) are opt-in and fail closed.
 - The bot is private by construction: an empty allow-list means *nobody*, not *everybody*.
 
+## 5a. Studio role elevation — the gateway key trust model
+
+**Default: operator-only.** A Studio caller's role comes from the deployment, not
+from the request: `NEXUS_STUDIO_ACTOR_ROLES_JSON` (per-actor) or
+`NEXUS_STUDIO_CALLER_ROLE` (default `studio_operator`). An unsigned
+`X-Studio-Caller-Role` may only *restate* that role. With no gateway key
+configured, an `X-Studio-Role-Signature` is ignored outright and elevation is
+impossible — `src/nexus_ai_agent/api/studio_role_gateway.py`,
+`tests/unit/test_studio_role_gateway.py::TestOperatorOnlyDefault`.
+
+**Why the previous scheme was removed.** `NEXUS_STUDIO_ROLE_SIGNING_KEY` fell back
+to `NEXUS_DASHBOARD_TOKEN`, the one credential every Studio client already holds,
+and the signed payload was `f"{actor_id}:{role}"` — no audience, no expiry, no
+nonce. Every token holder could mint `studio_admin` and replay it forever, so the
+privilege boundary was fictional. That path is gone;
+`TestServerBoundRoleAuthority::test_the_legacy_role_signing_key_no_longer_elevates`
+is the regression.
+
+**Opt-in elevation.** `NEXUS_STUDIO_GATEWAY_ROLE_KEY` is a *separate* secret held by
+one trusted gateway (a reverse proxy or an identity broker), never by a browser or
+an API client. It must be ≥ 32 bytes with ≥ 16 distinct byte values and is compared
+constant-time (`hmac.compare_digest`) against every other configured secret; a key
+that is short, uniform or shared answers `503` with a stable code
+(`studio_role_gateway_key_*`) and serves nothing. The gateway signs an assertion —
+HMAC-SHA256 over the RFC 8785 (JCS) bytes of
+`{"actor_id", "aud": "nexus-studio", "exp", "iat", "nonce", "role"}` — valid for at
+most 300 s, with at most 30 s of clock lead, bound to the request's actor, and
+spendable exactly once. The nonce ledger is a SQLite table (durable across restarts
+and workers) pruned by `exp`, so it is bounded by the validity window.
+
+**Inside the write lock.** A valid assertion elevates one request. Before the nonce
+is even looked up, `commit_role_assertion()` opens `BEGIN IMMEDIATE` and re-reads the
+actor's directory row: it must be `ACTIVE` and already hold the asserted role
+(Invariant 17). An actor revoked between request parsing and the transaction is
+refused, and keeps its nonce unspent.
+
+**If the key leaks.** Assume elevation to the roles the directory grants, for at most
+300 s per assertion, for actors that are `ACTIVE` — nothing the directory does not
+already allow, and nothing replayable. Response: set the affected actors to `REVOKED`
+(instant, enforced in-transaction), then rotate: generate a new key
+(`python -c "import secrets; print(secrets.token_urlsafe(32))"`), update the gateway
+and the deployment together, and restart. Removing the variable entirely is always a
+safe state — the surface falls back to operator-only. Key material is never logged:
+`GatewayRoleKey` renders a truncated fingerprint and `'[redacted]'`.
+
+Mutation evidence: `A01`-`A14` in `scripts/run_stage5_workbench_memory_mutations.py`.
+
 ## 6. Review checklist for a boundary-touching PR
 
 1. Which boundary (§1) does this change touch, and which control in §2 covers it?

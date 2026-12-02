@@ -7,6 +7,10 @@ Four endpoints over the Stage 5 vertical slice:
 * ``POST /api/studio/v2/workbench/execute-vertical-slice``
 * ``POST /api/studio/v2/workbench/causal-counterfactual``
 
+ROLE AUTHORITY: the caller's role is server-bound (operator-only by default).
+Elevation exists only when a deployment provisions a dedicated gateway key —
+see :mod:`nexus_ai_agent.api.studio_role_gateway` for the trust model.
+
 LAZY-IMPORT SAFETY: this module imports *nothing* from
 ``creative.studio_workbench`` or ``memory.counterfactual_engine`` at module
 scope.  Every heavy import lives inside a route function, so
@@ -19,8 +23,6 @@ via :func:`require_studio_caller`.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import json
 import os
 import tempfile
@@ -31,6 +33,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from nexus_ai_agent.api.studio_role_gateway import (
+    ROLE_ALIASES,
+    STUDIO_ROLES,
+    authorize_role_elevation,
+)
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
 router = APIRouter(prefix="/api/studio/v2/workbench", tags=["studio-workbench"])
@@ -90,17 +97,12 @@ class CounterfactualRequest(BaseModel):
 WORKBENCH_ROLE_HEADER = "X-Studio-Caller-Role"
 WORKBENCH_ROLE_SIGNATURE_HEADER = "X-Studio-Role-Signature"
 
-#: Canonical Studio roles, lowest privilege first.  The letters of the scale are
-#: fixed here, not in the request: a client cannot introduce a role.
-_STUDIO_ROLES: tuple[str, ...] = ("studio_viewer", "studio_operator", "studio_admin")
-_ROLE_ALIASES: dict[str, str] = {
-    "viewer": "studio_viewer",
-    "studio_viewer": "studio_viewer",
-    "operator": "studio_operator",
-    "studio_operator": "studio_operator",
-    "admin": "studio_admin",
-    "studio_admin": "studio_admin",
-}
+#: Canonical Studio roles, lowest privilege first.  The scale is owned by
+#: :mod:`nexus_ai_agent.api.studio_role_gateway` so the elevation gateway and
+#: this surface can never disagree about which roles exist; a client cannot
+#: introduce one either way.
+_STUDIO_ROLES: tuple[str, ...] = STUDIO_ROLES
+_ROLE_ALIASES: dict[str, str] = ROLE_ALIASES
 #: Roles allowed to publish (seal) a passport (Law R31).
 _SEALING_ROLES: frozenset[str] = frozenset({"studio_operator", "studio_admin"})
 #: Role the shared dashboard token is bound to unless the deployment says
@@ -203,67 +205,69 @@ def _bound_role_for(actor_id: str) -> str:
     return _canonical_role(os.environ.get("NEXUS_STUDIO_CALLER_ROLE", DEFAULT_CALLER_ROLE))
 
 
-def _role_signature_secret() -> str | None:
-    """The secret that may *sign* a role claim, or ``None`` when unconfigured."""
-    explicit = os.environ.get("NEXUS_STUDIO_ROLE_SIGNING_KEY", "").strip()
-    if explicit:
-        return explicit
-    try:
-        from nexus_ai_agent.config.settings import get_settings
-
-        token = get_settings().api_dashboard_token
-    except Exception:  # noqa: BLE001 - an unreadable setting means "unsigned only"
-        return None
-    return str(token) if token else None
-
-
-def _role_signature(secret: str, actor_id: str, role: str) -> str:
-    return hmac.new(
-        secret.encode("utf-8"),
-        f"{actor_id}:{role}".encode(),
-        hashlib.sha256,
-    ).hexdigest()
-
-
-def _verify_role_signature(actor_id: str, role: str, signature: str) -> bool:
-    secret = _role_signature_secret()
-    if not secret or not signature:
-        return False
-    expected = _role_signature(secret, actor_id, role)
-    return hmac.compare_digest(expected, signature.strip().lower())
-
-
 def _resolve_authoritative_role(
     actor_id: str,
     declared_role: str,
     header_role: str | None = None,
     role_signature: str | None = None,
+    *,
+    now: Fraction | None = None,
+    gateway_store_path: str | None = None,
 ) -> str:
     """Derive the caller's role from the *server*, not from the request (P0-1).
 
     ``X-Studio-Caller-Role`` is an unsigned client header, so on its own it can
     never raise a caller above the role the deployment grants that principal.
-    The only ways to obtain a role other than the server-bound one are (a) the
-    server-side actor map, or (b) an HMAC-SHA256 ``X-Studio-Role-Signature``
-    over ``f"{actor_id}:{role}"`` computed with the deployment secret.
+    The default posture is **operator-only**: roles come from
+    ``NEXUS_STUDIO_CALLER_ROLE`` / ``NEXUS_STUDIO_ACTOR_ROLES_JSON`` and nothing
+    else, so with no gateway key configured an ``X-Studio-Role-Signature`` is
+    ignored and elevation is impossible.
+
+    A deployment that genuinely needs elevation provisions a *separate*
+    ``NEXUS_STUDIO_GATEWAY_ROLE_KEY``, held by one trusted gateway and provably
+    different from the Studio token (see
+    :mod:`nexus_ai_agent.api.studio_role_gateway`); the gateway then issues a
+    short-lived, single-use, audience-bound assertion that elevates exactly one
+    request.  The earlier scheme — an HMAC over ``f"{actor_id}:{role}"`` keyed by
+    the shared dashboard token — is gone: it let every holder of that token sign
+    any role, so the boundary it drew was fictional.
+
+    ``now`` and ``gateway_store_path`` are optional seams for callers that need
+    a deterministic clock or an explicit store; the positional parameters and
+    the return type are unchanged, so existing callers keep working.
     """
     bound = _bound_role_for(actor_id)
     header_claim = _canonical_role(header_role) if header_role and header_role.strip() else None
     claim = _canonical_role(declared_role)
-    if header_claim is not None and header_claim != bound:
-        if not _verify_role_signature(actor_id, header_claim, role_signature or ""):
+    granted = authorize_role_elevation(
+        role_signature,
+        actor_id=actor_id,
+        now=now,
+        store_path=gateway_store_path,
+    )
+    requested = claim if header_claim is None else header_claim
+    if requested != bound:
+        if granted is None:
+            if header_claim is not None:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        f"caller header role {header_claim!r} is neither the server-bound "
+                        f"role {bound!r} nor signed by the deployment gateway"
+                    ),
+                )
+            raise HTTPException(
+                status_code=403,
+                detail=f"caller is bound to role {bound!r}; the request claims {claim!r}",
+            )
+        if granted != requested:
             raise HTTPException(
                 status_code=403,
                 detail=(
-                    f"caller header role {header_claim!r} is neither the server-bound "
-                    f"role {bound!r} nor signed by the deployment"
+                    f"the gateway assertion grants {granted!r}; the request claims {requested!r}"
                 ),
             )
-        bound = header_claim
-    elif header_claim is None and role_signature:
-        if not _verify_role_signature(actor_id, claim, role_signature):
-            raise HTTPException(status_code=403, detail="role signature does not verify")
-        bound = claim
+        bound = requested
     if claim != bound:
         raise HTTPException(
             status_code=403,
@@ -409,6 +413,15 @@ async def execute_vertical_slice(
     request still executing is ``409``, an actor that may not seal is ``403``, a
     corrupted content-addressed artifact is ``422``, an oversized request is
     ``422``, and a missing production signing key is ``503``.
+
+    Role elevation follows the same order (401 -> 400/422 -> 403): a malformed
+    ``X-Studio-Role-Signature`` is ``400``, an assertion this server cannot
+    process (wrong audience, expired, future-dated, window over five minutes) is
+    ``422``, an assertion that does not grant what the request claims is
+    ``403``, and a gateway key that is missing its own identity — too short, too
+    uniform, or equal to another configured secret — is ``503``.  With no
+    ``NEXUS_STUDIO_GATEWAY_ROLE_KEY`` configured the header is ignored entirely
+    and no request can be elevated.
     """
     from nexus_ai_agent.creative.studio_workbench.workbench_orchestrator import (
         Actor,

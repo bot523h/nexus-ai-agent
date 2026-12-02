@@ -3059,3 +3059,40 @@ contract, not a heuristic:
   threshold moves, and that two cuts with the same threshold but different frames
   get different JSD verdicts.
 
+## 2026-11-30 — The Studio role-elevation key is not the Studio token (P0)
+
+**Decision.** Role elevation on the Studio Workbench surface is opt-in and keyed by
+a dedicated secret, `NEXUS_STUDIO_GATEWAY_ROLE_KEY`. The PR #378 scheme — an HMAC
+over `f"{actor_id}:{role}"` whose key fell back to `NEXUS_DASHBOARD_TOKEN` — is
+removed, not deprecated.
+
+**Why.** The dashboard token is the credential every Studio client holds. Signing
+role claims with it meant any client could mint `studio_admin`, and the payload
+carried no audience, no expiry and no nonce, so one captured header worked forever.
+A boundary whose key is issued to the parties it constrains is not a boundary.
+
+**Who may hold the key.** Exactly one trusted gateway — a reverse proxy or identity
+broker that authenticates humans before the Studio surface sees the request. Never a
+browser, never an API client, never the same vault entry as the dashboard token. The
+surface refuses to serve elevation if the key is shorter than 32 bytes, has fewer
+than 16 distinct byte values, or equals any other configured secret
+(`hmac.compare_digest`): it answers `503` with a stable `studio_role_gateway_key_*`
+code rather than degrading to a weaker mode.
+
+**If it leaks.** The blast radius is bounded by design: an assertion lives at most
+300 s, is single-use (durable nonce ledger), is bound to one actor and one audience,
+and is re-checked inside `BEGIN IMMEDIATE` against the ACTIVE actor row, so a leaked
+key can only reach roles the directory already grants to actors that are still
+active. Containment is immediate without a deploy: set those actors to `REVOKED`.
+
+**Rotation.** Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`;
+update the gateway and the deployment environment together and restart (assertions
+in flight fail closed within their 300 s window, which is the accepted cost of having
+no second key slot). Unsetting the variable is always safe: the surface returns to
+operator-only, where no request can be elevated at all.
+
+**Evidence.** `tests/unit/test_studio_role_gateway.py` (real SQLite + real HMAC), the
+#378 suite in `tests/unit/test_studio_workbench_api.py` (45 tests, three rewritten to
+assert the removal), mutants `A01`-`A14` of
+`scripts/run_stage5_workbench_memory_mutations.py`, and
+`docs/architecture/SECURITY.md` §5a.
