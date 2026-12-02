@@ -22,6 +22,7 @@ if str(_SCRIPTS) not in sys.path:
 
 from deploy_smoke import (  # noqa: E402
     CheckResult,
+    _read_json_response,
     check_contract,
     check_healthz,
     check_manifest,
@@ -235,6 +236,10 @@ def test_healthz_probe_fails_when_unreachable() -> None:
 
 def test_readyz_probe_passes(stub_url: str) -> None:
     assert check_readyz(stub_url, timeout=5).status == "PASS"
+
+
+def test_json_reader_handles_plain_text_readiness(stub_url: str) -> None:
+    assert _read_json_response(f"{stub_url}/readyz", timeout=5) == (200, None)
 
 
 def test_webhook_gate_probe_passes(stub_url: str) -> None:

@@ -167,39 +167,23 @@ async def _serve_webhook(
         initialization_attempted = True
         await application.initialize()
         initialized = True
+        post_init = getattr(application, "post_init", None)
+        if not callable(post_init):
+            raise RuntimeError("webhook application has no post_init startup hook")
+        # Match PTB's polling lifecycle explicitly: initialize, then run the
+        # registered startup hook before the bot starts accepting work. This
+        # performs asset reconciliation, exclusive queue ownership/recovery,
+        # feature-engine binding, reminder restore, journal backfill, and
+        # optional self-vitals setup in one shared implementation.
+        await post_init(application)
         bot_data = getattr(application, "bot_data", {})
-        asset_service = bot_data.get("asset_library_service")
-        settings = get_settings()
-        asset_root = bot_data.get("asset_library_root")
-        asset_db = bot_data.get("asset_library_db_path")
-        if asset_root is None:
-            asset_root = settings.asset_library_root
-        if asset_db is None:
-            asset_db = settings.asset_library_db_path
-        if asset_service is not None or asset_root is not None or asset_db is not None:
-            from nexus_ai_agent.creative.assets.service import reconcile_configured_asset_library
-
-            bot_data["asset_library_startup_report"] = await reconcile_configured_asset_library(
-                service=asset_service, root=asset_root, db_path=asset_db
-            )
-        job_queue = bot_data.get("job_queue")
-        if job_queue is not None:
-            # task-283: webhook mode must obey the same ownership contract as
-            # polling mode.  ``post_init`` normally already acquired the lock
-            # during ``initialize()`` above; re-asserting it here is an
-            # idempotent no-op for the owner and fails closed for a process that
-            # somehow reached this line without ownership.  Recovery must never
-            # run under uncertain ownership, so this precedes
-            # ``resume_pending`` — never the other way round.
-            await job_queue.acquire_ownership()
-            await job_queue.resume_pending()
+        if not isinstance(bot_data, dict):
+            raise RuntimeError("webhook application bot_data is unavailable")
         await application.start()
         started = True
         # 2) Register the webhook.  Telegram will echo `webhook_secret` back
         #    in TELEGRAM_SECRET_TOKEN_HEADER on every delivery.
         await application.bot.set_webhook(url=webhook_url, secret_token=webhook_secret)
-        if isinstance(bot_data, dict):
-            bot_data["startup_status"] = {"state": "ready", "degraded": False}
 
         # 3) Serve.  uvicorn installs SIGINT/SIGTERM handlers that set
         #    `should_exit`; the server then stops accepting connections and

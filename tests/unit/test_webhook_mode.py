@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Generator
 from types import SimpleNamespace
 from typing import Any
 
@@ -39,11 +40,11 @@ class StubApplication:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_api_state():
+def _isolate_api_state() -> Generator[None, None, None]:
     """Remove state keys set by a test so tests never leak into each other."""
     yield
     for key in ("webhook_application", "webhook_secret"):
-        api_app.state._state.pop(key, None)  # type: ignore[attr-defined]
+        api_app.state._state.pop(key, None)
 
 
 # ── run-mode selection priority ───────────────────────────────────────
@@ -341,13 +342,18 @@ def test_webhook_failure_cleans_acquired_resources(
     class FakeApp:
         def __init__(self) -> None:
             self.events: list[str] = []
-            self.bot_data = {"job_queue": FakeQueue(self.events)}
+            self.bot_data: dict[str, Any] = {"job_queue": FakeQueue(self.events)}
             self.bot = self
 
         async def initialize(self) -> None:
             self.events.append("initialize")
             if failure_phase == "initialize":
                 raise RuntimeError("initialize boom")
+
+        async def post_init(self, application: Any) -> None:
+            queue = self.bot_data["job_queue"]
+            await queue.acquire_ownership()
+            await queue.resume_pending()
 
         async def start(self) -> None:
             self.events.append("start")
@@ -393,6 +399,11 @@ def test_webhook_failure_cleans_acquired_resources(
                 log_level="info",
             )
         )
+    assert application.bot_data["startup_status"] == {
+        "state": "failed",
+        "phase": "webhook_startup",
+        "degraded": False,
+    }
     assert application.events.count("shutdown") == 1
     assert application.events.count("queue_shutdown") == 1, (
         "every cleanup path must release queue ownership exactly once"
@@ -438,11 +449,17 @@ def test_webhook_acquires_ownership_before_recovery(
     class Recorder:
         def __init__(self) -> None:
             self.events: list[str] = []
-            self.bot_data = {"job_queue": RecorderQueue(self.events)}
+            self.bot_data: dict[str, Any] = {"job_queue": RecorderQueue(self.events)}
             self.bot = self
 
         async def initialize(self) -> None:
             self.events.append("initialize")
+
+        async def post_init(self, application: Any) -> None:
+            queue = self.bot_data["job_queue"]
+            await queue.acquire_ownership()
+            await queue.resume_pending()
+            self.bot_data["startup_status"] = {"state": "ready", "degraded": False}
 
         async def start(self) -> None:
             self.events.append("start")

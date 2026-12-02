@@ -164,6 +164,21 @@ def test_readyz_does_not_echo_database_exception_text(
     assert "u:***REDACTED***@h" in logs
 
 
+def test_readyz_returns_combined_reason_when_database_and_startup_fail(
+    ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    application = app_module.app.state.runtime_application
+    application.bot_data["startup_status"] = {"state": "failed", "detail": "startup secret"}
+    monkeypatch.setenv("NEXUS_DB_PATH", "/missing/readyz-test.sqlite3")
+    settings_module.get_settings.cache_clear()
+    try:
+        response = ready_client.get("/readyz")
+    finally:
+        settings_module.get_settings.cache_clear()
+    assert response.status_code == 503
+    assert response.text == "NOT_READY"
+
+
 def test_readyz_sanitizes_startup_details(
     ready_client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -178,6 +193,133 @@ def test_readyz_sanitizes_startup_details(
     assert response.text == "STARTUP_NOT_COMPLETE"
     assert "SECRET-DSN-postgres://u:p@h/db" not in response.text + str(response.headers)
     assert "u:p@h" not in caplog.text
+
+
+def test_readyz_handles_api_lifespan_without_bot_application(
+    ready_client: TestClient,
+) -> None:
+    state = app_module.app.state
+    saved_runtime = getattr(state, "runtime_application", None)
+    saved_webhook = getattr(state, "webhook_application", None)
+    for name in ("runtime_application", "webhook_application"):
+        if hasattr(state, name):
+            delattr(state, name)
+    try:
+        response = ready_client.get("/readyz")
+    finally:
+        if saved_runtime is not None:
+            state.runtime_application = saved_runtime
+        if saved_webhook is not None:
+            state.webhook_application = saved_webhook
+    assert response.status_code == 200
+    assert response.text == "ok"
+
+
+def test_webhook_startup_fails_closed_without_post_init_hook(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import sys
+
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    class BrokenApplication:
+        bot_data: Any = None
+        bot: BrokenApplication
+
+        def __init__(self) -> None:
+            self.bot = self
+
+        async def initialize(self) -> None:
+            return None
+
+        async def stop(self) -> None:
+            return None
+
+        async def shutdown(self) -> None:
+            return None
+
+    class FakeConfig:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            return None
+
+    class FakeServer:
+        def __init__(self, config: object) -> None:
+            return None
+
+        async def serve(self) -> None:
+            return None
+
+    monkeypatch.setitem(
+        sys.modules, "uvicorn", SimpleNamespace(Config=FakeConfig, Server=FakeServer)
+    )
+    with pytest.raises(RuntimeError, match="no post_init startup hook"):
+        asyncio.run(
+            webhook_module._serve_webhook(
+                application=BrokenApplication(),
+                api_app=app_module.app,
+                webhook_url="https://example.test/webhook",
+                webhook_secret="webhook-secret-for-test",
+                host="127.0.0.1",
+                port=8000,
+                log_level="info",
+            )
+        )
+
+
+def test_webhook_startup_fails_closed_when_post_init_loses_bot_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import sys
+
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    class BrokenApplication:
+        bot_data: Any = {}
+        bot: BrokenApplication
+
+        def __init__(self) -> None:
+            self.bot = self
+
+        async def initialize(self) -> None:
+            return None
+
+        async def post_init(self, application: object) -> None:
+            self.bot_data = None
+
+        async def stop(self) -> None:
+            return None
+
+        async def shutdown(self) -> None:
+            return None
+
+    class FakeConfig:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            return None
+
+    class FakeServer:
+        def __init__(self, config: object) -> None:
+            return None
+
+        async def serve(self) -> None:
+            return None
+
+    monkeypatch.setitem(
+        sys.modules, "uvicorn", SimpleNamespace(Config=FakeConfig, Server=FakeServer)
+    )
+    with pytest.raises(RuntimeError, match="bot_data is unavailable"):
+        asyncio.run(
+            webhook_module._serve_webhook(
+                application=BrokenApplication(),
+                api_app=app_module.app,
+                webhook_url="https://example.test/webhook",
+                webhook_secret="webhook-secret-for-test",
+                host="127.0.0.1",
+                port=8000,
+                log_level="info",
+            )
+        )
 
 
 def test_webhook_readiness_waits_for_bot_and_real_api_lifespan(
@@ -213,6 +355,11 @@ def test_webhook_readiness_waits_for_bot_and_real_api_lifespan(
 
         async def initialize(self) -> None:
             return None
+
+        async def post_init(self, application: object) -> None:
+            await self.bot_data["job_queue"].acquire_ownership()
+            await self.bot_data["job_queue"].resume_pending()
+            self.bot_data["startup_status"] = {"state": "ready", "degraded": False}
 
         async def start(self) -> None:
             return None

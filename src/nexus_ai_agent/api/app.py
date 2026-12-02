@@ -408,28 +408,6 @@ async def healthz() -> dict[str, str]:
     return {"status": "ok"}
 
 
-def runtime_app_version() -> str:
-    """Installed distribution version with a repo-checkout fallback."""
-    from importlib.metadata import PackageNotFoundError
-    from importlib.metadata import version as distribution_version
-
-    try:
-        return distribution_version("nexus-ai-agent")
-    except PackageNotFoundError:
-        version_file = Path(__file__).resolve().parents[3] / "VERSION"
-        if version_file.is_file():
-            return version_file.read_text(encoding="utf-8").strip()
-        return "unknown"
-
-
-def _deployment_identity() -> dict[str, object]:
-    """Deploy identity: app version always; git SHA only when baked in."""
-    identity: dict[str, object] = {"version": runtime_app_version()}
-    deploy_sha = (os.environ.get("NEXUS_DEPLOY_GIT_SHA") or "").strip()
-    identity["deploy_git_sha"] = deploy_sha or None
-    return identity
-
-
 def _log_sanitized_readiness_exception(event: str, exc: BaseException) -> None:
     """Log useful readiness diagnostics without retaining a DSN password."""
     from nexus_ai_agent.maintenance.redact import redact_text
