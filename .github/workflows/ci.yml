@@ -69,6 +69,17 @@ jobs:
             printf '::warning title=mypy::%s error line(s) in total\n' "$(grep -cE ': error:' mypy.log || true)"
             exit 1
           fi
+      # The three Stage 5 memory modules this wave rewrote are held to
+      # ``--strict`` on top of the repo-wide run: they carry the audit's causal
+      # and anytime-valid guarantees, so an untyped ``Any`` leaking through
+      # them is a finding, not a style preference.  Scoped to those paths so the
+      # pre-existing codebase is not forced to change in this PR.
+      - name: mypy --strict (Stage 5 memory remediation surface)
+        run: |
+          mypy --strict \
+            src/nexus_ai_agent/memory/counterfactual_engine.py \
+            src/nexus_ai_agent/memory/lineage_reconciler.py \
+            src/nexus_ai_agent/memory/sequential_inference.py
       # Dependency truth (audit A-05): undeclared imports / unused declarations
       # are a red build. Optional integrations are allow-listed in pyproject.
       # Same annotation treatment as mypy.
@@ -122,6 +133,40 @@ jobs:
           # -rs: skip REASONS are part of the contract — an optional-dependency
           # skip must be intentional and visible, never silent (task-132).
           pytest -v -rfEs -m "not slow" --tb=short 2>&1 | tee pytest.log
+      # ── Stage 5 coverage floor ──────────────────────────────────────────────
+      # The PR #378 audit noted the Stage 5 surfaces had no enforced coverage
+      # floor: the campaign could silently lose a branch and still be green.
+      # This step pins the 16 modules the Stage 5 waves actually ship at 99%
+      # line+branch (the focused local run reports 100%).  They are the seven
+      # workbench modules, the eight Stage 5 memory modules (one of which is
+      # `memory/__init__.py`, the lazy PEP 562 export table) and the workbench
+      # API router.  That `__init__.py` is only reachable by requesting the
+      # `nexus_ai_agent.memory` *package*, so the package source is requested
+      # and `constraints/coverage-stage5.rc` omits the three PRE-EXISTING memory
+      # modules (eval, long_term, riemannian_vector_fallback) that predate
+      # Stage 5 and sit at 0%.  Omission by path keeps the floor honest: a
+      # package-level number that cannot distinguish the two would either fail
+      # forever or be lowered until it measured nothing.
+      - name: Stage 5 workbench + memory coverage floor (99% line+branch)
+        env:
+          COVERAGE_FILE: /tmp/.coverage.stage5_workbench_memory
+        run: |
+          pytest -q \
+            tests/unit/creative/studio_workbench \
+            tests/unit/memory \
+            tests/unit/test_studio_workbench_api.py \
+            tests/integration/test_studio_workbench_vertical_slice_e2e.py \
+            --cov=nexus_ai_agent.creative.studio_workbench.timeline_calculus \
+            --cov=nexus_ai_agent.creative.studio_workbench.media_viewer_geometry \
+            --cov=nexus_ai_agent.creative.studio_workbench.revision_comparator \
+            --cov=nexus_ai_agent.creative.studio_workbench.storyboard_delivery_bridge \
+            --cov=nexus_ai_agent.creative.studio_workbench.workbench_orchestrator \
+            --cov=nexus_ai_agent.creative.studio_workbench.scientific_engine_bridge \
+            --cov=nexus_ai_agent.creative.studio_workbench \
+            --cov=nexus_ai_agent.memory \
+            --cov=nexus_ai_agent.api.studio_workbench_api \
+            --cov-config=constraints/coverage-stage5.rc \
+            --cov-branch --cov-report=term-missing --cov-fail-under=99
       # Raw job logs and artifacts live on a blob store that is not reachable
       # from every reviewer environment; the failing test ids are therefore
       # also surfaced as check annotations (readable through the Checks API).
@@ -594,6 +639,15 @@ jobs:
           NEXUS_RUN_MUTATION_CAMPAIGN: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: pytest -q tests/unit/creative/studio/test_wave6b_studio_mutation_campaign.py
+      - name: Stage 5 Workbench + Memory Mutation Campaign (75/75 must be killed)
+        # Waves 1-5 ship 75 mutants (40 across creative/studio_workbench, 35
+        # across the Stage 5 memory suite).  The harness pins PYTHONPATH to the
+        # worktree it mutates and restores every file byte-for-byte, so the
+        # cleanliness step below is the proof that nothing leaked.
+        working-directory: ${{ runner.temp }}/mutation-worktree
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/run_stage5_workbench_memory_mutations.py
       - name: Playground Marketplace Wave 6 Mutation Campaign (60/60 must be killed)
         # Same detachment pattern as the other two campaigns: the worktree keeps
         # the checkout pristine, bytecode writing stays off so no __pycache__
