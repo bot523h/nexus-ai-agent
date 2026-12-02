@@ -1,0 +1,157 @@
+"""The Wave 9 benchmark artifacts must be honest, head-bound evidence.
+
+A benchmark number is only evidence when it can be attributed to an exact tree and
+when the reader can tell what was measured.  These tests hold the artifact contract
+from both sides:
+
+* the validator in ``scripts/benchmark_wave9_real_media_slice.py`` rejects a dirty
+  ``source_revision`` (a ``-dirty`` suffix or ``git.dirty`` true), a revision that is
+  not the HEAD it is claimed to describe, a row without exactly one execution tier,
+  and a report that claims production or L4 truth;
+* every committed artifact is re-validated, and its ``source_revision`` must be HEAD
+  or an ancestor whose only later commits are evidence files — a committed artifact
+  can never name the commit that contains it, so the enforceable form of "matches
+  git HEAD_CODE" is "describes a revision after which no code changed".
+
+The tiers are a truth statement, not decoration: ``REAL_MEDIA_FILE`` means the
+measured path decoded, transformed and re-encoded a container on disk; ``SYNTHETIC``
+means it transformed in-memory arrays only.  A row never mixes the two.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Final
+
+ROOT: Final[Path] = Path(__file__).resolve().parents[2]
+SCRIPT: Final[Path] = ROOT / "scripts" / "benchmark_wave9_real_media_slice.py"
+ARTIFACTS: Final[Path] = ROOT / "docs" / "audits" / "benchmarks"
+EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
+    "docs/audits/benchmarks/",
+    "docs/README.md",
+    "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
+)
+REVISION: Final[str] = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _load_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("benchmark_wave9_real_media_slice", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+BENCHMARK: Final[ModuleType] = _load_script()
+
+
+def _report(
+    *,
+    revision: str = REVISION,
+    dirty: bool = False,
+    tiers: tuple[str | None, ...] = ("REAL_MEDIA_FILE", "SYNTHETIC"),
+    production: bool = False,
+    l4: bool = False,
+) -> dict[str, Any]:
+    rows = {
+        f"bench_{index}": {"execution_tier": tier, "median": 0.1}
+        for index, tier in enumerate(tiers)
+    }
+    return {
+        "schema": BENCHMARK.SCHEMA,
+        "source_revision": revision,
+        "truth": {
+            "execution_scope": BENCHMARK.TRUTH_STATEMENT,
+            "production": production,
+            "l4": l4,
+        },
+        "git": {"head_sha": revision, "short": revision[:12], "dirty": dirty},
+        "benchmarks": rows,
+    }
+
+
+def test_validator_accepts_a_clean_head_bound_artifact() -> None:
+    assert BENCHMARK.validate_artifact(_report(), REVISION) == []
+
+
+def test_validator_rejects_a_dirty_source_revision() -> None:
+    dirty_revision = f"{REVISION}-dirty"
+    problems = BENCHMARK.validate_artifact(_report(revision=dirty_revision, dirty=True), REVISION)
+    assert any("dirty" in problem for problem in problems)
+    assert any("40-hex" in problem for problem in problems)
+
+
+def test_validator_rejects_a_revision_that_differs_from_head() -> None:
+    other = "f" * 40
+    problems = BENCHMARK.validate_artifact(_report(revision=other), REVISION)
+    assert problems == [f"source_revision {other!r} != HEAD {REVISION!r}"]
+
+
+def test_validator_rejects_a_row_without_exactly_one_tier() -> None:
+    problems = BENCHMARK.validate_artifact(_report(tiers=("REAL_MEDIA_FILE", None)), REVISION)
+    assert any("execution_tier" in problem for problem in problems)
+    problems = BENCHMARK.validate_artifact(_report(tiers=("MIXED",)), REVISION)
+    assert any("execution_tier" in problem for problem in problems)
+
+
+def test_validator_rejects_a_production_or_l4_claim() -> None:
+    problems = BENCHMARK.validate_artifact(_report(production=True, l4=True), REVISION)
+    assert "truth.production must be false" in problems
+    assert "truth.l4 must be false" in problems
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
+    artifacts = sorted(ARTIFACTS.glob("wave9_real_media_slice_*.json"))
+    assert artifacts, f"no Wave 9 benchmark artifact under {ARTIFACTS}"
+    head = _git("rev-parse", "HEAD")
+    for artifact in artifacts:
+        report = json.loads(artifact.read_text(encoding="utf-8"))
+        assert BENCHMARK.validate_artifact(report) == [], artifact.name
+        revision = report["source_revision"]
+        ancestor = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", revision, head],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert ancestor.returncode == 0, f"{artifact.name}: {revision} is not an ancestor of HEAD"
+        if revision == head:
+            continue
+        changed = [
+            line for line in _git("diff", "--name-only", f"{revision}..{head}").splitlines() if line
+        ]
+        unexpected = [
+            path
+            for path in changed
+            if not any(
+                path == allowed or path.startswith(allowed) for allowed in EVIDENCE_ONLY_PATHS
+            )
+        ]
+        assert not unexpected, (
+            f"{artifact.name} names {revision}, but code changed afterwards: {unexpected}"
+        )
+
+
+def test_markdown_report_states_the_truth_level_and_every_tier() -> None:
+    artifacts = sorted(ARTIFACTS.glob("wave9_real_media_slice_*.md"))
+    assert artifacts, f"no Wave 9 benchmark markdown under {ARTIFACTS}"
+    for artifact in artifacts:
+        text = artifact.read_text(encoding="utf-8")
+        assert "not a production measurement" in text, artifact.name
+        assert "not L4 evidence" in text, artifact.name
+        assert "| Benchmark | execution_tier |" in text, artifact.name
+        for tier in BENCHMARK.EXECUTION_TIERS:
+            assert tier in text, f"{artifact.name} never names {tier}"

@@ -54,8 +54,12 @@ each mutant runs in its own interpreter.
 from __future__ import annotations
 
 import ast
+import errno
+import hashlib
 import os
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -462,12 +466,71 @@ class KillReceipt:
     killed_by: str
 
 
+def _copy_verified(source: Path, destination: Path, *, expected_sha256: str | None = None) -> Path:
+    """Copy *source* to *destination* through a hidden temp file in the destination directory.
+
+    ``os.link`` cannot cross filesystems (``EXDEV``): when the checkout and pytest's
+    ``tmp_path`` live on different mounts, the clone has to copy bytes instead of
+    hardlinking.  A copy is never a reason to skip the campaign.  The source must be
+    a regular file (a symlinked source is refused, so the campaign can never read a
+    tree other than the one it names), the bytes are fsynced, the digest is verified
+    *before* the rename when one is supplied, and the temp file is removed on any
+    failure.
+    """
+    source_stat = os.lstat(source)
+    if not stat.S_ISREG(source_stat.st_mode):
+        raise RuntimeError(f"refusing to stage a non-regular source: {source}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".partial-{secrets.token_hex(8)}-{destination.name}")
+    digest = hashlib.sha256()
+    try:
+        with (
+            os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as reader,
+            open(temporary, "wb") as writer,
+        ):
+            for chunk in iter(lambda: reader.read(1 << 20), b""):
+                digest.update(chunk)
+                writer.write(chunk)
+            writer.flush()
+            os.fsync(writer.fileno())
+        if expected_sha256 is not None and digest.hexdigest() != expected_sha256:
+            raise RuntimeError(
+                f"staged digest {digest.hexdigest()} does not match expected {expected_sha256}"
+            )
+        os.replace(temporary, destination)
+        directory = os.open(destination.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return destination
+
+
+def _clone_copy(source: str, destination: str) -> str:
+    """``copytree`` copy function: hardlink on one filesystem, verified copy across devices."""
+    try:
+        os.link(source, destination)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        _copy_verified(Path(source), Path(destination))
+    return destination
+
+
 def _clone_tree(destination: Path) -> Path:
-    """Hardlink-copy ``src`` and ``tests`` into ``destination`` (instant, no disk)."""
+    """Clone ``src`` and ``tests`` into ``destination``.
+
+    Hardlinks when the checkout and ``destination`` share a filesystem (instant, no
+    disk) and falls back to a verified byte copy when they do not, so the campaign
+    runs on any mount layout without ever being skipped.
+    """
     destination.mkdir(parents=True, exist_ok=True)
     for name in ("src", "tests"):
-        shutil.copytree(REPO_ROOT / name, destination / name, copy_function=os.link)
-    shutil.copy(REPO_ROOT / "pyproject.toml", destination / "pyproject.toml")
+        shutil.copytree(REPO_ROOT / name, destination / name, copy_function=_clone_copy)
+    _clone_copy(str(REPO_ROOT / "pyproject.toml"), str(destination / "pyproject.toml"))
     return destination
 
 
@@ -495,6 +558,87 @@ def _failed_node_ids(stdout: str) -> list[str]:
             if node:
                 ids.append(node)
     return ids
+
+
+def test_staging_copy_is_byte_exact_and_verifies_before_publish(tmp_path: Path) -> None:
+    """The copy path used across devices is byte-exact and fails closed."""
+    payload = bytes(range(256)) * 64
+    source = tmp_path / "source.bin"
+    source.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+
+    staged = _copy_verified(source, tmp_path / "nested" / "staged.bin", expected_sha256=digest)
+    assert staged.read_bytes() == payload
+    assert hashlib.sha256(staged.read_bytes()).hexdigest() == digest
+
+    with pytest.raises(RuntimeError, match="staged digest"):
+        _copy_verified(source, tmp_path / "rejected.bin", expected_sha256="0" * 64)
+    assert not (tmp_path / "rejected.bin").exists()
+
+    link = tmp_path / "symlinked.bin"
+    link.symlink_to(source)
+    with pytest.raises(RuntimeError, match="non-regular source"):
+        _copy_verified(link, tmp_path / "from-link.bin")
+    assert not (tmp_path / "from-link.bin").exists()
+    assert not list(tmp_path.rglob(".partial-*")), "a staging temp file survived"
+
+
+def test_clone_falls_back_to_a_verified_copy_on_exdev(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """[MOCK] syscall injection: ``os.link`` raises ``EXDEV`` and the real clone copies bytes.
+
+    The injected failure is a system-call stub, disclosed as such; everything else —
+    the clone layout, the staged bytes and their digest — is the real code path.
+    """
+    real_link = os.link
+
+    def _exdev(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "link", _exdev)
+    tree = _clone_tree(tmp_path / "clone")
+    monkeypatch.setattr(os, "link", real_link)
+
+    relative = "src/nexus_ai_agent/creative/real_media_vertical_slice/media_container_io.py"
+    original = (REPO_ROOT / relative).read_bytes()
+    staged = (tree / relative).read_bytes()
+    assert staged == original
+    assert hashlib.sha256(staged).hexdigest() == hashlib.sha256(original).hexdigest()
+    assert (tree / "tests" / "architecture" / Path(__file__).name).is_file()
+
+
+def test_staging_copy_crosses_a_real_filesystem_boundary(tmp_path: Path) -> None:
+    """Prove the staging copy on two real mounts, or the same-device claim on one.
+
+    ``/dev/shm`` is a different ``st_dev`` from pytest's ``tmp_path`` on most Linux
+    hosts; when it is, ``os.link`` really fails with ``EXDEV`` and the staging copy
+    must still produce exact bytes.  When the two paths share a device the same test
+    asserts the same-device half directly — it never skips.
+    """
+    payload = b"wave9-cross-device-" + bytes(range(256)) * 32
+    digest = hashlib.sha256(payload).hexdigest()
+    source = tmp_path / "source.bin"
+    source.write_bytes(payload)
+    shared_memory = Path("/dev/shm")
+    if shared_memory.is_dir() and os.stat(shared_memory).st_dev != os.stat(tmp_path).st_dev:
+        link_target = shared_memory / f"wave9-link-{secrets.token_hex(6)}.bin"
+        with pytest.raises(OSError) as failure:
+            os.link(source, link_target)
+        assert failure.value.errno == errno.EXDEV
+        staged = _copy_verified(
+            source, shared_memory / f"wave9-copy-{secrets.token_hex(6)}.bin", expected_sha256=digest
+        )
+        try:
+            assert staged.read_bytes() == payload
+        finally:
+            staged.unlink(missing_ok=True)
+        return
+    staged = _copy_verified(source, tmp_path / "same-device.bin", expected_sha256=digest)
+    assert staged.read_bytes() == payload
+    linked = tmp_path / "same-device-link.bin"
+    os.link(source, linked)
+    assert linked.read_bytes() == payload
 
 
 def test_campaign_has_the_expected_mutants() -> None:

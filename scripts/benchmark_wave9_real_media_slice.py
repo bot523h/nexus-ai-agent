@@ -2,9 +2,13 @@
 """Head-bound N=3 benchmarks for the Wave 9 real-media vertical slice.
 
 One untimed warm-up pass runs before every measurement so import/JIT/codec table
-costs never leak into a trial.  ``--require-clean`` refuses to write artifacts
-unless ``git status --porcelain`` is empty, and the report always records the
-full and short HEAD SHA so a number can never be attributed to the wrong tree.
+costs never leak into a trial.  The script refuses to write artifacts unless
+``git status --porcelain`` is empty, binds every artifact to a bare 40-hex
+``source_revision`` (never a ``-dirty`` suffix) and labels each row with exactly
+one ``execution_tier``: ``REAL_MEDIA_FILE`` when the measured path really decodes,
+transforms and re-encodes a container on disk, ``SYNTHETIC`` when it transforms
+in-memory arrays only.  These are single-host local real-media executions — they
+are not production measurements and they are not L4 evidence.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import re
 import statistics
 import subprocess
 import sys
@@ -33,6 +38,12 @@ SAMPLE_RATE: Final[int] = 48000
 FRAME_COUNT: Final[int] = 12
 HEIGHT: Final[int] = 64
 WIDTH: Final[int] = 96
+SCHEMA: Final[str] = "nexus.benchmark.wave9.v2"
+EXECUTION_TIERS: Final[frozenset[str]] = frozenset({"REAL_MEDIA_FILE", "SYNTHETIC"})
+_REVISION = re.compile(r"[0-9a-f]{40}")
+TRUTH_STATEMENT: Final[str] = (
+    "single-host local real-media execution; not a production measurement; not L4 evidence"
+)
 
 
 def _git(*args: str) -> str:
@@ -65,10 +76,12 @@ def _audio(seconds: float = 1.0) -> np.ndarray:
 @dataclass(frozen=True)
 class Measurement:
     name: str
+    execution_tier: str
     seconds: list[float]
 
     def summary(self) -> dict[str, Any]:
         return {
+            "execution_tier": self.execution_tier,
             "seconds": [round(value, 6) for value in self.seconds],
             "min": round(min(self.seconds), 6),
             "median": round(statistics.median(self.seconds), 6),
@@ -78,14 +91,61 @@ class Measurement:
         }
 
 
-def _time(name: str, function: Callable[[], object], trials: int) -> Measurement:
+def _time(
+    name: str, execution_tier: str, function: Callable[[], object], trials: int
+) -> Measurement:
+    if execution_tier not in EXECUTION_TIERS:
+        raise ValueError(f"unknown execution tier {execution_tier!r}")
     function()  # untimed warm-up
     samples: list[float] = []
     for _ in range(trials):
         started = time.perf_counter()
         function()
         samples.append(time.perf_counter() - started)
-    return Measurement(name=name, seconds=samples)
+    return Measurement(name=name, execution_tier=execution_tier, seconds=samples)
+
+
+def validate_artifact(report: dict[str, Any], head_sha: str | None = None) -> list[str]:
+    """Every reason *report* is not honest, head-bound evidence (empty means valid).
+
+    The artifact must carry a bare 40-hex ``source_revision`` — a ``-dirty`` suffix
+    means the numbers were measured on a tree that no longer exists, so it is
+    rejected rather than recorded — with ``git.dirty`` false and ``source_revision``
+    equal to ``git.head_sha`` (and to *head_sha* when the caller passes the revision
+    the artifact is claimed to describe).  Every row must declare exactly one tier
+    from :data:`EXECUTION_TIERS`, and the report must state its truth level.
+    """
+    problems: list[str] = []
+    if report.get("schema") != SCHEMA:
+        problems.append(f"schema {report.get('schema')!r} != {SCHEMA!r}")
+    raw_git = report.get("git")
+    git: dict[str, Any] = raw_git if isinstance(raw_git, dict) else {}
+    if git.get("dirty") is not False:
+        problems.append("git.dirty is not False")
+    revision = report.get("source_revision")
+    if not isinstance(revision, str) or not _REVISION.fullmatch(revision):
+        problems.append(f"source_revision {revision!r} is not a bare 40-hex revision")
+    if isinstance(revision, str) and "-dirty" in revision:
+        problems.append(f"source_revision {revision!r} is dirty")
+    if isinstance(revision, str) and git.get("head_sha") not in (None, revision):
+        problems.append("source_revision does not match git.head_sha")
+    if head_sha is not None and revision != head_sha:
+        problems.append(f"source_revision {revision!r} != HEAD {head_sha!r}")
+    raw_benchmarks = report.get("benchmarks")
+    benchmarks: dict[str, Any] = raw_benchmarks if isinstance(raw_benchmarks, dict) else {}
+    if not benchmarks:
+        problems.append("no benchmark rows")
+    for name, row in benchmarks.items():
+        tier = row.get("execution_tier") if isinstance(row, dict) else None
+        if tier not in EXECUTION_TIERS:
+            problems.append(f"{name}: execution_tier {tier!r} not in {sorted(EXECUTION_TIERS)}")
+    raw_truth = report.get("truth")
+    truth: dict[str, Any] = raw_truth if isinstance(raw_truth, dict) else {}
+    if truth.get("production") is not False:
+        problems.append("truth.production must be false")
+    if truth.get("l4") is not False:
+        problems.append("truth.l4 must be false")
+    return problems
 
 
 def run(trials: int) -> dict[str, Any]:
@@ -196,17 +256,30 @@ def run(trials: int) -> dict[str, Any]:
             raise RuntimeError("benchmark CAS artifact disappeared")
 
     measurements = [
-        _time("container_decode_trim_encode_verify", container_roundtrip, trials),
-        _time("portrait_10_operations", portrait_batch, trials),
-        _time("scene_10_operations", scene_batch, trials),
-        _time("full_vertical_slice", full_slice, trials),
+        _time(
+            "container_decode_trim_encode_verify",
+            "REAL_MEDIA_FILE",
+            container_roundtrip,
+            trials,
+        ),
+        _time("portrait_10_operations", "SYNTHETIC", portrait_batch, trials),
+        _time("scene_10_operations", "SYNTHETIC", scene_batch, trials),
+        _time("full_vertical_slice", "REAL_MEDIA_FILE", full_slice, trials),
     ]
     orchestrator.close()
 
     head = _git("rev-parse", "HEAD")
+    if _git("rev-parse", "HEAD") != head:  # pragma: no cover - a concurrent commit
+        raise RuntimeError("HEAD moved while benchmarking; the numbers are unattributable")
     return {
-        "schema": "nexus.benchmark.wave9.v1",
+        "schema": SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source_revision": head,
+        "truth": {
+            "execution_scope": TRUTH_STATEMENT,
+            "production": False,
+            "l4": False,
+        },
         "git": {
             "head_sha": head,
             "short": head[:12],
@@ -233,8 +306,9 @@ def _markdown(report: dict[str, Any]) -> str:
     lines = [
         "# Wave 9 real-media vertical slice — benchmarks",
         "",
-        f"- HEAD: `{report['git']['head_sha']}` "
+        f"- source_revision: `{report['source_revision']}` "
         f"({report['git']['branch']}, dirty={report['git']['dirty']})",
+        f"- Truth level: {report['truth']['execution_scope']}",
         f"- Python: {report['python']} · platform: {report['platform']}",
         f"- Trials: {report['trials']} timed, {report['warmups']} untimed warm-up",
         f"- Fixture: {report['fixture']['frames']} frames of "
@@ -242,13 +316,14 @@ def _markdown(report: dict[str, Any]) -> str:
         f"{report['fixture']['frame_rate']} fps + 1.0 s stereo @ "
         f"{report['fixture']['audio_sample_rate']} Hz",
         "",
-        "| Benchmark | min (s) | median (s) | mean (s) | std (s) | median ops/s |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Benchmark | execution_tier | min (s) | median (s) | mean (s) | std (s) | median ops/s |",
+        "|---|---|---:|---:|---:|---:|---:|",
     ]
     for name, summary in report["benchmarks"].items():
         lines.append(
-            f"| `{name}` | {summary['min']:.4f} | {summary['median']:.4f} | "
-            f"{summary['mean']:.4f} | {summary['std']:.4f} | {summary['per_second']:.2f} |"
+            f"| `{name}` | {summary['execution_tier']} | {summary['min']:.4f} | "
+            f"{summary['median']:.4f} | {summary['mean']:.4f} | {summary['std']:.4f} | "
+            f"{summary['per_second']:.2f} |"
         )
     lines += [
         "",
@@ -265,16 +340,25 @@ def main() -> int:
     parser.add_argument(
         "--require-clean",
         action="store_true",
-        help="refuse to write artifacts unless the git worktree is clean",
+        help="kept for compatibility; a dirty worktree is always refused",
     )
     parser.add_argument("--output-dir", type=Path, default=BENCHMARK_DIR)
     args = parser.parse_args()
 
     dirty = bool(_git("status", "--porcelain"))
-    if args.require_clean and dirty:
-        print("refusing to benchmark: git status --porcelain is not empty", file=sys.stderr)
+    if dirty:
+        print(
+            "refusing to benchmark: git status --porcelain is not empty, so the numbers "
+            "could not be attributed to a revision",
+            file=sys.stderr,
+        )
         return 2
     report = run(args.trials)
+    problems = validate_artifact(report, _git("rev-parse", "HEAD"))
+    if problems:
+        for problem in problems:
+            print(f"invalid benchmark artifact: {problem}", file=sys.stderr)
+        return 3
     args.output_dir.mkdir(parents=True, exist_ok=True)
     short = str(report["git"]["short"])
     json_path = args.output_dir / f"wave9_real_media_slice_{short}.json"
@@ -283,7 +367,7 @@ def main() -> int:
     md_path.write_text(_markdown(report), encoding="utf-8")
     for name, summary in report["benchmarks"].items():
         print(
-            f"{name:42} median={summary['median']:.4f}s "
+            f"{name:42} tier={summary['execution_tier']:15} median={summary['median']:.4f}s "
             f"min={summary['min']:.4f}s std={summary['std']:.4f}s"
         )
     print(f"wrote {json_path} and {md_path}")
