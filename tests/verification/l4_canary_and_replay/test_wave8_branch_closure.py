@@ -341,6 +341,8 @@ def test_universal_contract_and_wald_sprt_branch_closure() -> None:
             operation_id="media.play",
             canary_observations=50,
             canary_failures=0,
+            short_window_observations=50,
+            long_window_observations=300,
             baseline_latencies_ms=[10.0] * 25,
             canary_latencies_ms=[10.0] * 25,
             max_staleness_seconds=-1.0,
@@ -535,6 +537,8 @@ def test_orchestrator_and_api_full_branch_closure(
             payload={"clip_asset_id": "a1"},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=[15.0 + (i % 4) * 0.2 for i in range(30)],
             canary_latencies_ms=[15.1 + (i % 4) * 0.2 for i in range(30)],
         )
@@ -580,6 +584,8 @@ def test_orchestrator_and_api_full_branch_closure(
                     idempotency_key="race-idem-ok",
                     canary_observations=600,
                     canary_failures=0,
+                    short_window_observations=600,
+                    long_window_observations=3600,
                     baseline_latencies_ms=[15.0] * 30,
                     canary_latencies_ms=[15.0] * 30,
                 )
@@ -591,6 +597,8 @@ def test_orchestrator_and_api_full_branch_closure(
             idempotency_key="race-idem-ok",
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=[15.0] * 30,
             canary_latencies_ms=[15.0] * 30,
             on_after_phase1_hook=_insert_same_idem,
@@ -606,6 +614,8 @@ def test_orchestrator_and_api_full_branch_closure(
                     idempotency_key="race-idem-conflict",
                     canary_observations=601,
                     canary_failures=0,
+                    short_window_observations=601,
+                    long_window_observations=3600,
                     baseline_latencies_ms=[15.0] * 30,
                     canary_latencies_ms=[15.0] * 30,
                 )
@@ -618,6 +628,8 @@ def test_orchestrator_and_api_full_branch_closure(
                 idempotency_key="race-idem-conflict",
                 canary_observations=600,
                 canary_failures=0,
+                short_window_observations=600,
+                long_window_observations=3600,
                 baseline_latencies_ms=[15.0] * 30,
                 canary_latencies_ms=[15.0] * 30,
                 on_after_phase1_hook=_insert_conflicting_idem,
@@ -643,6 +655,8 @@ def test_orchestrator_and_api_full_branch_closure(
                 payload={"clip_asset_id": "a1"},
                 canary_observations=50,
                 canary_failures=0,
+                short_window_observations=50,
+                long_window_observations=300,
                 baseline_latencies_ms=[15.0] * 25,
                 canary_latencies_ms=[15.0] * 25,
                 trial_count=2,
@@ -752,6 +766,8 @@ def test_orchestrator_and_api_full_branch_closure(
         "operation_payload": {},
         "canary_observations": 600,
         "canary_failures": 0,
+        "short_window_observations": 600,
+        "long_window_observations": 3600,
         "baseline_latencies_ms": [15.0] * 30,
         "canary_latencies_ms": [15.0] * 30,
     }
@@ -791,12 +807,15 @@ def test_orchestrator_and_api_full_branch_closure(
         == 400
     )
 
-    # Fallback default DB cache hit on app without app.state.l4_certification_db_path
+    # Unconfigured ledger fails closed with 503 (D2); configured env path caches cleanly
     reset_ledger_cache()
+    monkeypatch.delenv("NEXUS_L4_CERT_LEDGER_DB_PATH", raising=False)
     app_default = FastAPI()
     install_l4_certification_routes(app_default)
     c_def = TestClient(app_default)
     c_def.cookies.set(SESSION_COOKIE, issue_session_value("cookie-token-secret")[0])
+    assert c_def.get("/api/v1/studio/l4-certification/surface-contracts").status_code == 503
+    monkeypatch.setenv("NEXUS_L4_CERT_LEDGER_DB_PATH", str(tmp_path / "env_cached.db"))
     assert c_def.get("/api/v1/studio/l4-certification/surface-contracts").status_code == 200
     assert c_def.get("/api/v1/studio/l4-certification/surface-contracts").status_code == 200
     reset_ledger_cache()
@@ -837,7 +856,9 @@ def test_orchestrator_and_api_full_branch_closure(
     # Closed-store Phase 2 replay_oracle raising L4CertificationError + API cert error mapper
     holder: list[L4CertificationLedgerStore] = []
 
-    def _oracle_close_and_fail(_op: str, _payload: object, *, trial_count: int = 3) -> object:
+    def _oracle_close_and_fail(
+        _op: str, _payload: object, *, trial_count: int = 3, **_kw: object
+    ) -> object:
         assert trial_count >= 1
         holder[0].close()
         raise L4CertificationError("simulated phase2 abort")
@@ -858,9 +879,15 @@ def test_orchestrator_and_api_full_branch_closure(
                 payload={},
                 canary_observations=50,
                 canary_failures=0,
+                short_window_observations=50,
+                long_window_observations=300,
                 baseline_latencies_ms=[10.0] * 25,
                 canary_latencies_ms=[10.0] * 25,
             )
+
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        StaleCertificationAttemptError,
+    )
 
     with pytest.raises(HTTPException) as e401:
         _raise_http_for_cert_error(UnauthenticatedCertificationActorError("unauth"))
@@ -868,6 +895,358 @@ def test_orchestrator_and_api_full_branch_closure(
     with pytest.raises(HTTPException) as e403:
         _raise_http_for_cert_error(UnauthorizedCertificationRoleError("forbid"))
     assert e403.value.status_code == 403
+    with pytest.raises(HTTPException) as e409:
+        _raise_http_for_cert_error(StaleCertificationAttemptError("stale"))
+    assert e409.value.status_code == 409
     with pytest.raises(HTTPException) as e400:
         _raise_http_for_cert_error(InvalidCertificationRequestError("bad"))
     assert e400.value.status_code == 400
+
+
+def test_gum_keyring_telemetry_and_api_tamper_branch_closure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    from datetime import UTC, datetime
+
+    from nexus_ai_agent.api.studio_l4_certification_api import (
+        derive_studio_caller_id,
+        install_l4_certification_routes,
+        reset_ledger_cache,
+        resolve_telemetry_secret,
+        sign_certification_telemetry_payload,
+    )
+    from nexus_ai_agent.config.settings import get_settings
+    from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
+        compute_gum_uncertainty,
+        student_t_95,
+    )
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        ActorRole,
+        ActorStatus,
+        L4CertificationError,
+        L4CertificationLedgerStore,
+        _read_persistent_keyring_file,
+        _write_persistent_keyring_file,
+    )
+    from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate import (
+        WaldSPRTCanaryGate,
+        sign_canary_telemetry,
+    )
+
+    # 1. GUM Student-t & bivariate / AR(1) / MIN-MAX threshold branches
+    with pytest.raises(ValueError, match="degrees_of_freedom"):
+        student_t_95(0)
+    assert student_t_95(45) == pytest.approx(1.96, abs=0.08)
+
+    with pytest.raises(ValueError, match="threshold_direction"):
+        compute_gum_uncertainty([10.0, 11.0, 12.0], threshold_direction="BAD")
+    with pytest.raises(ValueError, match="correlation_coefficient"):
+        compute_gum_uncertainty([10.0, 11.0, 12.0], correlation_coefficient=1.5)
+    with pytest.raises(ValueError, match="identical length"):
+        compute_gum_uncertainty([10.0, 11.0, 12.0], secondary_samples=[1.0])
+
+    assert compute_gum_uncertainty([]).epistemic_state == "UNOBSERVED"
+    biv_emp = compute_gum_uncertainty([10.0, 12.0, 14.0], secondary_samples=[20.0, 22.0, 24.0])
+    assert biv_emp.correlation_coefficient == pytest.approx(1.0)
+    biv_const = compute_gum_uncertainty([10.0, 12.0, 14.0], secondary_samples=[5.0, 5.0, 5.0])
+    assert biv_const.correlation_coefficient == 0.0
+    biv_exp = compute_gum_uncertainty(
+        [10.0, 12.0, 14.0], secondary_samples=[20.0, 22.0, 24.0], correlation_coefficient=-0.5
+    )
+    assert biv_exp.correlation_coefficient == pytest.approx(-0.5)
+    ar1 = compute_gum_uncertainty([10.0, 12.0, 14.0, 16.0], correlation_coefficient=0.5)
+    assert ar1.correlation_term > 0.0
+
+    assert (
+        compute_gum_uncertainty(
+            [10.0, 11.0, 12.0], threshold=50.0, threshold_direction="MAX"
+        ).epistemic_state
+        == "PASS"
+    )
+    assert (
+        compute_gum_uncertainty(
+            [10.0, 11.0, 12.0], threshold=1.0, threshold_direction="MAX"
+        ).epistemic_state
+        == "VIOLATED"
+    )
+    assert (
+        compute_gum_uncertainty(
+            [10.0, 11.0, 12.0], threshold=11.5, threshold_direction="MAX"
+        ).epistemic_state
+        == "UNOBSERVED"
+    )
+    assert (
+        compute_gum_uncertainty(
+            [10.0, 11.0, 12.0], threshold=1.0, threshold_direction="MIN"
+        ).epistemic_state
+        == "PASS"
+    )
+    assert (
+        compute_gum_uncertainty(
+            [10.0, 11.0, 12.0], threshold=50.0, threshold_direction="MIN"
+        ).epistemic_state
+        == "VIOLATED"
+    )
+    assert (
+        compute_gum_uncertainty(
+            [10.0, 11.0, 12.0], threshold=10.5, threshold_direction="MIN"
+        ).epistemic_state
+        == "UNOBSERVED"
+    )
+
+    # 2. WaldSPRTCanaryGate producer-signature & datetime attestation branches
+    with pytest.raises(TypeError, match="require_signed_telemetry"):
+        WaldSPRTCanaryGate(require_signed_telemetry="yes")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="telemetry_producer_secret"):
+        WaldSPRTCanaryGate(telemetry_producer_secret=b"short")
+
+    prod_sec = b"P" * 32
+    signed_gate = WaldSPRTCanaryGate(
+        require_signed_telemetry=True, telemetry_producer_secret=prod_sec
+    )
+    with pytest.raises(ValueError, match="missing_or_invalid_telemetry_producer_signature"):
+        signed_gate.evaluate(
+            operation_id="media.play",
+            canary_observations=600,
+            canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
+            baseline_latencies_ms=[15.0, 15.2, 15.4],
+            canary_latencies_ms=[15.0, 15.2, 15.4],
+        )
+
+    dt_l0 = datetime(2026, 11, 30, 5, 0, tzinfo=UTC)
+    dt_s0 = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    dt_end = datetime(2026, 11, 30, 11, 0, tzinfo=UTC)
+    att_payload = {
+        "operation_id": "media.play",
+        "canary_observations": 600,
+        "canary_failures": 0,
+        "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
+        "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
+        "short_window_failures": 0,
+        "short_window_observations": 600,
+        "long_window_failures": 0,
+        "long_window_observations": 3600,
+        "short_window_start_utc": dt_s0.isoformat(),
+        "short_window_end_utc": dt_end.isoformat(),
+        "long_window_start_utc": dt_l0.isoformat(),
+        "long_window_end_utc": dt_end.isoformat(),
+    }
+    valid_prod_sig = sign_canary_telemetry(att_payload, secret=prod_sec)
+    rep_signed = signed_gate.evaluate(
+        operation_id="media.play",
+        canary_observations=600,
+        canary_failures=0,
+        short_window_observations=600,
+        long_window_observations=3600,
+        baseline_latencies_ms=[15.0 + (i % 4) * 0.2 for i in range(30)],
+        canary_latencies_ms=[15.1 + (i % 4) * 0.2 for i in range(30)],
+        short_window_start_utc=dt_s0,
+        short_window_end_utc=dt_end,
+        long_window_start_utc=dt_l0,
+        long_window_end_utc=dt_end,
+        reference_now_utc=dt_end,
+        telemetry_signature=valid_prod_sig,
+    )
+    assert rep_signed.overall_decision.value == "PROMOTE_CANARY"
+
+    # 3. Persistent 0o600 keyring defensive branches & list_certified_operations tamper checks
+    with pytest.raises(L4CertificationError, match="missing or unreadable"):
+        _read_persistent_keyring_file(tmp_path / "nonexistent_keyring.json")
+
+    bad_perm = tmp_path / "bad_perm.keyring.json"
+    bad_perm.write_text('{"keys": []}', encoding="utf-8")
+    os.chmod(bad_perm, 0o644)
+    with pytest.raises(L4CertificationError, match="0o600"):
+        _read_persistent_keyring_file(bad_perm)
+    with pytest.raises(L4CertificationError, match="0o600"):
+        _write_persistent_keyring_file(bad_perm, {"keys": []})
+
+    sym_kr = tmp_path / "sym.keyring.json"
+    os.symlink(bad_perm, sym_kr)
+    with pytest.raises(L4CertificationError, match="symlink"):
+        _write_persistent_keyring_file(sym_kr, {"keys": []})
+
+    corrupt_kr = tmp_path / "corrupt.keyring.json"
+    corrupt_kr.write_text("{not-json", encoding="utf-8")
+    os.chmod(corrupt_kr, 0o600)
+    with pytest.raises(L4CertificationError, match="corrupted"):
+        _read_persistent_keyring_file(corrupt_kr)
+
+    bad_schema_kr = tmp_path / "bad_schema.keyring.json"
+    bad_schema_kr.write_text('{"keys": "not-list"}', encoding="utf-8")
+    os.chmod(bad_schema_kr, 0o600)
+    with pytest.raises(L4CertificationError, match="schema invalid"):
+        _read_persistent_keyring_file(bad_schema_kr)
+
+    reset_ledger_cache()
+    monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "bc-secret-tok")
+    get_settings.cache_clear()
+    db_bc = tmp_path / "bc_tamper.sqlite3"
+    caller_bc = derive_studio_caller_id("bc-secret-tok")
+    with L4CertificationLedgerStore(db_bc) as st_bc:
+        assert st_bc.keyring_path.is_file()
+        assert st_bc.authority_bridge is not None
+        st_bc.upsert_actor(caller_bc, role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
+        st_bc.revoke_actor(caller_bc)
+        st_bc.upsert_actor(caller_bc, role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
+        st_bc.upsert_actor("app-bc", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        st_bc.record_approval("media.play", {}, "app-bc")
+        telem_att_bc = {
+            "operation_id": "media.play",
+            "canary_observations": 600,
+            "canary_failures": 0,
+            "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
+            "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
+            "short_window_failures": 0,
+            "short_window_observations": 600,
+            "long_window_failures": 0,
+            "long_window_observations": 3600,
+        }
+        prod_sig_bc = st_bc.sign_telemetry_samples(telem_att_bc)
+        b_bc = st_bc.certify_operation(
+            actor_id=caller_bc,
+            operation_id="media.play",
+            payload={},
+            canary_observations=600,
+            canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
+            baseline_latencies_ms=[15.0 + (i % 4) * 0.2 for i in range(30)],
+            canary_latencies_ms=[15.1 + (i % 4) * 0.2 for i in range(30)],
+            telemetry_signature=prod_sig_bc,
+            expected_fencing_token=0,
+        )
+        assert b_bc.certified is True
+        sec_bc = resolve_telemetry_secret(st_bc)
+
+        with pytest.raises(InvalidCertificationRequestError, match="expected_fencing_token"):
+            st_bc.certify_operation(
+                actor_id=caller_bc,
+                operation_id="media.play",
+                payload={},
+                canary_observations=600,
+                canary_failures=0,
+                short_window_observations=600,
+                long_window_observations=3600,
+                baseline_latencies_ms=[15.0] * 30,
+                canary_latencies_ms=[15.0] * 30,
+                expected_fencing_token=-1,
+            )
+
+        # verify_bundle_signature defensive false branches (sig, proof, DB, mode)
+        assert (
+            st_bc.verify_bundle_signature(
+                dataclasses.replace(b_bc, hmac_signature="hmac-sha256:" + ("1" * 64))
+            )
+            is False
+        )
+        bad_proof_b = st_bc._sign_bundle_draft(
+            dataclasses.replace(
+                b_bc,
+                proof_record=dataclasses.replace(
+                    b_bc.proof_record, hmac_signature="hmac-sha256:" + ("2" * 64)
+                ),
+            )
+        )
+        assert st_bc.verify_bundle_signature(bad_proof_b) is False
+        os.chmod(st_bc.keyring_path, 0o644)
+        assert st_bc.verify_bundle_signature(b_bc) is False
+        os.chmod(st_bc.keyring_path, 0o600)
+
+        # Header fencing token validation (invalid int -> 400; stale -> 409)
+        app_bc = FastAPI()
+        app_bc.state.l4_certification_ledger = st_bc
+        install_l4_certification_routes(app_bc)
+        c_bc = TestClient(app_bc)
+        hdrs_bc = {"Authorization": "Bearer bc-secret-tok"}
+        st_bc.record_approval("media.play", {"start": "00:00:05:00"}, "app-bc")
+        body_bc: dict[str, object] = {
+            "operation_id": "media.play",
+            "operation_payload": {"start": "00:00:05:00"},
+            "canary_observations": 600,
+            "canary_failures": 0,
+            "short_window_observations": 600,
+            "long_window_observations": 3600,
+            "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
+            "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
+        }
+        tsig_bc = sign_certification_telemetry_payload(body_bc, secret=sec_bc)
+        assert (
+            c_bc.post(
+                "/api/v1/studio/l4-certification/certify-operation",
+                headers={
+                    **hdrs_bc,
+                    "x-nexus-telemetry-signature": tsig_bc,
+                    "x-nexus-expected-fencing-token": "not-an-int",
+                },
+                json=body_bc,
+            ).status_code
+            == 400
+        )
+        assert (
+            c_bc.post(
+                "/api/v1/studio/l4-certification/certify-operation",
+                headers={
+                    **hdrs_bc,
+                    "x-nexus-telemetry-signature": tsig_bc,
+                    "x-nexus-expected-fencing-token": "99999",
+                },
+                json=body_bc,
+            ).status_code
+            == 409
+        )
+
+        # Exercise list_certified_operations tamper branches & /surface-contracts 500
+        raw_bc = sqlite3.connect(str(db_bc))
+        try:
+            orig_row = raw_bc.execute(
+                "SELECT previous_bundle_hash, bundle_jcs_sha256, bundle_json "
+                "FROM l4_certification_records"
+            ).fetchone()
+            assert orig_row is not None
+            raw_bc.execute("UPDATE l4_certification_records SET bundle_jcs_sha256 = ?", ("a" * 64,))
+            raw_bc.commit()
+            with pytest.raises(L4CertificationError, match="mismatch"):
+                st_bc.list_certified_operations()
+
+            raw_bc.execute(
+                "UPDATE l4_certification_records SET bundle_jcs_sha256 = ?, bundle_json = '{bad'",
+                (orig_row[1],),
+            )
+            raw_bc.commit()
+            with pytest.raises(L4CertificationError, match="corrupted"):
+                st_bc.list_certified_operations()
+            ok_corrupt, errs_corrupt = st_bc.verify_hash_chain()
+            assert ok_corrupt is False
+            assert any("corrupted" in e for e in errs_corrupt)
+
+            raw_bc.execute(
+                "UPDATE l4_certification_records SET bundle_json = ?, previous_bundle_hash = ?",
+                (orig_row[2], "b" * 64),
+            )
+            raw_bc.commit()
+            assert (
+                c_bc.get(
+                    "/api/v1/studio/l4-certification/surface-contracts", headers=hdrs_bc
+                ).status_code
+                == 500
+            )
+            raw_bc.execute("UPDATE l4_certification_keyring SET status = 'REVOKED'")
+            raw_bc.commit()
+            assert st_bc.verify_bundle_signature(b_bc) is False
+            raw_bc.execute("DELETE FROM l4_certification_keyring")
+            raw_bc.commit()
+            assert st_bc.verify_bundle_signature(b_bc) is False
+        finally:
+            raw_bc.close()
+
+    # Rehydrate fresh SQLite DB from existing 0o600 .keyring.json file
+    rehyd_db = tmp_path / "rehydrate.sqlite3"
+    with L4CertificationLedgerStore(rehyd_db) as s_init:
+        init_kid = s_init.key_id
+    rehyd_db.unlink()
+    with L4CertificationLedgerStore(rehyd_db) as s_rehyd:
+        assert s_rehyd.key_id == init_kid

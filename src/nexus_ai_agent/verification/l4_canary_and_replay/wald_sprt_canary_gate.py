@@ -39,6 +39,7 @@ from nexus_ai_agent.observability.slo_burn_calculus import (
 from nexus_ai_agent.provenance import canonicalization
 from nexus_ai_agent.provenance.canonicalization import CanonicalizationScheme
 from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
+    compute_gum_uncertainty,
     jcs_sha256_hex,
     kahan_neumaier_sum,
     welford_variance_and_std,
@@ -592,9 +593,10 @@ def evaluate_multi_window_burn_rate(
         raise ValueError("short_window_failures cannot exceed short_window_total")
     if long_window_failures > long_window_total:
         raise ValueError("long_window_failures cannot exceed long_window_total")
-    if long_window_total < short_window_total:
+    if long_window_total <= short_window_total:
         raise ValueError(
-            "long_window_total must be >= short_window_total (6h superset of 1h window)"
+            "long_window_total must be strictly > short_window_total "
+            "(6h window must exceed 1h window)"
         )
     if long_window_failures < short_window_failures:
         raise ValueError(
@@ -624,9 +626,9 @@ def evaluate_multi_window_burn_rate(
     if (
         short_window_start_utc is not None
         and long_window_start_utc is not None
-        and short_dur > long_dur
+        and short_dur >= long_dur
     ):
-        raise ValueError("short_1h window duration cannot exceed long_6h window duration")
+        raise ValueError("long_6h window duration must be strictly > short_1h window duration")
 
     target_v = _checked_float(slo_target, name="slo_target")
     slo_lat = _checked_float(latency_slo_p95_ms, name="latency_slo_p95_ms")
@@ -671,11 +673,17 @@ def evaluate_multi_window_burn_rate(
 
     cleaned_lat = _sorted_nonnegative_samples(canary_latencies_ms, name="canary_latencies_ms")
     mean_lat = max(1.0e-6, neumaier_sum(cleaned_lat) / float(len(cleaned_lat)))
-    variance, std_lat = welford_variance_and_std(cleaned_lat, ddof=1)
+    variance, _ = welford_variance_and_std(cleaned_lat, ddof=1)
     if not verify_covariance_psd(((variance,),)):  # pragma: no cover - Welford >= 0
         raise ValueError("computed latency variance violated PSD invariant")
-    raw_sem = 2.0 * (std_lat / math.sqrt(float(len(cleaned_lat)))) if len(cleaned_lat) > 1 else 0.0
-    sem_expanded = max(1.0e-6, raw_sem)
+    gum_res = compute_gum_uncertainty(
+        cleaned_lat,
+        threshold=slo_lat,
+        threshold_direction="MAX",
+    )
+    if gum_res.sample_count < 3:
+        return (slo_report.state.value, window_summaries, "UNOBSERVED")
+    sem_expanded = max(1.0e-6, gum_res.expanded_uncertainty)
     total_obs = max(1, long_window_total)
     obs_fail_rate = min(1.0, max(0.0, float(long_window_failures) / float(total_obs)))
 
@@ -762,6 +770,8 @@ class WaldSPRTCanaryGate:
         slo_target: float = 0.999,
         latency_slo_p95_ms: float = 250.0,
         max_staleness_seconds: float = 3600.0,
+        require_signed_telemetry: bool = False,
+        telemetry_producer_secret: bytes | None = None,
     ) -> None:
         self._sprt_config = sprt_config if sprt_config is not None else WaldSPRTConfig()
         if not isinstance(self._sprt_config, WaldSPRTConfig):
@@ -778,6 +788,17 @@ class WaldSPRTCanaryGate:
         )
         if self._max_staleness_seconds <= 0.0:
             raise ValueError("max_staleness_seconds must be > 0.0")
+        if not isinstance(require_signed_telemetry, bool):
+            raise TypeError("require_signed_telemetry must be bool")
+        if telemetry_producer_secret is not None and (
+            not isinstance(telemetry_producer_secret, (bytes, bytearray))
+            or len(telemetry_producer_secret) < 16
+        ):
+            raise ValueError("telemetry_producer_secret must be at least 16 bytes")
+        self._require_signed_telemetry = require_signed_telemetry
+        self._telemetry_producer_secret = (
+            bytes(telemetry_producer_secret) if telemetry_producer_secret is not None else None
+        )
 
     @property
     def sprt_config(self) -> WaldSPRTConfig:
@@ -803,19 +824,12 @@ class WaldSPRTCanaryGate:
         long_window_end_utc: str | datetime | None = None,
         reference_now_utc: str | datetime | None = None,
         max_staleness_seconds: float | None = None,
+        telemetry_signature: str | None = None,
+        telemetry_producer_secret: bytes | None = None,
     ) -> CanaryGateReport:
         """Evaluate combined SPRT error rate, W_1/KS latency shift, and SRE burn rate."""
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise ValueError("operation_id must be a non-empty string")
-
-        sprt_res = evaluate_wald_sprt(canary_observations, canary_failures, self._sprt_config)
-        lat_shift = evaluate_latency_distribution_shift(
-            baseline_latencies_ms,
-            canary_latencies_ms,
-            max_relative_w1_shift=self._max_relative_w1_shift,
-            ks_alpha=self._ks_alpha,
-            min_latency_samples=self._min_latency_samples,
-        )
 
         eff_sw_total = (
             short_window_observations
@@ -825,10 +839,80 @@ class WaldSPRTCanaryGate:
         eff_lw_total = (
             long_window_observations if long_window_observations is not None else long_window_total
         )
+        if eff_lw_total is None:
+            raise ValueError(
+                "long_window_observations (or long_window_total) is required and must strictly "
+                "exceed short_window_total (1h and 6h windows cannot share identical counts)"
+            )
         sw_fail = canary_failures if short_window_failures is None else short_window_failures
         sw_total = canary_observations if eff_sw_total is None else eff_sw_total
         lw_fail = canary_failures if long_window_failures is None else long_window_failures
-        lw_total = canary_observations if eff_lw_total is None else eff_lw_total
+        lw_total = eff_lw_total
+
+        active_secret = (
+            bytes(telemetry_producer_secret)
+            if telemetry_producer_secret is not None
+            else self._telemetry_producer_secret
+        )
+        telemetry_signature_verified = False
+        if (
+            self._require_signed_telemetry
+            or telemetry_signature is not None
+            or active_secret is not None
+        ):
+            if active_secret is None or not isinstance(telemetry_signature, str):
+                raise ValueError("missing_or_invalid_telemetry_producer_signature")
+            attestation_payload: dict[str, Any] = {
+                "operation_id": operation_id,
+                "canary_observations": canary_observations,
+                "canary_failures": canary_failures,
+                "baseline_latencies_ms": list(baseline_latencies_ms),
+                "canary_latencies_ms": list(canary_latencies_ms),
+                "short_window_failures": sw_fail,
+                "short_window_observations": sw_total,
+                "long_window_failures": lw_fail,
+                "long_window_observations": lw_total,
+            }
+            if short_window_start_utc is not None:
+                attestation_payload["short_window_start_utc"] = (
+                    short_window_start_utc.isoformat()
+                    if isinstance(short_window_start_utc, datetime)
+                    else short_window_start_utc
+                )
+            if short_window_end_utc is not None:
+                attestation_payload["short_window_end_utc"] = (
+                    short_window_end_utc.isoformat()
+                    if isinstance(short_window_end_utc, datetime)
+                    else short_window_end_utc
+                )
+            if long_window_start_utc is not None:
+                attestation_payload["long_window_start_utc"] = (
+                    long_window_start_utc.isoformat()
+                    if isinstance(long_window_start_utc, datetime)
+                    else long_window_start_utc
+                )
+            if long_window_end_utc is not None:
+                attestation_payload["long_window_end_utc"] = (
+                    long_window_end_utc.isoformat()
+                    if isinstance(long_window_end_utc, datetime)
+                    else long_window_end_utc
+                )
+            if not verify_canary_telemetry_signature(
+                attestation_payload,
+                telemetry_signature,
+                secret=active_secret,
+            ):
+                raise ValueError("missing_or_invalid_telemetry_producer_signature")
+            telemetry_signature_verified = True
+
+        sprt_res = evaluate_wald_sprt(canary_observations, canary_failures, self._sprt_config)
+        lat_shift = evaluate_latency_distribution_shift(
+            baseline_latencies_ms,
+            canary_latencies_ms,
+            max_relative_w1_shift=self._max_relative_w1_shift,
+            ks_alpha=self._ks_alpha,
+            min_latency_samples=self._min_latency_samples,
+        )
 
         slo_state, burn_windows, gum_state = evaluate_multi_window_burn_rate(
             short_window_failures=sw_fail,
@@ -928,6 +1012,7 @@ class WaldSPRTCanaryGate:
             "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
             "live_multi_region_cluster_verified": False,
             "telemetry_stale": telemetry_stale,
+            "telemetry_signature_verified": telemetry_signature_verified,
         }
         if staleness_seconds is not None:
             meta_dict["staleness_seconds"] = staleness_seconds

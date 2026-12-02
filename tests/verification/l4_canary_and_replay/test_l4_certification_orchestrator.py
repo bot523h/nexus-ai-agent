@@ -128,6 +128,8 @@ def test_law_r31_rbac_enforcement_inside_begin_immediate_and_revocation_race(
                 payload={},
                 canary_observations=250,
                 canary_failures=0,
+                short_window_observations=250,
+                long_window_observations=1500,
                 baseline_latencies_ms=_sample_latencies(20.0),
                 canary_latencies_ms=_sample_latencies(20.1),
                 on_after_phase1_hook=_mid_flight_demote,
@@ -140,6 +142,8 @@ def test_law_r31_rbac_enforcement_inside_begin_immediate_and_revocation_race(
                 payload={},
                 canary_observations=250,
                 canary_failures=0,
+                short_window_observations=250,
+                long_window_observations=1500,
                 baseline_latencies_ms=_sample_latencies(20.0),
                 canary_latencies_ms=_sample_latencies(20.1),
             )
@@ -165,6 +169,8 @@ def test_full_l4_certification_cryptographic_bundle_golden_workflow_and_idempote
             payload={"clip_asset_id": "asset-1"},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(18.0, 40),
             canary_latencies_ms=_sample_latencies(18.2, 40),
             trial_count=3,
@@ -194,6 +200,8 @@ def test_full_l4_certification_cryptographic_bundle_golden_workflow_and_idempote
             payload={"clip_asset_id": "asset-1"},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(18.0, 40),
             canary_latencies_ms=_sample_latencies(18.2, 40),
             trial_count=3,
@@ -213,6 +221,8 @@ def test_full_l4_certification_cryptographic_bundle_golden_workflow_and_idempote
                 payload={"clip_asset_id": "asset-1"},
                 canary_observations=601,
                 canary_failures=0,
+                short_window_observations=601,
+                long_window_observations=3600,
                 baseline_latencies_ms=_sample_latencies(18.0, 40),
                 canary_latencies_ms=_sample_latencies(18.2, 40),
                 trial_count=3,
@@ -244,6 +254,8 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
             payload={},
             canary_observations=300,
             canary_failures=0,
+            short_window_observations=300,
+            long_window_observations=1800,
             baseline_latencies_ms=_sample_latencies(18.0, 35),
             canary_latencies_ms=_sample_latencies(18.1, 35),
             trial_count=2,  # K < 3 -> INSUFFICIENT_TRIALS -> certified must be False!
@@ -367,6 +379,8 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
             payload={},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(15.0, 30),
             canary_latencies_ms=_sample_latencies(15.1, 30),
             trial_count=3,
@@ -382,6 +396,8 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
             payload={"clip_asset_id": "asset-wb-1", "source_cct_kelvin": 5600.0},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(15.0, 30),
             canary_latencies_ms=_sample_latencies(15.1, 30),
             trial_count=3,
@@ -417,24 +433,28 @@ def test_honest_non_promotion_when_trials_or_canary_evidence_insufficient(
                 payload={},
                 canary_observations=10,
                 canary_failures=-1,
+                short_window_observations=10,
+                long_window_observations=60,
                 baseline_latencies_ms=[10.0],
                 canary_latencies_ms=[10.0],
             )
 
-        # Custom replay_target path inside certify_operation
+        # Synthetic custom replay_target probe cannot satisfy L4 certification gate (D8)
         b_custom = s2.certify_operation(
             actor_id="cert-2",
             operation_id="media.play",
             payload={"start": "00:00:01:00"},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(15.0, 30),
             canary_latencies_ms=_sample_latencies(15.1, 30),
             trial_count=3,
             run_golden_workflow=False,
             replay_target=lambda i, w, p: b"custom-deterministic-bytes",  # type: ignore[arg-type]
         )
-        assert b_custom.certified is True
+        assert b_custom.certified is False
 
     with pytest.raises(ValueError):
         dataclasses.replace(bundle_k2, execution_tier="BAD")
@@ -515,6 +535,8 @@ def test_persistent_keyring_reload_rotation_revocation_prod_fail_closed_and_reda
             payload={},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(14.0, 30),
             canary_latencies_ms=_sample_latencies(14.1, 30),
         )
@@ -546,6 +568,8 @@ def test_persistent_keyring_reload_rotation_revocation_prod_fail_closed_and_reda
             payload={"start": "now"},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(14.0, 30),
             canary_latencies_ms=_sample_latencies(14.1, 30),
         )
@@ -566,6 +590,7 @@ def test_dual_control_g3_three_phase_wal_concurrency_fencing_and_restart_recover
     tmp_path: Path,
 ) -> None:
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        L4CertificationError,
         StaleCertificationAttemptError,
     )
 
@@ -586,6 +611,8 @@ def test_dual_control_g3_three_phase_wal_concurrency_fencing_and_restart_recover
             payload={},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(12.0, 30),
             canary_latencies_ms=_sample_latencies(12.1, 30),
         )
@@ -599,18 +626,12 @@ def test_dual_control_g3_three_phase_wal_concurrency_fencing_and_restart_recover
             store.certify_operation(
                 actor_id="cert-alice",
                 operation_id="media.play",
-                payload={"extra_unapproved": 1},
-                canary_observations=600,
-                canary_failures=0,
-                baseline_latencies_ms=_sample_latencies(12.0, 30),
-                canary_latencies_ms=_sample_latencies(12.1, 30),
-            ) if False else store.certify_operation(
-                actor_id="cert-alice",
-                operation_id="media.play",
                 payload={},
                 idempotency_key="self-approve-check",
                 canary_observations=600,
                 canary_failures=0,
+                short_window_observations=600,
+                long_window_observations=3600,
                 baseline_latencies_ms=_sample_latencies(12.0, 30),
                 canary_latencies_ms=_sample_latencies(12.1, 30),
             )
@@ -635,6 +656,8 @@ def test_dual_control_g3_three_phase_wal_concurrency_fencing_and_restart_recover
             payload={"clip_asset_id": "a1"},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=_sample_latencies(12.0, 30),
             canary_latencies_ms=_sample_latencies(12.1, 30),
             on_after_phase1_hook=_during_phase2,
@@ -668,6 +691,8 @@ def test_dual_control_g3_three_phase_wal_concurrency_fencing_and_restart_recover
                 payload={"start": "later"},
                 canary_observations=600,
                 canary_failures=0,
+                short_window_observations=600,
+                long_window_observations=3600,
                 baseline_latencies_ms=_sample_latencies(12.0, 30),
                 canary_latencies_ms=_sample_latencies(12.1, 30),
                 on_after_phase1_hook=_supersede_attempt,
@@ -683,17 +708,20 @@ def test_dual_control_g3_three_phase_wal_concurrency_fencing_and_restart_recover
         fetched = restarted.get_bundle(b_ok.certification_id)
         assert fetched is not None and fetched.certification_id == b_ok.certification_id
 
-    # Broken hash chain tamper detection in SQLite
-    tamper_conn = sqlite3.connect(str(db_path))
-    try:
-        tamper_conn.execute(
-            "UPDATE l4_certification_records SET previous_bundle_hash = ?",
-            ("f" * 64,),
-        )
-        tamper_conn.commit()
-    finally:
-        tamper_conn.close()
-    with L4CertificationLedgerStore(db_path) as after_tamper:
-        chain_ok, chain_errs = after_tamper.verify_hash_chain()
+        # Broken hash chain tamper detection in SQLite both via verify_hash_chain()
+        # and fail-closed startup rejection (D11)
+        tamper_conn = sqlite3.connect(str(db_path))
+        try:
+            tamper_conn.execute(
+                "UPDATE l4_certification_records SET previous_bundle_hash = ?",
+                ("f" * 64,),
+            )
+            tamper_conn.commit()
+        finally:
+            tamper_conn.close()
+        chain_ok, chain_errs = restarted.verify_hash_chain()
         assert chain_ok is False
         assert len(chain_errs) >= 1
+
+    with pytest.raises(L4CertificationError, match="Startup ledger recovery failed"):
+        L4CertificationLedgerStore(db_path)

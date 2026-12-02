@@ -151,7 +151,7 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         short_window_failures=0,
         short_window_total=1000,
         long_window_failures=0,
-        long_window_total=1000,
+        long_window_total=6000,
         canary_latencies_ms=canary_good,
     )
     assert slo_clean == "HEALTHY"
@@ -161,8 +161,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
     slo_crit, windows_crit, _ = evaluate_multi_window_burn_rate(
         short_window_failures=25,
         short_window_total=200,
-        long_window_failures=25,
-        long_window_total=200,
+        long_window_failures=60,
+        long_window_total=1200,
         canary_latencies_ms=canary_bad,
     )
     assert slo_crit in {"CRITICAL_PAGE_BURN", "BUDGET_EXHAUSTED_FREEZE"}
@@ -181,6 +181,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=canary_good,
+        short_window_observations=300,
+        long_window_observations=1800,
     )
     assert rep_promote.overall_decision == CanaryDecision.PROMOTE_CANARY
     assert rep_promote.to_dict()["overall_decision"] == "PROMOTE_CANARY"
@@ -192,6 +194,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=canary_bad,
+        short_window_observations=300,
+        long_window_observations=1800,
     )
     assert rep_lat_abort.overall_decision == CanaryDecision.ABORT_REGRESSION
     assert "LATENCY_DISTRIBUTION_REGRESSION" in rep_lat_abort.reasons
@@ -203,6 +207,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=baseline[:5],
         canary_latencies_ms=canary_good[:5],
+        short_window_observations=10,
+        long_window_observations=60,
     )
     assert rep_continue.overall_decision == CanaryDecision.CONTINUE_SAMPLING_INSUFFICIENT_EVIDENCE
 
@@ -219,6 +225,9 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=2,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=canary_good,
+        short_window_observations=50,
+        long_window_failures=8,
+        long_window_observations=300,
     )
     assert rep_burn_abort.overall_decision == CanaryDecision.ABORT_REGRESSION
 
@@ -233,6 +242,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=[18.0, 18.5, 19.0],
         canary_latencies_ms=[18.1, 18.4, 19.1],
+        short_window_observations=500,
+        long_window_observations=3000,
     )
     assert rep_lat_hold.overall_decision == CanaryDecision.CONTINUE_SAMPLING_INSUFFICIENT_EVIDENCE
     assert "LATENCY_INSUFFICIENT_SAMPLES" in rep_lat_hold.reasons
@@ -257,6 +268,8 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         canary_failures=10,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=baseline,
+        short_window_observations=40,
+        long_window_observations=240,
     )
     assert rep_sprt_abort.overall_decision == CanaryDecision.ABORT_REGRESSION
     assert "SPRT_UPPER_BOUNDARY_EXCEEDED" in rep_sprt_abort.reasons
@@ -282,6 +295,8 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         canary_failures=0,
         baseline_latencies_ms=[500.0 + i for i in range(25)],
         canary_latencies_ms=[500.0 + i for i in range(25)],
+        short_window_observations=1000,
+        long_window_observations=6000,
     )
     assert rep_gum_viol.proof_engine_gum_state == "VIOLATED"
     assert "PROOF_ENGINE_GUM_VIOLATED" in rep_gum_viol.reasons
@@ -293,6 +308,8 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         canary_failures=0,
         baseline_latencies_ms=[240.0 + i for i in range(20)],
         canary_latencies_ms=[240.0 + i for i in range(20)],
+        short_window_observations=1000,
+        long_window_observations=6000,
     )
     assert rep_gum_indet.proof_engine_gum_state == "UNOBSERVED"
     assert "PROOF_ENGINE_GUM_UNOBSERVED" in rep_gum_indet.reasons
@@ -351,7 +368,7 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
             short_window_failures=0,
             short_window_total=10,
             long_window_failures=0,
-            long_window_total=10,
+            long_window_total=60,
             latency_slo_p95_ms=0.0,
         )
     with pytest.raises(TypeError):

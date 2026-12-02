@@ -285,12 +285,17 @@ def _editorial_trim_sync(payload: Mapping[str, object]) -> dict[str, object]:
             cf_dur = _parse_rational_time(payload.get("crossfade_duration"), "crossfade_duration")
             left_rms = _float_sequence(payload.get("left_rms_samples"), "left_rms_samples")
             right_rms = _float_sequence(payload.get("right_rms_samples"), "right_rms_samples")
+            raw_corr = payload.get("correlation_coefficient")
+            raw_rho = payload.get("rho")
+            if raw_corr is not None and raw_rho is not None:
+                raise HTTPException(
+                    status_code=400, detail="duplicate_correlation_coefficient_and_rho"
+                )
+            chosen_corr = raw_rho if raw_rho is not None else raw_corr
             corr_val = (
                 None
-                if payload.get("correlation_coefficient") is None
-                else _strict_float(
-                    payload.get("correlation_coefficient"), "correlation_coefficient"
-                )
+                if chosen_corr is None
+                else _strict_float(chosen_corr, "correlation_coefficient")
             )
             left_wave = (
                 None

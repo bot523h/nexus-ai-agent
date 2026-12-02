@@ -822,6 +822,7 @@ def apply_jl_split_edit(
     right_rms_samples: Sequence[float],
     *,
     correlation_coefficient: float | None = None,
+    rho: float | None = None,
     left_samples: Sequence[float] | None = None,
     right_samples: Sequence[float] | None = None,
 ) -> JLSplitEditResult:
@@ -856,23 +857,30 @@ def apply_jl_split_edit(
         cleaned_left.append(lf)
         cleaned_right.append(rf)
 
+    if correlation_coefficient is not None and rho is not None:
+        raise EditorialTrimError("pass either correlation_coefficient or rho, not both")
+    explicit_rho = rho if rho is not None else correlation_coefficient
+
     if (left_samples is None) != (right_samples is None):
         raise EditorialTrimError("left_samples and right_samples must be provided together")
     if left_samples is not None and right_samples is not None:
-        if correlation_coefficient is not None:
+        if explicit_rho is not None:
             raise EditorialTrimError(
-                "specify either correlation_coefficient or (left_samples, right_samples), not both"
+                "specify either correlation_coefficient/rho or "
+                "(left_samples, right_samples), not both"
             )
         rho = estimate_pearson_correlation(left_samples, right_samples)
         independence_assumed = False
-    elif correlation_coefficient is not None:
-        rho = _strict_finite_float(correlation_coefficient, name="correlation_coefficient")
+    elif explicit_rho is not None:
+        rho = _strict_finite_float(explicit_rho, name="correlation_coefficient")
         if not (-1.0 <= rho <= 1.0):
             raise ValueError("correlation_coefficient must lie in [-1.0, 1.0]")
         independence_assumed = rho == 0.0
     else:
-        rho = 0.0
-        independence_assumed = True
+        raise EditorialTrimError(
+            "correlation_coefficient (rho in [-1.0, 1.0]) or (left_samples, right_samples) "
+            "is required; silent rho=0.0 independence assumption is forbidden"
+        )
 
     if audio_cut_offset.seconds < 0:
         split_kind = JLSplitKind.J_CUT

@@ -22,7 +22,6 @@ import asyncio
 import hashlib
 import hmac
 import os
-import tempfile
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -50,7 +49,6 @@ ENV_L4_CERT_LEDGER_DB = "NEXUS_L4_CERT_LEDGER_DB_PATH"
 ENV_ACTOR_BINDING_SECRET = "NEXUS_L4_ACTOR_BINDING_SECRET"
 ENV_TELEMETRY_HMAC_SECRET = "NEXUS_L4_TELEMETRY_HMAC_SECRET"
 
-_FALLBACK_LEDGER_DIR: str | None = None
 _LEDGER_CACHE_LOCK = threading.Lock()
 _LEDGER_CACHE: dict[str, Any] = {}
 _JSON_BODY: Any = Body(default_factory=dict)
@@ -76,6 +74,9 @@ def derive_studio_caller_id(credential_material: str) -> str:
 def _extract_verified_caller_id(request: Request) -> str:
     from nexus_ai_agent.config.settings import get_settings
 
+    bound_principal = getattr(request.state, "studio_principal_id", None)
+    if isinstance(bound_principal, str) and bound_principal.strip():
+        return bound_principal.strip()
     auth_header = request.headers.get("authorization", "")
     scheme, _, token = auth_header.partition(" ")
     if scheme.lower() == "bearer" and token.strip():
@@ -98,10 +99,12 @@ def resolve_actor_binding_secret(store: Any) -> bytes:
 
 
 def resolve_telemetry_secret(store: Any) -> bytes:
-    """Resolve server-side metrics collector HMAC secret for ``telemetry_signature``."""
+    """Resolve server-side producer HMAC secret for ``telemetry_signature``."""
     env_raw = os.environ.get(ENV_TELEMETRY_HMAC_SECRET, "").strip()
     if env_raw:
         return hashlib.sha256(b"nexus.l4.telemetry_env.v1:" + env_raw.encode()).digest()
+    if hasattr(store, "telemetry_producer_secret_bytes"):
+        return bytes(store.telemetry_producer_secret_bytes())
     return hmac.new(
         store.active_hmac_secret_bytes(),
         b"nexus.l4.telemetry_collector.v1",
@@ -173,7 +176,7 @@ def sign_certification_telemetry_payload(
 
 
 def _resolve_ledger(request: Request) -> Any:
-    """Return persistent ``L4CertificationLedgerStore`` without auto-seeding actors."""
+    """Return configured persistent ``L4CertificationLedgerStore`` or fail closed (503)."""
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
         L4CertificationLedgerStore,
     )
@@ -182,17 +185,17 @@ def _resolve_ledger(request: Request) -> Any:
     if injected is not None:
         return injected
 
-    global _FALLBACK_LEDGER_DIR
     override_path = getattr(request.app.state, "l4_certification_db_path", None)
     env_path = os.environ.get(ENV_L4_CERT_LEDGER_DB, "").strip()
-    if override_path is not None:
+    if override_path is not None and str(override_path).strip():
         db_path = Path(str(override_path)).resolve()
     elif env_path:
         db_path = Path(env_path).resolve()
     else:
-        if _FALLBACK_LEDGER_DIR is None:
-            _FALLBACK_LEDGER_DIR = tempfile.mkdtemp(prefix="nexus_studio_l4_ledger_")
-        db_path = (Path(_FALLBACK_LEDGER_DIR) / "l4_certification_ledger.sqlite3").resolve()
+        raise HTTPException(
+            status_code=503,
+            detail="l4_certification_ledger_unconfigured",
+        )
 
     cache_key = str(db_path)
     with _LEDGER_CACHE_LOCK:
@@ -405,6 +408,7 @@ async def canary_evaluate(
 def _raise_http_for_cert_error(exc: Exception) -> NoReturn:
     """Translate domain certification errors into fail-closed HTTP status codes."""
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        StaleCertificationAttemptError,
         UnauthenticatedCertificationActorError,
         UnauthorizedCertificationRoleError,
     )
@@ -413,6 +417,8 @@ def _raise_http_for_cert_error(exc: Exception) -> NoReturn:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     if isinstance(exc, UnauthorizedCertificationRoleError):
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if isinstance(exc, StaleCertificationAttemptError):
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -552,6 +558,16 @@ async def certify_operation(
         if payload.get("max_staleness_seconds") is None
         else _strict_float(payload["max_staleness_seconds"], "max_staleness_seconds")
     )
+    expected_ft_raw: object = payload.get("expected_fencing_token")
+    if expected_ft_raw is None and "x-nexus-expected-fencing-token" in request.headers:
+        hdr_ft = request.headers["x-nexus-expected-fencing-token"].strip()
+        try:
+            expected_ft_raw = int(hdr_ft)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid_expected_fencing_token") from exc
+    expected_ft = (
+        None if expected_ft_raw is None else _strict_int(expected_ft_raw, "expected_fencing_token")
+    )
 
     def _certify_sync() -> dict[str, object]:
         bundle = store.certify_operation(
@@ -595,6 +611,7 @@ async def certify_operation(
             trial_count=trial_count,
             run_golden_workflow=run_golden,
             idempotency_key=idem_raw,
+            expected_fencing_token=expected_ft,
         )
         return {
             "bundle": bundle.to_dict(),
@@ -610,6 +627,10 @@ async def certify_operation(
 @router.get("/surface-contracts", dependencies=[Depends(require_studio_caller)])
 async def list_surface_contracts(request: Request) -> dict[str, object]:
     """List ``UniversalSurfaceContractRegistry`` bindings reconstructed from ledger."""
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        L4CertificationError,
+    )
+
     enforce_project_allowlist(request)
     store = await asyncio.to_thread(_resolve_ledger, request)
 
@@ -626,7 +647,10 @@ async def list_surface_contracts(request: Request) -> dict[str, object]:
             "contracts": [c.to_dict() for c in registry.contracts.values()],
         }
 
-    return await asyncio.to_thread(_load_contracts)
+    try:
+        return await asyncio.to_thread(_load_contracts)
+    except L4CertificationError as exc:
+        raise HTTPException(status_code=500, detail=f"ledger_integrity_error:{exc}") from exc
 
 
 @router.get("/bundles/{certification_id}", dependencies=[Depends(require_studio_caller)])

@@ -447,7 +447,7 @@ class UniversalSurfaceContractRegistry:
         actor_id: str,
         payload: Any,
         *,
-        strict_pydantic: bool = False,
+        strict_pydantic: bool = True,
     ) -> ContractValidationReceipt:
         """Validate ``payload`` fail-closed against the operation's surface contract."""
         fallback_tier = OperationMaturityTier.L0_CATALOG_ONLY
@@ -541,7 +541,7 @@ class UniversalSurfaceContractRegistry:
         if strict_pydantic and operation_id in self._input_models:
             model_cls = self._input_models[operation_id]
             try:
-                model_cls.model_validate(dict(payload))
+                model_cls.model_validate(dict(payload), strict=True)
             except ValidationError as exc:
                 return ContractValidationReceipt(
                     operation_id=operation_id,

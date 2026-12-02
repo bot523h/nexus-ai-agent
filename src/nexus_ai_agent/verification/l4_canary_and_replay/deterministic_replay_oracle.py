@@ -17,7 +17,6 @@ import hashlib
 import json
 import math
 import os
-import shutil
 import tempfile
 import time
 import tracemalloc
@@ -26,8 +25,13 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
+from nexus_ai_agent.adapters.studio_directory_bridge import (
+    StudioUnifiedAuthorityBridge,
+    canonical_binding_ref,
+)
+from nexus_ai_agent.adapters.studio_principal_auth import StudioPrincipalAuthStore
 from nexus_ai_agent.creative.production_runtime import build_production_registry
 from nexus_ai_agent.creative.studio.capabilities import OperationContext, OperationSpec
 from nexus_ai_agent.creative.studio.models import (
@@ -43,23 +47,28 @@ from nexus_ai_agent.creative.studio.models import (
     UnknownOperationError,
 )
 from nexus_ai_agent.creative.studio.references import ReferenceResolver
+from nexus_ai_agent.nagar.ibpc.authority import StudioAction, StudioRole
 from nexus_ai_agent.nagar.l4_proof_engine import verify_covariance_psd
 from nexus_ai_agent.provenance import canonicalization
 from nexus_ai_agent.provenance.canonicalization import CanonicalizationScheme
 
 __all__ = [
+    "STUDENT_T_95_TABLE",
     "DeterministicReplayOracle",
     "DeterministicReplayReport",
     "DeterministicReplayVerdict",
+    "GumUncertaintyResult",
     "ReplayExecutionOutcome",
     "ReplayTrialMeasurement",
     "ReplayVerdict",
     "atomic_write_and_readback",
+    "compute_gum_uncertainty",
     "harrell_davis_quantile",
     "jcs_sha256_hex",
     "kahan_neumaier_sum",
     "order_statistic_quantile",
     "regularized_incomplete_beta",
+    "student_t_95",
     "welford_variance_and_std",
 ]
 
@@ -74,8 +83,20 @@ def _open_fd_count() -> int | None:
         return None
 
 
+def canonical_studio_principal_id(actor_id: str) -> str:
+    """Map an actor identifier deterministically to a canonical ``prn_<32hex>`` PrincipalId."""
+    if (
+        actor_id.startswith("prn_")
+        and len(actor_id) == 36
+        and all(ch in _SHA256_HEX_CHARS for ch in actor_id[4:])
+    ):
+        return actor_id
+    digest = hashlib.sha256(f"nexus.l4.principal.v1:{actor_id}".encode()).hexdigest()
+    return f"prn_{digest[:32]}"
+
+
 def atomic_write_and_readback(target_path: Path, data: bytes) -> tuple[bytes, bool]:
-    """Write ``data`` via temp -> fsync -> os.replace -> dir fsync and verify read-back."""
+    """Write ``data`` via temp -> fsync -> os.replace -> parent fsync and verify read-back."""
     parent = target_path.parent
     parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target_path.name}.tmp.", dir=str(parent))
@@ -88,11 +109,11 @@ def atomic_write_and_readback(target_path: Path, data: bytes) -> tuple[bytes, bo
         os.replace(tmp_path, target_path)
         if hasattr(os, "O_RDONLY"):
             try:
-                dir_fd = os.open(str(parent), os.O_RDONLY)
+                parent_descriptor = os.open(str(parent), os.O_RDONLY)
                 try:
-                    os.fsync(dir_fd)
+                    os.fsync(parent_descriptor)
                 finally:
-                    os.close(dir_fd)
+                    os.close(parent_descriptor)
             except OSError:  # pragma: no cover - filesystems rejecting directory fsync
                 pass
     finally:
@@ -202,6 +223,205 @@ def welford_variance_and_std(values: Sequence[float], *, ddof: int = 1) -> tuple
         return (0.0, 0.0)
     variance = max(0.0, m2 / float(count - ddof_int))
     return (variance, math.sqrt(variance))
+
+
+# JCGM 100:2008 (GUM) Table G.2 two-sided 95% Student-t coverage factors t_{0.975, nu}.
+STUDENT_T_95_TABLE: Final[Mapping[int, float]] = MappingProxyType(
+    {
+        1: 12.7062047364,
+        2: 4.3026527299,
+        3: 3.1824463053,
+        4: 2.7764451052,
+        5: 2.5705818366,
+        6: 2.4469118488,
+        7: 2.3646242510,
+        8: 2.3060041350,
+        9: 2.2621571627,
+        10: 2.2281388519,
+        11: 2.2009851601,
+        12: 2.1788128297,
+        13: 2.1603686565,
+        14: 2.1447866879,
+        15: 2.1314495456,
+        16: 2.1199052992,
+        17: 2.1098155778,
+        18: 2.1009220402,
+        19: 2.0930240544,
+        20: 2.0859634473,
+        21: 2.0796138447,
+        22: 2.0738730679,
+        23: 2.0686576104,
+        24: 2.0638985616,
+        25: 2.0595385528,
+        26: 2.0555294386,
+        27: 2.0518305165,
+        28: 2.0484071418,
+        29: 2.0452296421,
+        30: 2.0422724563,
+        40: 2.0210753903,
+        50: 2.0085591121,
+        60: 2.0002978220,
+        80: 1.9900634210,
+        100: 1.9839715184,
+        120: 1.9799304076,
+    }
+)
+_Z_975: Final[float] = 1.959963984540054
+
+
+def student_t_95(degrees_of_freedom: int) -> float:
+    """Return the two-sided 95% Student-t coverage factor ``t_{0.975, nu}`` (JCGM 100:2008)."""
+    nu = _validate_non_bool_int(degrees_of_freedom, name="degrees_of_freedom")
+    if nu < 1:
+        raise ValueError("degrees_of_freedom must be >= 1")
+    if nu in STUDENT_T_95_TABLE:
+        return STUDENT_T_95_TABLE[nu]
+    # Exact 4th-order Cornish-Fisher expansion around z_{0.975} for nu > 30
+    z = _Z_975
+    inv_nu = 1.0 / float(nu)
+    g1 = (z**3 + z) / 4.0
+    g2 = (5.0 * z**5 + 16.0 * z**3 + 3.0 * z) / 96.0
+    g3 = (3.0 * z**7 + 19.0 * z**5 + 17.0 * z**3 - 15.0 * z) / 384.0
+    return z + g1 * inv_nu + g2 * (inv_nu**2) + g3 * (inv_nu**3)
+
+
+@dataclass(frozen=True)
+class GumUncertaintyResult:
+    """JCGM 100:2008 Type-A + correlated expanded uncertainty & epistemic verdict."""
+
+    sample_count: int
+    degrees_of_freedom: int
+    estimate: float
+    standard_uncertainty: float
+    coverage_factor_k: float
+    expanded_uncertainty: float
+    correlation_coefficient: float
+    correlation_term: float
+    epistemic_state: str
+
+
+def compute_gum_uncertainty(
+    samples: Sequence[float],
+    *,
+    threshold: float | None = None,
+    threshold_direction: str = "MAX",
+    secondary_samples: Sequence[float] | None = None,
+    sensitivity_weights: tuple[float, float] = (1.0, 1.0),
+    correlation_coefficient: float | None = None,
+) -> GumUncertaintyResult:
+    """Compute JCGM 100:2008 expanded uncertainty with ``n >= 3`` gate, Student-t & correlation.
+
+    - When ``len(samples) < 3`` (or ``len(secondary_samples) < 3``), abstains with
+      ``epistemic_state = "UNOBSERVED"``.
+    - Uses exact two-sided 95% Student-t factor ``t_{0.975, n - 1}`` from ``STUDENT_T_95_TABLE``.
+    - Incorporates JCGM 100:2008 §5.2.2 Eq. 13 correlation term
+      ``2 * c_1 * c_2 * u_1 * u_2 * rho`` (bivariate) or serial AR(1) correlation term
+      ``(2 * s^2 / n^2) * sum_{k=1}^{n-1} (n - k) * rho^k`` (univariate).
+    """
+    if threshold_direction not in ("MAX", "MIN"):
+        raise ValueError("threshold_direction must be 'MAX' or 'MIN'")
+    thr_val = _validate_finite_float(threshold, name="threshold") if threshold is not None else None
+    rho_explicit = (
+        _validate_finite_float(correlation_coefficient, name="correlation_coefficient")
+        if correlation_coefficient is not None
+        else None
+    )
+    if rho_explicit is not None and (rho_explicit < -1.0 or rho_explicit > 1.0):
+        raise ValueError("correlation_coefficient must lie in [-1.0, 1.0]")
+
+    xs = [_validate_finite_float(v, name="sample") for v in samples]
+    n = len(xs)
+    if secondary_samples is not None:
+        ys = [_validate_finite_float(v, name="secondary_sample") for v in secondary_samples]
+        if len(ys) != n:
+            raise ValueError("samples and secondary_samples must have identical length")
+    else:
+        ys = None
+
+    if n < 3:
+        est_short = kahan_neumaier_sum(xs) / float(n) if n > 0 else 0.0
+        return GumUncertaintyResult(
+            sample_count=n,
+            degrees_of_freedom=max(0, n - 1),
+            estimate=est_short,
+            standard_uncertainty=0.0,
+            coverage_factor_k=0.0,
+            expanded_uncertainty=0.0,
+            correlation_coefficient=0.0 if rho_explicit is None else rho_explicit,
+            correlation_term=0.0,
+            epistemic_state="UNOBSERVED",
+        )
+
+    nu = n - 1
+    k_factor = student_t_95(nu)
+    mean_x = kahan_neumaier_sum(xs) / float(n)
+    var_x, _ = welford_variance_and_std(xs, ddof=1)
+    u_x_sq = var_x / float(n)
+    u_x = math.sqrt(u_x_sq)
+
+    if ys is not None:
+        c1 = _validate_finite_float(sensitivity_weights[0], name="sensitivity_weights[0]")
+        c2 = _validate_finite_float(sensitivity_weights[1], name="sensitivity_weights[1]")
+        mean_y = kahan_neumaier_sum(ys) / float(n)
+        var_y, _ = welford_variance_and_std(ys, ddof=1)
+        u_y_sq = var_y / float(n)
+        u_y = math.sqrt(u_y_sq)
+        if rho_explicit is not None:
+            rho = rho_explicit
+        elif var_x == 0.0 or var_y == 0.0:
+            rho = 0.0
+        else:
+            cov_xy = kahan_neumaier_sum(
+                (xs[i] - mean_x) * (ys[i] - mean_y) for i in range(n)
+            ) / float(n - 1)
+            rho = max(-1.0, min(1.0, cov_xy / math.sqrt(var_x * var_y)))
+        corr_term = 2.0 * c1 * c2 * u_x * u_y * rho
+        combined_var = max(0.0, (c1 * c1 * u_x_sq) + (c2 * c2 * u_y_sq) + corr_term)
+        estimate = c1 * mean_x + c2 * mean_y
+    else:
+        rho = 0.0 if rho_explicit is None else rho_explicit
+        if rho == 0.0 or var_x == 0.0:
+            corr_term = 0.0
+        else:
+            lag_sum = kahan_neumaier_sum(float(n - lag) * (rho**lag) for lag in range(1, n))
+            corr_term = (2.0 * var_x / float(n * n)) * lag_sum
+        combined_var = max(0.0, u_x_sq + corr_term)
+        estimate = mean_x
+
+    u_c = math.sqrt(combined_var)
+    expanded_u = k_factor * u_c
+
+    if thr_val is None:
+        verdict = "PASS"
+    else:
+        lo = estimate - expanded_u
+        hi = estimate + expanded_u
+        if threshold_direction == "MAX":
+            if hi <= thr_val:
+                verdict = "PASS"
+            elif lo > thr_val:
+                verdict = "VIOLATED"
+            else:
+                verdict = "UNOBSERVED"
+        else:
+            if lo >= thr_val:
+                verdict = "PASS"
+            elif hi < thr_val:
+                verdict = "VIOLATED"
+            else:
+                verdict = "UNOBSERVED"
+
+    return GumUncertaintyResult(
+        sample_count=n,
+        degrees_of_freedom=nu,
+        estimate=estimate,
+        standard_uncertainty=u_c,
+        coverage_factor_k=k_factor,
+        expanded_uncertainty=expanded_u,
+        correlation_coefficient=rho,
+        correlation_term=corr_term,
+        epistemic_state=verdict,
+    )
 
 
 def _compute_latency_memory_covariance(
@@ -471,6 +691,7 @@ class DeterministicReplayReport:
     quantile_estimator: str = "order_statistic"
     covariance_is_psd: bool = True
     real_runtime_handler_invoked: bool = False
+    authority_bridge_verified: bool = False
     atomic_publish_verified: bool = False
     zero_resource_leaks: bool = True
 
@@ -529,6 +750,7 @@ class DeterministicReplayReport:
         for bool_name in (
             "covariance_is_psd",
             "real_runtime_handler_invoked",
+            "authority_bridge_verified",
             "atomic_publish_verified",
             "zero_resource_leaks",
         ):
@@ -564,6 +786,7 @@ class DeterministicReplayReport:
             "quantile_estimator": self.quantile_estimator,
             "covariance_is_psd": self.covariance_is_psd,
             "real_runtime_handler_invoked": self.real_runtime_handler_invoked,
+            "authority_bridge_verified": self.authority_bridge_verified,
             "atomic_publish_verified": self.atomic_publish_verified,
             "zero_resource_leaks": self.zero_resource_leaks,
             "trials": [t.to_dict() for t in self.trials],
@@ -715,9 +938,33 @@ class DeterministicReplayOracle:
         payload: Mapping[str, Any],
         *,
         trial_count: int = 3,
-        real_runtime_handler_invoked: bool = False,
     ) -> DeterministicReplayReport:
-        """Execute ``target`` across ``trial_count`` clean-room isolated runs."""
+        """Execute a caller-supplied ``target`` probe across ``trial_count`` clean-room runs.
+
+        Synthetic probes never invoke ``StudioUnifiedAuthorityBridge`` or canonical runtime
+        handlers, so ``real_runtime_handler_invoked`` and ``authority_bridge_verified`` are
+        strictly ``False`` and cannot satisfy L4 certification gates.
+        """
+        return self._run_trials(
+            operation_id=operation_id,
+            target=target,
+            payload=payload,
+            trial_count=trial_count,
+            real_runtime_handler_invoked=False,
+            authority_bridge_verified=False,
+        )
+
+    def _run_trials(
+        self,
+        *,
+        operation_id: str,
+        target: ReplayTarget,
+        payload: Mapping[str, Any],
+        trial_count: int,
+        real_runtime_handler_invoked: bool,
+        authority_bridge_verified: bool,
+    ) -> DeterministicReplayReport:
+        """Internal clean-room K-trial harness."""
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise ValueError("operation_id must be a non-empty string")
         if not callable(target):
@@ -744,8 +991,10 @@ class DeterministicReplayOracle:
             tracemalloc.start()
         try:
             for trial_idx in range(trials_n):
-                isolated_dir = Path(tempfile.mkdtemp(prefix=f"nexus_replay_trial_{trial_idx}_"))
-                try:
+                with tempfile.TemporaryDirectory(
+                    prefix=f"nexus_replay_trial_{trial_idx}_"
+                ) as isolated_tmp:
+                    isolated_dir = Path(isolated_tmp)
                     isolated_payload: dict[str, Any] = json.loads(
                         canonical_input_bytes.decode("utf-8")
                     )
@@ -781,7 +1030,6 @@ class DeterministicReplayOracle:
                         if not outcome.atomic_disk_verified:
                             all_atomic_disk_ok = False
                         else:
-                            # Persist sealed trial artifact via atomic temp->fsync->replace
                             _, disk_ok = atomic_write_and_readback(
                                 isolated_dir / "sealed_trial_artifact.bin",
                                 outcome.artifact_bytes,
@@ -802,10 +1050,6 @@ class DeterministicReplayOracle:
                                 error_code=None,
                             )
                         )
-                finally:
-                    shutil.rmtree(isolated_dir, ignore_errors=True)
-                    if isolated_dir.exists():  # pragma: no cover - defensive leak guard
-                        leaked_resources = True
         finally:
             if not already_tracing:
                 tracemalloc.stop()
@@ -870,6 +1114,7 @@ class DeterministicReplayOracle:
             quantile_estimator=estimator_name,
             covariance_is_psd=cov_psd,
             real_runtime_handler_invoked=(real_runtime_handler_invoked and not any_failed),
+            authority_bridge_verified=(authority_bridge_verified and not any_failed),
             atomic_publish_verified=(all_atomic_disk_ok and not any_failed),
             zero_resource_leaks=not leaked_resources,
         )
@@ -881,8 +1126,13 @@ class DeterministicReplayOracle:
         *,
         trial_count: int = 3,
         runtime_registry: Any | None = None,
+        authority_bridge: StudioUnifiedAuthorityBridge | None = None,
+        principal_id: str = "replay-certifier",
+        project_id: str = "proj_l4_replay",
+        tenant_id: str = "tenant_l4_cert",
+        binding_ref: str | None = None,
     ) -> DeterministicReplayReport:
-        """Execute the real registered runtime handler for ``operation_id`` across K trials."""
+        """Execute runtime handler across K>=3 trials via StudioUnifiedAuthorityBridge."""
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise ValueError("operation_id must be a non-empty string")
         if not isinstance(payload, Mapping):
@@ -899,55 +1149,136 @@ class DeterministicReplayOracle:
                 _idx: int, _ws: Path, _tp: Mapping[str, Any]
             ) -> ReplayExecutionOutcome:
                 raise UnknownOperationError(
-                    f"operation {operation_id!r} is not registered in build_runtime_registry()"
+                    f"operation {operation_id!r} is not registered in build_production_registry()"
                 )
 
-            return self.execute_replay(
+            return self._run_trials(
                 operation_id=operation_id,
                 target=_unregistered_target,
                 payload=payload,
                 trial_count=trial_count,
                 real_runtime_handler_invoked=False,
+                authority_bridge_verified=False,
             )
 
-        def _real_runtime_trial(
-            _trial_idx: int,
-            workspace_dir: Path,
-            trial_payload: Mapping[str, Any],
-        ) -> ReplayExecutionOutcome:
-            project, context = _build_runtime_trial_fixture(operation_id, spec, trial_payload)
-            outcome = spec.handler(project, context)
-            envelope = {
-                "assets": [a.model_dump(mode="json") for a in outcome.project.assets],
-                "handler": f"{spec.handler.__module__}.{spec.handler.__qualname__}",
-                "markers": [m.model_dump(mode="json") for m in outcome.project.timeline.markers],
-                "operation_id": operation_id,
-                "output": outcome.output,
-                "playhead": outcome.project.timeline.playhead.model_dump(mode="json"),
-            }
-            artifact_bytes = canonicalization.canonical_bytes(
-                envelope, CanonicalizationScheme.JCS_RFC8785_V2
-            )
-            artifact_file = workspace_dir / "runtime_outcome.jcs.json"
-            re_read, disk_ok = atomic_write_and_readback(artifact_file, artifact_bytes)
-            digest = hashlib.sha256(re_read).hexdigest()
-            receipt = {
-                "artifact_sha256": digest,
-                "byte_length": len(re_read),
-                "handler": f"{spec.handler.__module__}.{spec.handler.__qualname__}",
-                "operation_id": operation_id,
-                "output": outcome.output,
-            }
-            return ReplayExecutionOutcome(
-                artifact_bytes=re_read,
-                receipt=receipt,
-                atomic_disk_verified=disk_ok,
-            )
-
-        return self.execute_replay(
-            operation_id=operation_id,
-            target=_real_runtime_trial,
-            payload=payload,
-            trial_count=trial_count,
-            real_runtime_handler_invoked=True,
+        eff_principal = canonical_studio_principal_id(principal_id)
+        eff_binding = (
+            binding_ref
+            if binding_ref is not None
+            else canonical_binding_ref(tenant_id=tenant_id, principal_id=eff_principal)
         )
+
+        def _invoke_with_bridge(
+            active_bridge: StudioUnifiedAuthorityBridge,
+        ) -> DeterministicReplayReport:
+            import dataclasses as _dc
+
+            authority_ok_trials: list[bool] = []
+            handler_invoked_trials: list[bool] = []
+
+            def _real_runtime_trial(
+                _trial_idx: int,
+                workspace_dir: Path,
+                trial_payload: Mapping[str, Any],
+            ) -> ReplayExecutionOutcome:
+                auth_proof = active_bridge.verify_worker_execution_authority(
+                    principal_id=eff_principal,
+                    project_id=project_id,
+                    tenant_id=tenant_id,
+                    binding_ref=eff_binding,
+                    required_action=StudioAction.EXECUTE_APPROVED_PLAN,
+                )
+                if (
+                    not auth_proof.verify_integrity()
+                ):  # pragma: no cover - defensive proof tamper check
+                    raise PermissionError("StudioUnifiedAuthorityBridge proof integrity failed")
+                authority_ok_trials.append(True)
+                handler_invoked_trials.append(True)
+                project, context = _build_runtime_trial_fixture(operation_id, spec, trial_payload)
+                outcome = spec.handler(project, context)
+                envelope = {
+                    "assets": [a.model_dump(mode="json") for a in outcome.project.assets],
+                    "authority_principal": auth_proof.principal_id,
+                    "authority_role": auth_proof.role.value,
+                    "handler": f"{spec.handler.__module__}.{spec.handler.__qualname__}",
+                    "markers": [
+                        m.model_dump(mode="json") for m in outcome.project.timeline.markers
+                    ],
+                    "operation_id": operation_id,
+                    "output": outcome.output,
+                    "playhead": outcome.project.timeline.playhead.model_dump(mode="json"),
+                }
+                artifact_bytes = canonicalization.canonical_bytes(
+                    envelope, CanonicalizationScheme.JCS_RFC8785_V2
+                )
+                artifact_file = workspace_dir / "runtime_outcome.jcs.json"
+                re_read, disk_ok = atomic_write_and_readback(artifact_file, artifact_bytes)
+                digest = hashlib.sha256(re_read).hexdigest()
+                receipt = {
+                    "artifact_sha256": digest,
+                    "authority_principal": auth_proof.principal_id,
+                    "authority_role": auth_proof.role.value,
+                    "byte_length": len(re_read),
+                    "handler": f"{spec.handler.__module__}.{spec.handler.__qualname__}",
+                    "operation_id": operation_id,
+                    "output": outcome.output,
+                }
+                return ReplayExecutionOutcome(
+                    artifact_bytes=re_read,
+                    receipt=receipt,
+                    atomic_disk_verified=disk_ok,
+                )
+
+            base_report = self._run_trials(
+                operation_id=operation_id,
+                target=_real_runtime_trial,
+                payload=payload,
+                trial_count=trial_count,
+                real_runtime_handler_invoked=True,
+                authority_bridge_verified=True,
+            )
+            return _dc.replace(
+                base_report,
+                real_runtime_handler_invoked=(
+                    len(handler_invoked_trials) == base_report.trial_count
+                ),
+                authority_bridge_verified=(len(authority_ok_trials) == base_report.trial_count),
+            )
+
+        if authority_bridge is not None:
+            return _invoke_with_bridge(authority_bridge)
+
+        with tempfile.TemporaryDirectory(prefix="nexus_replay_auth_") as auth_tmp:
+            fixed_clock = lambda: "2000-01-01T00:00:00+00:00"  # noqa: E731
+            auth_store = StudioPrincipalAuthStore(
+                Path(auth_tmp) / "replay_authority.sqlite3",
+                now=fixed_clock,
+            )
+            try:
+                auth_store.ensure_project(project_id, tenant_id=tenant_id)
+                auth_store.register_principal(
+                    eff_principal,
+                    tenant_id=tenant_id,
+                    raw_token=f"replay-ephemeral-token-{eff_principal}",
+                    display_name="Replay Certifier",
+                    allow_system_bootstrap=True,
+                )
+                auth_store.grant_membership(
+                    project_id,
+                    eff_principal,
+                    role=StudioRole.OWNER,
+                    granted_by="system",
+                    allow_system_bootstrap=True,
+                )
+                auth_store.bind_channel(
+                    eff_principal,
+                    channel="studio",
+                    external_subject=f"replay-{eff_principal}",
+                    user_id=1,
+                    chat_id=1,
+                    allow_system_bootstrap=True,
+                )
+                standalone_bridge = StudioUnifiedAuthorityBridge(auth_store, now=fixed_clock)
+                return _invoke_with_bridge(standalone_bridge)
+            finally:
+                auth_store.close()

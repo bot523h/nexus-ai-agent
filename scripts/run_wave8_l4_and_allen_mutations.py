@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay & Allen Interval Algebra Mutation Campaign (M01..M72).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M85).
 
-Seventy-two surgical, AST-validated source mutations across all six Wave 1 & Wave 2
-core modules:
+Eighty-five surgical, AST-validated source mutations across all eight Wave 8 & Studio
+certification/editorial modules:
 
 ======================  ====================================================================
 M01..M12  (12)          ``verification/l4_canary_and_replay/deterministic_replay_oracle.py``
@@ -12,6 +12,7 @@ M25..M36  (12)          ``verification/l4_canary_and_replay/universal_operation_
 M37..M48  (12)          ``verification/l4_canary_and_replay/l4_certification_orchestrator.py``
 M49..M60  (12)          ``creative/editorial_interval_algebra/allen_interval_algebra.py``
 M61..M72  (12)          ``creative/editorial_interval_algebra/nonlinear_trim_calculus.py``
+M73..M85  (13)          D0..D12 forensic hardening across the 6 core modules + Studio APIs
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -89,8 +90,19 @@ ORCH = (
 )
 ALLEN = REPO / "src/nexus_ai_agent/creative/editorial_interval_algebra/allen_interval_algebra.py"
 TRIM = REPO / "src/nexus_ai_agent/creative/editorial_interval_algebra/nonlinear_trim_calculus.py"
+L4_API = REPO / "src/nexus_ai_agent/api/studio_l4_certification_api.py"
+TRIM_API = REPO / "src/nexus_ai_agent/api/studio_editorial_trim_api.py"
 
-ALL_TARGET_MODULES: tuple[Path, ...] = (ORACLE, CANARY, CONTRACT, ORCH, ALLEN, TRIM)
+ALL_TARGET_MODULES: tuple[Path, ...] = (
+    ORACLE,
+    CANARY,
+    CONTRACT,
+    ORCH,
+    ALLEN,
+    TRIM,
+    L4_API,
+    TRIM_API,
+)
 
 ORACLE_T = "tests/verification/l4_canary_and_replay/test_deterministic_replay_oracle.py::"
 CANARY_T = "tests/verification/l4_canary_and_replay/test_wald_sprt_canary_gate.py::"
@@ -98,6 +110,9 @@ CONTRACT_T = (
     "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py::"
 )
 ORCH_T = "tests/verification/l4_canary_and_replay/test_l4_certification_orchestrator.py::"
+HARDENING_T = (
+    "tests/verification/l4_canary_and_replay/test_certification_plane_d0_d12_hardening.py::"
+)
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -106,12 +121,14 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "nexus_ai_agent.creative.editorial_interval_algebra",
     "nexus_ai_agent.api.studio_l4_certification_api",
     "nexus_ai_agent.api.studio_editorial_trim_api",
+    "nexus_ai_agent.api.studio_web",
     "tests.verification.l4_canary_and_replay",
     "tests.creative.editorial_interval_algebra",
     "test_deterministic_replay_oracle",
     "test_wald_sprt_canary_gate",
     "test_universal_operation_surface_contract",
     "test_l4_certification_orchestrator",
+    "test_certification_plane_d0_d12_hardening",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -766,6 +783,131 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{TRIM_T}test_jl_split_edit_constant_power_crossfade_and_energy_conservation",),
         "constant-power sin/cos crossfade degraded to linear fade with -3 dB midpoint dip",
     ),
+    # ----------------------------------------------------------------------- #
+    # M73..M85: Forensic D0..D12 Certification-Plane & Studio API Hardening
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M73",
+        ORACLE,
+        "                parent_descriptor = os.open(str(parent), os.O_RDONLY)\n                try:\n                    os.fsync(parent_descriptor)\n                finally:\n                    os.close(parent_descriptor)\n",
+        "                dir_fd = os.open(str(parent), os.O_RDONLY)\n                try:\n                    os.fsync(dir_fd)\n                finally:\n                    os.close(dir_fd)\n",
+        (f"{HARDENING_T}test_d0_no_mkdtemp_and_no_dir_fd_shadowing_on_certification_plane",),
+        "D0: dir_fd local assignment shadowing reintroduced in atomic_write_and_readback",
+    ),
+    Mutant(
+        "M74",
+        L4_API,
+        '    bound_principal = getattr(request.state, "studio_principal_id", None)\n    if isinstance(bound_principal, str) and bound_principal.strip():\n        return bound_principal.strip()\n',
+        "    bound_principal = None\n    if isinstance(bound_principal, str) and bound_principal.strip():\n        return bound_principal.strip()\n",
+        (f"{HARDENING_T}test_d1_studio_principal_id_precedence_and_forged_actor_rejection",),
+        "D1: request.state.studio_principal_id SSO binding ignored in caller resolution",
+    ),
+    Mutant(
+        "M75",
+        L4_API,
+        '        raise HTTPException(\n            status_code=503,\n            detail="l4_certification_ledger_unconfigured",\n        )\n',
+        '        raise HTTPException(\n            status_code=200,\n            detail="l4_certification_ledger_unconfigured",\n        )\n',
+        (f"{HARDENING_T}test_d2_unconfigured_certification_ledger_fails_closed_with_http_503",),
+        "D2: unconfigured L4 certification ledger fails open instead of HTTP 503",
+    ),
+    Mutant(
+        "M76",
+        TRIM_API,
+        '@router.post("/editorial/trim", dependencies=[Depends(require_studio_caller)])\n',
+        '@router.post("/editorial/trim")\n',
+        (f"{HARDENING_T}test_d3_editorial_trim_and_allen_closure_require_studio_caller_auth",),
+        "D3: /editorial/trim route drops require_studio_caller RBAC dependency",
+    ),
+    Mutant(
+        "M77",
+        ORCH,
+        "    else:\n        fd = os.open(str(keyring_path), excl_flags, 0o600)\n        os.fchmod(fd, 0o600)\n",
+        "    else:\n        fd = os.open(str(keyring_path), excl_flags, 0o644)\n        os.fchmod(fd, 0o644)\n",
+        (
+            f"{HARDENING_T}test_d4_persistent_keyring_file_created_0600_no_world_readable_or_symlink",
+        ),
+        "D4: persistent Ed25519/HMAC keyring file created with world-readable 0o644 permissions",
+    ),
+    Mutant(
+        "M78",
+        CONTRACT,
+        "        pydantic_checked = False\n        if strict_pydantic and operation_id in self._input_models:\n            model_cls = self._input_models[operation_id]\n            try:\n                model_cls.model_validate(dict(payload), strict=True)\n",
+        "        pydantic_checked = False\n        if strict_pydantic and operation_id in self._input_models:\n            model_cls = self._input_models[operation_id]\n            try:\n                model_cls.model_validate(dict(payload), strict=False)\n",
+        (
+            f"{HARDENING_T}test_d5_strict_pydantic_operation_contract_rejects_type_coercion_and_unknown_fields",
+        ),
+        "D5: strict Pydantic model_validate(strict=True) weakened to coercive strict=False",
+    ),
+    Mutant(
+        "M79",
+        ORCH,
+        "        g3_ok = bool(dual_control_ok and approver_id is not None and bool(approver_id.strip()))\n",
+        "        g3_ok = True\n",
+        (
+            f"{HARDENING_T}test_d6_non_circular_gate_proof_record_forbids_synthetic_and_hardcoded_true_gates",
+        ),
+        "D6: G3 dual-control gate hardcoded to True when approver_id is missing",
+    ),
+    Mutant(
+        "M80",
+        ORACLE,
+        "    if n < 3:\n        est_short = kahan_neumaier_sum(xs) / float(n) if n > 0 else 0.0\n",
+        "    if n < 2:\n        est_short = kahan_neumaier_sum(xs) / float(n) if n > 0 else 0.0\n",
+        (
+            f"{HARDENING_T}test_d7_gum_uncertainty_student_t_requires_n_ge_3_and_rejects_constant_multiplier",
+        ),
+        "D7: GUM Student-t abstention threshold weakened from n < 3 to n < 2",
+    ),
+    Mutant(
+        "M81",
+        ORACLE,
+        "            return _dc.replace(\n                base_report,\n                real_runtime_handler_invoked=(\n                    len(handler_invoked_trials) == base_report.trial_count\n                ),\n                authority_bridge_verified=(len(authority_ok_trials) == base_report.trial_count),\n            )\n",
+        "            return _dc.replace(\n                base_report,\n                real_runtime_handler_invoked=True,\n                authority_bridge_verified=True,\n            )\n",
+        (
+            f"{HARDENING_T}test_d8_canonical_replay_invokes_real_handler_and_studio_unified_authority_bridge",
+        ),
+        "D8: revoked StudioUnifiedAuthorityBridge masked by hardcoded authority_bridge_verified=True",
+    ),
+    Mutant(
+        "M82",
+        CANARY,
+        "    if long_window_total <= short_window_total:\n        raise ValueError(\n",
+        "    if long_window_total < short_window_total:\n        raise ValueError(\n",
+        (
+            f"{HARDENING_T}test_d9_distinct_multi_window_burn_rate_and_producer_signed_canary_telemetry",
+        ),
+        "D9: identical 1h/6h canary window totals permitted instead of requiring strict superset",
+    ),
+    Mutant(
+        "M83",
+        ORCH,
+        "                    if expected_fencing_token != current_max_tok:\n                        raise StaleCertificationAttemptError(\n",
+        "                    if False and expected_fencing_token != current_max_tok:\n                        raise StaleCertificationAttemptError(\n",
+        (
+            f"{HARDENING_T}test_d10_three_phase_wal_releases_lock_in_phase2_and_fences_stale_attempts_409",
+        ),
+        "D10: stale expected_fencing_token CAS check bypassed during concurrent Phase 3 commit",
+    ),
+    Mutant(
+        "M84",
+        ORCH,
+        '            if int(row["certified"]) != (1 if bundle.certified else 0):\n                raise L4CertificationError(\n                    f"seq {seq}: certified column tampered relative to sealed bundle"\n                )\n            if bundle.bundle_jcs_sha256 != stored_sha:\n                raise L4CertificationError(f"seq {seq}: stored bundle_jcs_sha256 mismatch")\n            expected_prev = stored_sha\n            if bundle.certified and self.verify_bundle_signature(bundle):\n                verified_ops.add(bundle.operation_id)\n',
+        '            if False and int(row["certified"]) != (1 if bundle.certified else 0):\n                raise L4CertificationError(\n                    f"seq {seq}: certified column tampered relative to sealed bundle"\n                )\n            if bundle.bundle_jcs_sha256 != stored_sha:\n                raise L4CertificationError(f"seq {seq}: stored bundle_jcs_sha256 mismatch")\n            expected_prev = stored_sha\n            if bundle.certified and self.verify_bundle_signature(bundle):\n                verified_ops.add(bundle.operation_id)\n',
+        (
+            f"{HARDENING_T}test_d11_startup_recovery_reconstructs_l4_tier_and_fails_closed_on_sqlite_tamper",
+        ),
+        "D11: SQLite certified column tamper check bypassed during L4 startup recovery",
+    ),
+    Mutant(
+        "M85",
+        TRIM,
+        '    else:\n        raise EditorialTrimError(\n            "correlation_coefficient (rho in [-1.0, 1.0]) or (left_samples, right_samples) "\n            "is required; silent rho=0.0 independence assumption is forbidden"\n        )\n',
+        "    else:\n        rho = 0.0\n        independence_assumed = True\n",
+        (
+            f"{HARDENING_T}test_d12_jl_split_forbids_silent_rho_zero_and_enforces_correlated_power_law",
+        ),
+        "D12: silent rho=0.0 independence fallback reintroduced in apply_jl_split_edit",
+    ),
 )
 
 
@@ -809,6 +951,8 @@ def _evict_wave8_modules() -> None:
         ("nexus_ai_agent.verification", "l4_canary_and_replay"),
         ("nexus_ai_agent.creative", "editorial_interval_algebra"),
         ("nexus_ai_agent.api", "studio_l4_certification_api"),
+        ("nexus_ai_agent.api", "studio_editorial_trim_api"),
+        ("nexus_ai_agent.api", "studio_web"),
     ):
         pkg_obj = sys.modules.get(parent_pkg)
         if pkg_obj is not None and hasattr(pkg_obj, attr_name):
@@ -952,7 +1096,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--only", action="append", default=[], help="run specific mutant IDs (e.g. M01)"
     )
-    parser.add_argument("--list", action="store_true", help="list all 72 mutants and exit")
+    parser.add_argument("--list", action="store_true", help="list all 85 mutants and exit")
     parser.add_argument(
         "--subprocess",
         action="store_true",

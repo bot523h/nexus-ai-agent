@@ -300,7 +300,7 @@ def test_jl_split_edit_constant_power_crossfade_and_energy_conservation() -> Non
     samples_l = [0.5] * 16
     samples_r = [0.5] * 16
 
-    # J-cut: audio cut precedes video cut by -12 frames
+    # J-cut: audio cut precedes video cut by -12 frames (explicit rho=0.0 per D12)
     j_res = apply_jl_split_edit(
         left_clip=c1,
         right_clip=c2,
@@ -308,6 +308,7 @@ def test_jl_split_edit_constant_power_crossfade_and_energy_conservation() -> Non
         crossfade_duration=make_rational_time(8, FPS_24),
         left_rms_samples=samples_l,
         right_rms_samples=samples_r,
+        rho=0.0,
     )
     assert j_res.split_kind == JLSplitKind.J_CUT
     assert j_res.audio_cut_time.seconds == Fraction(88, 24)
@@ -323,6 +324,7 @@ def test_jl_split_edit_constant_power_crossfade_and_energy_conservation() -> Non
         crossfade_duration=make_rational_time(8, FPS_24),
         left_rms_samples=samples_l,
         right_rms_samples=samples_r,
+        correlation_coefficient=0.0,
     )
     assert l_res.split_kind == JLSplitKind.L_CUT
     assert l_res.audio_cut_time.seconds == Fraction(112, 24)
@@ -336,6 +338,7 @@ def test_jl_split_edit_constant_power_crossfade_and_energy_conservation() -> Non
         crossfade_duration=make_rational_time(8, FPS_24),
         left_rms_samples=samples_l,
         right_rms_samples=samples_r,
+        rho=0.0,
     )
     assert aligned_res.split_kind == JLSplitKind.ALIGNED_CROSSFADE
 
@@ -347,6 +350,7 @@ def test_jl_split_edit_constant_power_crossfade_and_energy_conservation() -> Non
             crossfade_duration=make_rational_time(8, FPS_24),
             left_rms_samples=samples_l,
             right_rms_samples=samples_r,
+            rho=0.0,
         )
 
 
@@ -494,6 +498,8 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
             "trial_count": 3,
             "canary_observations": 600,
             "canary_failures": 0,
+            "short_window_observations": 600,
+            "long_window_observations": 3600,
             "baseline_latencies_ms": [20.0 + (i % 4) * 0.2 for i in range(35)],
             "canary_latencies_ms": [20.1 + (i % 4) * 0.2 for i in range(35)],
         }
@@ -634,6 +640,8 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
                 "operation_id": "color.adjust_exposure",
                 "canary_observations": 600,
                 "canary_failures": 0,
+                "short_window_observations": 600,
+                "long_window_observations": 3600,
                 "baseline_latencies_ms": [19.5 + (i % 5) * 0.3 for i in range(35)],
                 "canary_latencies_ms": [19.6 + (i % 5) * 0.3 for i in range(35)],
             },
@@ -749,6 +757,7 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
                 "crossfade_duration": {"ticks": 6, "time_base": "1/24"},
                 "left_rms_samples": [0.5] * 8,
                 "right_rms_samples": [0.5] * 8,
+                "rho": 0.0,
             },
         ):
             r_op = client.post(
@@ -846,6 +855,7 @@ def test_trim_and_api_validation_error_branches(
             crossfade_duration=make_rational_time(8, FPS_24),
             left_rms_samples=[0.5, 0.5],
             right_rms_samples=[0.5, 0.5],
+            rho=0.0,
         )
     from nexus_ai_agent.creative.editorial_interval_algebra.nonlinear_trim_calculus import (
         ThreeFourPointEditSolution,
@@ -931,6 +941,7 @@ def test_trim_and_api_validation_error_branches(
             crossfade_duration=make_rational_time(0, FPS_24),
             left_rms_samples=[0.5, 0.5],
             right_rms_samples=[0.5, 0.5],
+            rho=0.0,
         )
     with pytest.raises(EditorialTrimError):
         apply_jl_split_edit(
@@ -940,6 +951,7 @@ def test_trim_and_api_validation_error_branches(
             crossfade_duration=make_rational_time(4, FPS_24),
             left_rms_samples=[0.5],
             right_rms_samples=[0.5, 0.5],
+            rho=0.0,
         )
     with pytest.raises(TypeError):
         apply_jl_split_edit(
@@ -949,6 +961,7 @@ def test_trim_and_api_validation_error_branches(
             crossfade_duration=make_rational_time(4, FPS_24),
             left_rms_samples=[0.5, 0.5],
             right_rms_samples=[0.5, 0.5],
+            rho=0.0,
         )
     with pytest.raises(EditorialTrimError):
         apply_jl_split_edit(
@@ -958,6 +971,7 @@ def test_trim_and_api_validation_error_branches(
             crossfade_duration=make_rational_time(4, FPS_24),
             left_rms_samples=[0.5, 0.5],
             right_rms_samples=[0.5, 0.5],
+            rho=0.0,
         )
     for bad_l, bad_r, exc_cls in (
         ([True, 0.5], [0.5, 0.5], TypeError),
@@ -973,6 +987,7 @@ def test_trim_and_api_validation_error_branches(
                 crossfade_duration=make_rational_time(4, FPS_24),
                 left_rms_samples=bad_l,  # type: ignore[arg-type]
                 right_rms_samples=bad_r,  # type: ignore[arg-type]
+                rho=0.0,
             )
     with pytest.raises(EditorialTrimError):
         apply_jl_split_edit(
@@ -982,6 +997,7 @@ def test_trim_and_api_validation_error_branches(
             crossfade_duration=make_rational_time(10, FPS_24),
             left_rms_samples=[0.5, 0.5],
             right_rms_samples=[0.5, 0.5],
+            rho=0.0,
         )
     with pytest.raises(EditorialTrimError):
         apply_jl_split_edit(
@@ -991,6 +1007,7 @@ def test_trim_and_api_validation_error_branches(
             crossfade_duration=make_rational_time(10, FPS_24),
             left_rms_samples=[0.5, 0.5],
             right_rms_samples=[0.5, 0.5],
+            rho=0.0,
         )
     # 3-point inverted interval guards + slide non-adjacent target->next guard
     with pytest.raises(EditorialTrimError):
@@ -1069,7 +1086,7 @@ def test_trim_and_api_validation_error_branches(
                 "canary_latencies_ms": [10.0],
             },
         ).status_code
-        == 403
+        == 503
     )
 
     # Standalone router mount + env-backed persistent ledger + restart recovery + 400 guards
@@ -1108,6 +1125,8 @@ def test_trim_and_api_validation_error_branches(
                 "operation_id": "media.play",
                 "canary_observations": 600,
                 "canary_failures": 0,
+                "short_window_observations": 600,
+                "long_window_observations": 3600,
                 "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
                 "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
             },
@@ -1120,6 +1139,8 @@ def test_trim_and_api_validation_error_branches(
         "operation_id": "media.play",
         "canary_observations": 600,
         "canary_failures": 0,
+        "short_window_observations": 600,
+        "long_window_observations": 3600,
         "baseline_latencies_ms": [15.0 + (i % 4) * 0.2 for i in range(30)],
         "canary_latencies_ms": [15.1 + (i % 4) * 0.2 for i in range(30)],
     }
@@ -1562,8 +1583,18 @@ def test_jl_split_cross_correlation_power_law_in_phase_uncorrelated_and_antiphas
     with pytest.raises((EditorialTrimError, ValueError)):
         compute_crossfade_mixed_power(math.pi / 4.0, -1.0, 1.0, 0.0)
 
-    # Uncorrelated default (rho = 0.0): energy_conserved is True, statistical_independence_assumed
-    # is True
+    # Missing rho / correlation_coefficient / waveforms fails closed (D12);
+    # explicit rho = 0.0 conserves energy without silent defaulting
+    with pytest.raises(EditorialTrimError, match="rho"):
+        apply_jl_split_edit(
+            left_clip=c1,
+            right_clip=c2,
+            audio_cut_offset=make_rational_time(-12, FPS_24),
+            crossfade_duration=make_rational_time(12, FPS_24),
+            left_rms_samples=[1.0, 1.0, 1.0],
+            right_rms_samples=[1.0, 1.0, 1.0],
+        )
+
     res_uncorr = apply_jl_split_edit(
         left_clip=c1,
         right_clip=c2,
@@ -1571,6 +1602,7 @@ def test_jl_split_cross_correlation_power_law_in_phase_uncorrelated_and_antiphas
         crossfade_duration=make_rational_time(12, FPS_24),
         left_rms_samples=[1.0, 1.0, 1.0],
         right_rms_samples=[1.0, 1.0, 1.0],
+        rho=0.0,
     )
     assert res_uncorr.gain_power_normalized is True
     assert res_uncorr.statistical_independence_assumed is True

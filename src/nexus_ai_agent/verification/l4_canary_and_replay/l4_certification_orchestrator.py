@@ -27,8 +27,8 @@ import json
 import math
 import os
 import secrets
-import shutil
 import sqlite3
+import stat
 import tempfile
 import threading
 import uuid
@@ -43,8 +43,11 @@ from typing import Any, Final
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from nexus_ai_agent.adapters.studio_directory_bridge import StudioUnifiedAuthorityBridge
+from nexus_ai_agent.adapters.studio_principal_auth import StudioPrincipalAuthStore
 from nexus_ai_agent.creative.packs.ed25519 import verify_ed25519
 from nexus_ai_agent.nagar.ibpc.approval_mac import StaticKeyRing
+from nexus_ai_agent.nagar.ibpc.authority import AuthorizationError, StudioRole
 from nexus_ai_agent.nagar.l4_golden_certification import (
     CERTIFIED_OPERATIONS,
     OPERATION_CONTRACTS,
@@ -68,6 +71,8 @@ from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracl
     DeterministicReplayVerdict,
     ReplayTarget,
     atomic_write_and_readback,
+    canonical_studio_principal_id,
+    compute_gum_uncertainty,
     jcs_sha256_hex,
 )
 from nexus_ai_agent.verification.l4_canary_and_replay.universal_operation_surface_contract import (
@@ -78,6 +83,7 @@ from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate impo
     CanaryDecision,
     CanaryGateReport,
     WaldSPRTCanaryGate,
+    sign_canary_telemetry,
 )
 
 __all__ = [
@@ -601,6 +607,124 @@ CREATE TABLE IF NOT EXISTS l4_certification_records (
 );
 """
 
+_AUTHORITY_PROJECT_ID: Final[str] = "proj_l4_replay"
+_AUTHORITY_TENANT_ID: Final[str] = "tenant_l4_cert"
+
+
+def _fsync_parent_directory(parent: Path) -> None:
+    """Fsync ``parent`` directory descriptor safely via ``parent_descriptor``."""
+    if not hasattr(os, "O_RDONLY"):  # pragma: no cover - POSIX platforms define O_RDONLY
+        return
+    try:
+        parent_descriptor = os.open(str(parent), os.O_RDONLY)
+        try:
+            os.fsync(parent_descriptor)
+        finally:
+            os.close(parent_descriptor)
+    except OSError:  # pragma: no cover - filesystems rejecting directory fsync
+        pass
+
+
+def _read_persistent_keyring_file(keyring_path: Path) -> dict[str, Any]:
+    """Read and validate persistent ``0o600`` keyring via ``lstat`` + ``O_NOFOLLOW`` + ``fstat``."""
+    try:
+        st = os.lstat(str(keyring_path))
+    except OSError as exc:
+        raise L4CertificationError(f"persistent keyring missing or unreadable: {exc}") from exc
+
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise L4CertificationError(
+            "persistent keyring failed lstat check: symlinks and non-regular files are forbidden"
+        )
+    file_mode = stat.S_IMODE(st.st_mode)
+    if (file_mode & 0o077) != 0 or file_mode != 0o600:
+        raise L4CertificationError(
+            f"persistent keyring mode {oct(file_mode)} violates strict 0o600 permission invariant"
+        )
+
+    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(str(keyring_path), open_flags)
+    except OSError as exc:  # pragma: no cover - defensive TOCTOU race between lstat and open
+        raise L4CertificationError(f"persistent keyring O_NOFOLLOW open failed: {exc}") from exc
+    try:
+        fst = os.fstat(fd)
+        if (
+            not stat.S_ISREG(fst.st_mode)
+            or (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino)
+            or stat.S_IMODE(fst.st_mode) != 0o600
+        ):  # pragma: no cover - defensive TOCTOU inode/mode swap guard
+            raise L4CertificationError(
+                "persistent keyring fstat inode/mode verification failed after open"
+            )
+        with os.fdopen(fd, "rb") as handle:
+            raw_bytes = handle.read()
+    except Exception:  # pragma: no cover - defensive descriptor cleanup on fstat failure
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise L4CertificationError(f"persistent keyring JSON corrupted: {exc}") from exc
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("keys"), list):
+        raise L4CertificationError("persistent keyring schema invalid")
+    return parsed
+
+
+def _write_persistent_keyring_file(keyring_path: Path, payload: Mapping[str, Any]) -> None:
+    """Persist keyring with ``O_CREAT|O_EXCL|O_NOFOLLOW`` mode ``0o600`` and fsync."""
+    parent = keyring_path.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    encoded = canonicalization.canonical_bytes(dict(payload), CanonicalizationScheme.JCS_RFC8785_V2)
+    excl_flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+
+    path_exists_lexically = False
+    try:
+        existing_st = os.lstat(str(keyring_path))
+        path_exists_lexically = True
+    except FileNotFoundError:
+        existing_st = None
+
+    if path_exists_lexically and existing_st is not None:
+        if stat.S_ISLNK(existing_st.st_mode) or not stat.S_ISREG(existing_st.st_mode):
+            raise L4CertificationError("refusing to overwrite symlink or non-regular keyring_path")
+        existing_mode = stat.S_IMODE(existing_st.st_mode)
+        if (existing_mode & 0o077) != 0 or existing_mode != 0o600:
+            raise L4CertificationError(
+                f"existing keyring mode {oct(existing_mode)} violates 0o600 invariant"
+            )
+        tmp_path = parent / f".{keyring_path.name}.tmp.{secrets.token_hex(8)}"
+        fd = os.open(str(tmp_path), excl_flags, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(encoded)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(str(tmp_path), str(keyring_path))
+            _fsync_parent_directory(parent)
+        finally:
+            if tmp_path.exists():  # pragma: no cover - defensive cleanup on write failure
+                tmp_path.unlink(missing_ok=True)
+    else:
+        fd = os.open(str(keyring_path), excl_flags, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _fsync_parent_directory(parent)
+
 
 class L4CertificationLedgerStore:
     """SQLite WAL certification ledger enforcing 3-phase `BEGIN IMMEDIATE` RBAC & keyring."""
@@ -613,7 +737,9 @@ class L4CertificationLedgerStore:
         hmac_secret: bytes | None = None,
         ed25519_seed: bytes | None = None,
         key_id: str | None = None,
+        keyring_path: str | Path | None = None,
         require_configured_keys: bool = False,
+        require_signed_telemetry: bool = False,
         contract_registry: UniversalSurfaceContractRegistry | None = None,
         replay_oracle: DeterministicReplayOracle | None = None,
         canary_gate: WaldSPRTCanaryGate | None = None,
@@ -624,6 +750,12 @@ class L4CertificationLedgerStore:
             raise ValueError("L4CertificationLedgerStore requires a filesystem WAL path")
         resolved_db.parent.mkdir(parents=True, exist_ok=True)
         self._db_path = resolved_db
+        self._keyring_path = (
+            Path(keyring_path)
+            if keyring_path is not None
+            else self._db_path.with_suffix(".keyring.json")
+        )
+        self._require_signed_telemetry = bool(require_signed_telemetry)
         self._lock = threading.RLock()
         self._clock = clock
         self._closed = False
@@ -631,25 +763,41 @@ class L4CertificationLedgerStore:
         self._evidence_recorder = DurableL4EvidenceRecorder(
             self._evidence_db_path, clock=self._clock
         )
+        self._authority_db_path = self._db_path.with_suffix(".authority.sqlite3")
+        self._authority_store = StudioPrincipalAuthStore(self._authority_db_path, now=self._clock)
+        self._authority_store.ensure_project(_AUTHORITY_PROJECT_ID, tenant_id=_AUTHORITY_TENANT_ID)
+        self._authority_bridge = StudioUnifiedAuthorityBridge(
+            self._authority_store, now=self._clock
+        )
 
-        self._init_schema()
-        self._key_ring, self._ed25519_private, self._ed25519_public_hex = (
-            self._init_persistent_keyring(
+        try:
+            self._init_schema()
+            (
+                self._key_ring,
+                self._ed25519_private,
+                self._ed25519_public_hex,
+                self._telemetry_producer_secret,
+            ) = self._init_persistent_keyring(
                 explicit_key_ring=key_ring,
                 explicit_hmac_secret=hmac_secret,
                 explicit_ed25519_seed=ed25519_seed,
                 explicit_key_id=key_id,
                 require_configured_keys=require_configured_keys,
             )
-        )
-        self._recover_interrupted_attempts()
+            self._sync_all_actors_to_authority_store()
+            self._recover_interrupted_attempts()
+            persisted_certified = self._verify_and_recover_ledger_on_startup()
+        except Exception:
+            self._evidence_recorder.close()
+            self._authority_store.close()
+            self._closed = True
+            raise
 
         base_registry = (
             contract_registry
             if contract_registry is not None
             else UniversalSurfaceContractRegistry.from_runtime_registry()
         )
-        persisted_certified = self.list_certified_operations()
         self._contract_registry = (
             base_registry.with_certified_operations(persisted_certified)
             if persisted_certified
@@ -673,6 +821,16 @@ class L4CertificationLedgerStore:
     def db_path(self) -> Path:
         self._ensure_open()
         return self._db_path
+
+    @property
+    def keyring_path(self) -> Path:
+        self._ensure_open()
+        return self._keyring_path
+
+    @property
+    def authority_bridge(self) -> StudioUnifiedAuthorityBridge:
+        self._ensure_open()
+        return self._authority_bridge
 
     @property
     def key_ring(self) -> StaticKeyRing:
@@ -700,6 +858,7 @@ class L4CertificationLedgerStore:
     def close(self) -> None:
         with self._lock:
             self._evidence_recorder.close()
+            self._authority_store.close()
             self._closed = True
 
     def __enter__(self) -> L4CertificationLedgerStore:
@@ -742,6 +901,31 @@ class L4CertificationLedgerStore:
         finally:
             conn.close()
 
+    def _serialize_keyring_rows(
+        self, conn: sqlite3.Connection, *, telemetry_secret: bytes
+    ) -> dict[str, Any]:
+        rows = conn.execute(
+            "SELECT key_id, hmac_secret, ed25519_seed, status, created_at_utc, rotated_at_utc "
+            "FROM l4_certification_keyring ORDER BY created_at_utc ASC"
+        ).fetchall()
+        return {
+            "schema": "nexus.l4.keyring.v1",
+            "telemetry_producer_secret_hex": telemetry_secret.hex(),
+            "keys": [
+                {
+                    "created_at_utc": str(r["created_at_utc"]),
+                    "ed25519_seed_hex": bytes(r["ed25519_seed"]).hex(),
+                    "hmac_secret_hex": bytes(r["hmac_secret"]).hex(),
+                    "key_id": str(r["key_id"]),
+                    "rotated_at_utc": (
+                        None if r["rotated_at_utc"] is None else str(r["rotated_at_utc"])
+                    ),
+                    "status": str(r["status"]),
+                }
+                for r in rows
+            ],
+        }
+
     def _rebuild_keyring_from_conn(
         self, conn: sqlite3.Connection
     ) -> tuple[StaticKeyRing, Ed25519PrivateKey, str]:
@@ -777,7 +961,7 @@ class L4CertificationLedgerStore:
         explicit_ed25519_seed: bytes | None,
         explicit_key_id: str | None,
         require_configured_keys: bool,
-    ) -> tuple[StaticKeyRing, Ed25519PrivateKey, str]:
+    ) -> tuple[StaticKeyRing, Ed25519PrivateKey, str, bytes]:
         if explicit_hmac_secret is not None and explicit_key_ring is not None:
             raise ValueError("pass either key_ring or hmac_secret, not both")
 
@@ -834,11 +1018,54 @@ class L4CertificationLedgerStore:
                 "Explicit L4 certification cryptographic keys are required in production mode"
             )
 
+        existing_file_data: dict[str, Any] | None = None
+        keyring_present = False
+        try:
+            os.lstat(str(self._keyring_path))
+            keyring_present = True
+        except FileNotFoundError:
+            keyring_present = False
+        if keyring_present:
+            existing_file_data = _read_persistent_keyring_file(self._keyring_path)
+
+        telemetry_secret: bytes
+        if existing_file_data is not None and isinstance(
+            existing_file_data.get("telemetry_producer_secret_hex"), str
+        ):
+            telemetry_secret = _decode_32byte_hex(
+                str(existing_file_data["telemetry_producer_secret_hex"]),
+                name="telemetry_producer_secret_hex",
+            )
+        else:
+            telemetry_secret = secrets.token_bytes(32)
+
         now_iso = self._clock()
         conn = self._open_connection()
         try:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                if existing_file_data is not None:
+                    for entry in existing_file_data["keys"]:
+                        entry_kid = str(entry["key_id"])
+                        row_chk = conn.execute(
+                            "SELECT 1 FROM l4_certification_keyring WHERE key_id = ?",
+                            (entry_kid,),
+                        ).fetchone()
+                        if row_chk is None:
+                            conn.execute(
+                                "INSERT INTO l4_certification_keyring("
+                                "key_id, hmac_secret, ed25519_seed, status, "
+                                "created_at_utc, rotated_at_utc"
+                                ") VALUES (?, ?, ?, ?, ?, ?)",
+                                (
+                                    entry_kid,
+                                    sqlite3.Binary(bytes.fromhex(str(entry["hmac_secret_hex"]))),
+                                    sqlite3.Binary(bytes.fromhex(str(entry["ed25519_seed_hex"]))),
+                                    str(entry["status"]),
+                                    str(entry["created_at_utc"]),
+                                    entry.get("rotated_at_utc"),
+                                ),
+                            )
                 if configured_hmac is not None and configured_seed is not None:
                     kid = explicit_kid or (
                         "l4-key-"
@@ -889,14 +1116,134 @@ class L4CertificationLedgerStore:
                                 now_iso,
                             ),
                         )
-                rebuilt = self._rebuild_keyring_from_conn(conn)
+                ring, priv, pub_hex = self._rebuild_keyring_from_conn(conn)
+                serialized_keyring = self._serialize_keyring_rows(
+                    conn, telemetry_secret=telemetry_secret
+                )
                 conn.commit()
-                return rebuilt
             except Exception:
                 conn.rollback()
                 raise
         finally:
             conn.close()
+
+        _write_persistent_keyring_file(self._keyring_path, serialized_keyring)
+        _read_persistent_keyring_file(self._keyring_path)
+        return (ring, priv, pub_hex, telemetry_secret)
+
+    def _sync_keyring_file_from_db(self) -> None:
+        conn = self._open_connection()
+        try:
+            serialized = self._serialize_keyring_rows(
+                conn, telemetry_secret=self._telemetry_producer_secret
+            )
+        finally:
+            conn.close()
+        _write_persistent_keyring_file(self._keyring_path, serialized)
+        _read_persistent_keyring_file(self._keyring_path)
+
+    def _sync_actor_to_authority_store(self, actor: CertificationActor) -> None:
+        principal_id = canonical_studio_principal_id(actor.actor_id)
+        if actor.status != ActorStatus.ACTIVE:
+            try:
+                self._authority_store.revoke_principal(
+                    principal_id,
+                    actor_id="system",
+                    expected_tenant_id=_AUTHORITY_TENANT_ID,
+                    project_id=_AUTHORITY_PROJECT_ID,
+                    allow_system_bootstrap=True,
+                )
+            except AuthorizationError:
+                pass
+            return
+
+        if actor.role in (ActorRole.OWNER, ActorRole.CERTIFIER):
+            studio_role = StudioRole.OWNER
+        elif actor.role == ActorRole.APPROVER:
+            studio_role = StudioRole.EDITOR
+        else:
+            studio_role = StudioRole.VIEWER
+
+        try:
+            self._authority_store.register_principal(
+                principal_id,
+                tenant_id=_AUTHORITY_TENANT_ID,
+                raw_token=f"l4-auth-tok-{principal_id}",
+                display_name=actor.actor_id,
+                allow_system_bootstrap=True,
+            )
+        except AuthorizationError:
+            with self._authority_store._transaction():
+                self._authority_store._conn.execute(
+                    "UPDATE nexus_studio_principals "
+                    "SET status = 'ACTIVE', revoked_at_utc = '' WHERE principal_id = ?",
+                    (principal_id,),
+                )
+        if self._authority_store.default_binding_for(principal_id) is None:
+            try:
+                self._authority_store.bind_channel(
+                    principal_id,
+                    channel="studio",
+                    external_subject=f"l4-cert-{principal_id}",
+                    user_id=1,
+                    chat_id=1,
+                    allow_system_bootstrap=True,
+                )
+            except AuthorizationError:
+                with self._authority_store._transaction():
+                    self._authority_store._conn.execute(
+                        "UPDATE nexus_studio_channel_bindings "
+                        "SET status = 'ACTIVE', revoked_at_utc = '' WHERE principal_id = ?",
+                        (principal_id,),
+                    )
+        self._authority_store.grant_membership(
+            _AUTHORITY_PROJECT_ID,
+            principal_id,
+            role=studio_role,
+            granted_by="system",
+            allow_system_bootstrap=True,
+        )
+
+    def _sync_all_actors_to_authority_store(self) -> None:
+        conn = self._open_connection()
+        try:
+            rows = conn.execute(
+                "SELECT actor_id, role, status, updated_at FROM l4_certification_actors"
+            ).fetchall()
+        finally:
+            conn.close()
+        for r in rows:
+            self._sync_actor_to_authority_store(
+                CertificationActor(
+                    actor_id=str(r["actor_id"]),
+                    role=ActorRole(str(r["role"])),
+                    status=ActorStatus(str(r["status"])),
+                    updated_at=str(r["updated_at"]),
+                )
+            )
+
+    def _verify_and_recover_ledger_on_startup(self) -> tuple[str, ...]:
+        """Verify unbroken hash chain + Ed25519/HMAC signatures on startup recovery (D11)."""
+        chain_ok, chain_errors = self.verify_hash_chain()
+        if not chain_ok:
+            raise L4CertificationError(
+                "Startup ledger recovery failed cryptographic/chain verification: "
+                + "; ".join(chain_errors)
+            )
+        conn = self._open_connection()
+        try:
+            rows = conn.execute(
+                "SELECT certified, bundle_json FROM l4_certification_records "
+                "ORDER BY sequence_id ASC"
+            ).fetchall()
+        finally:
+            conn.close()
+        verified_ops: set[str] = set()
+        for r in rows:
+            bundle = L4CertificationBundle.from_dict(json.loads(str(r["bundle_json"])))
+            if bundle.certified and int(r["certified"]) == 1:
+                verified_ops.add(bundle.operation_id)
+        return tuple(sorted(verified_ops))
 
     def _recover_interrupted_attempts(self) -> None:
         conn = self._open_connection()
@@ -921,6 +1268,15 @@ class L4CertificationLedgerStore:
         self._ensure_open()
         active_key = self._key_ring.key(self._key_ring.active_key_id)
         return bytes(active_key.material)
+
+    def telemetry_producer_secret_bytes(self) -> bytes:
+        """Dedicated producer signing key for canary telemetry attestation (D9)."""
+        self._ensure_open()
+        return bytes(self._telemetry_producer_secret)
+
+    def sign_telemetry_samples(self, payload: Mapping[str, Any]) -> str:
+        """Sign canary telemetry samples with the ledger's producer key."""
+        return sign_canary_telemetry(payload, secret=self.telemetry_producer_secret_bytes())
 
     def rotate_signing_key(
         self,
@@ -986,6 +1342,7 @@ class L4CertificationLedgerStore:
                     raise
             finally:
                 conn.close()
+            self._sync_keyring_file_from_db()
         return KeyringMetadata(
             key_id=kid,
             status=KeyStatus.ACTIVE,
@@ -1026,6 +1383,7 @@ class L4CertificationLedgerStore:
                     raise
             finally:
                 conn.close()
+            self._sync_keyring_file_from_db()
 
     def list_keyring_metadata(self) -> tuple[KeyringMetadata, ...]:
         """List public metadata for all keys in ``l4_certification_keyring``."""
@@ -1049,7 +1407,19 @@ class L4CertificationLedgerStore:
         )
 
     def verify_bundle_signature(self, bundle: L4CertificationBundle) -> bool:
-        """Verify ``bundle`` against ``l4_certification_keyring`` (ACTIVE or RETIRING only)."""
+        """Verify ``bundle`` against ``0o600`` keyring + ``l4_certification_keyring``."""
+        try:
+            keyring_file_data = _read_persistent_keyring_file(self._keyring_path)
+        except L4CertificationError:
+            return False
+        file_status_map = {
+            str(entry["key_id"]): str(entry["status"]) for entry in keyring_file_data["keys"]
+        }
+        if file_status_map.get(bundle.hmac_key_id) not in (
+            KeyStatus.ACTIVE.value,
+            KeyStatus.RETIRING.value,
+        ):
+            return False
         conn = self._open_connection()
         try:
             row = conn.execute(
@@ -1065,13 +1435,24 @@ class L4CertificationLedgerStore:
         if status_str not in (KeyStatus.ACTIVE.value, KeyStatus.RETIRING.value):
             return False
         expected_pub = _raw_ed25519_public_hex(bytes(row["ed25519_seed"]))
-        if not hmac.compare_digest(expected_pub, bundle.ed25519_public_key_hex):
+        if not hmac.compare_digest(
+            expected_pub,
+            bundle.ed25519_public_hex
+            if hasattr(bundle, "ed25519_public_hex")
+            else bundle.ed25519_public_key_hex,
+        ):
             return False
         single_ring = StaticKeyRing(
             {bundle.hmac_key_id: bytes(row["hmac_secret"])},
             active_key_id=bundle.hmac_key_id,
         )
-        return verify_certification_bundle_signatures(bundle, key_ring=single_ring)
+        if not verify_certification_bundle_signatures(bundle, key_ring=single_ring):
+            return False
+        if bundle.certified:
+            proof_ver = verify_l4_claim(bundle.proof_record, single_ring)
+            if not proof_ver.ok:
+                return False
+        return True
 
     def upsert_actor(
         self,
@@ -1106,6 +1487,7 @@ class L4CertificationLedgerStore:
                 raise
         finally:
             conn.close()
+        self._sync_actor_to_authority_store(actor)
         return actor
 
     def register_actor(
@@ -1293,8 +1675,8 @@ class L4CertificationLedgerStore:
                     "certified": False,
                 }
             )
-        temp_ws = Path(tempfile.mkdtemp(prefix="nexus_l4_golden_cert_"))
-        try:
+        with tempfile.TemporaryDirectory(prefix="nexus_l4_golden_cert_") as temp_ws_raw:
+            temp_ws = Path(temp_ws_raw)
             certifier = L4GoldenWorkflowCertifier(
                 workspace=temp_ws,
                 key_ring=self._key_ring,
@@ -1313,8 +1695,6 @@ class L4CertificationLedgerStore:
                     "passport_digest": cert.passport_digest,
                 }
             )
-        finally:
-            shutil.rmtree(temp_ws, ignore_errors=True)
 
     def _build_sealed_proof_record(
         self,
@@ -1344,9 +1724,13 @@ class L4CertificationLedgerStore:
         peak_ram = max(4096, replay_report.max_memory_delta_bytes)
         fail_rate = canary_report.sprt.empirical_failure_rate
 
-        sample_n = max(1, replay_report.trial_count)
-        standard_u_ms = replay_report.latency_std_ms / math.sqrt(float(sample_n))
-        gum_expanded_u_ms = max(1.0e-6, 2.0 * standard_u_ms)
+        trial_latencies_ms = [float(t.latency_ns) / 1_000_000.0 for t in replay_report.trials]
+        gum_trial = compute_gum_uncertainty(
+            trial_latencies_ms,
+            threshold=slo_target_p95_ms,
+            threshold_direction="MAX",
+        )
+        gum_expanded_u_ms = max(1.0e-6, gum_trial.expanded_uncertainty)
         canary_mean_ms = canary_report.latency_shift.canary_mean_ms
 
         g1_ok = bool(
@@ -1355,8 +1739,12 @@ class L4CertificationLedgerStore:
             and len(replay_report.unique_output_hashes) == 1
             and replay_report.covariance_is_psd
         )
-        g2_ok = bool(strict_pydantic_verified and replay_report.real_runtime_handler_invoked)
-        g3_ok = bool(dual_control_ok and approver_id is not None)
+        g2_ok = bool(
+            strict_pydantic_verified
+            and replay_report.real_runtime_handler_invoked
+            and replay_report.authority_bridge_verified
+        )
+        g3_ok = bool(dual_control_ok and approver_id is not None and bool(approver_id.strip()))
         g4_ok = bool(attempt_fencing_token > 0 and fencing_monotonic_ok)
         g5_ok = bool(replay_report.atomic_publish_verified and stage_disk_verified)
         g6_ok = bool(
@@ -1379,7 +1767,10 @@ class L4CertificationLedgerStore:
         )
         g9_ok = bool(tamper_probe_ok)
         g10_ok = bool(
-            gum_expanded_u_ms > 0.0
+            gum_trial.sample_count >= 3
+            and gum_trial.epistemic_state == "PASS"
+            and canary_report.proof_engine_gum_state == "PASS"
+            and gum_expanded_u_ms > 0.0
             and math.isfinite(gum_expanded_u_ms)
             and (canary_mean_ms + gum_expanded_u_ms <= slo_target_p95_ms)
             and (duration_ms + gum_expanded_u_ms <= slo_target_p95_ms)
@@ -1591,6 +1982,8 @@ class L4CertificationLedgerStore:
         run_golden_workflow: bool = False,
         certify_golden_workflow: bool | None = None,
         idempotency_key: str | None = None,
+        expected_fencing_token: int | None = None,
+        telemetry_signature: str | None = None,
         on_after_phase1_hook: Callable[[int], None] | None = None,
     ) -> L4CertificationBundle:
         """Execute 3-phase non-blocking WAL L4 certification with independent G1..G10 proof."""
@@ -1611,6 +2004,14 @@ class L4CertificationLedgerStore:
             raise InvalidCertificationRequestError("payload must be a mapping")
         if isinstance(trial_count, bool) or not isinstance(trial_count, int) or trial_count < 1:
             raise InvalidCertificationRequestError("trial_count must be an integer >= 1")
+        if expected_fencing_token is not None and (
+            isinstance(expected_fencing_token, bool)
+            or not isinstance(expected_fencing_token, int)
+            or expected_fencing_token < 0
+        ):
+            raise InvalidCertificationRequestError(
+                "expected_fencing_token must be a non-negative integer"
+            )
 
         strict_pydantic_ok = False
         slo_target_p95_ms = 250.0
@@ -1695,6 +2096,23 @@ class L4CertificationLedgerStore:
                     conn.commit()
                     return L4CertificationBundle.from_dict(json.loads(str(existing["bundle_json"])))
 
+                if expected_fencing_token is not None:
+                    fencing_row = conn.execute(
+                        "SELECT COALESCE(MAX(attempt_fencing_token), 0) AS max_tok "
+                        "FROM l4_certification_attempts WHERE operation_id = ?",
+                        (operation_id,),
+                    ).fetchone()
+                    current_max_tok = (
+                        0
+                        if fencing_row is None or fencing_row["max_tok"] is None
+                        else int(fencing_row["max_tok"])
+                    )
+                    if expected_fencing_token != current_max_tok:
+                        raise StaleCertificationAttemptError(
+                            f"stale expected_fencing_token {expected_fencing_token} != "
+                            f"{current_max_tok} for {operation_id!r}"
+                        )
+
                 self._resolve_dual_control_approval_in_tx(
                     conn,
                     operation_id=operation_id,
@@ -1741,15 +2159,23 @@ class L4CertificationLedgerStore:
                     replay_target,
                     payload,
                     trial_count=trial_count,
-                    real_runtime_handler_invoked=True,
                 )
             else:
                 replay_report = self._replay_oracle.verify_canonical_operation(
                     operation_id,
                     payload,
                     trial_count=trial_count,
+                    authority_bridge=self._authority_bridge,
+                    principal_id=verified_actor_id,
+                    project_id=_AUTHORITY_PROJECT_ID,
+                    tenant_id=_AUTHORITY_TENANT_ID,
                 )
 
+            producer_secret = (
+                self._telemetry_producer_secret
+                if (self._require_signed_telemetry or telemetry_signature is not None)
+                else None
+            )
             canary_report = self._canary_gate.evaluate(
                 operation_id=operation_id,
                 canary_observations=canary_observations,
@@ -1766,16 +2192,18 @@ class L4CertificationLedgerStore:
                 long_window_end_utc=long_window_end_utc,
                 reference_now_utc=reference_now_utc,
                 max_staleness_seconds=max_staleness_seconds,
+                telemetry_signature=telemetry_signature,
+                telemetry_producer_secret=producer_secret,
             )
 
             golden_summary = self._run_golden_probe_if_supported(
                 operation_id, run_golden_workflow=effective_golden
             )
 
-            staging_dir = Path(
-                tempfile.mkdtemp(prefix="nexus_l4_stage_", dir=str(self._db_path.parent))
-            )
-            try:
+            with tempfile.TemporaryDirectory(
+                prefix="nexus_l4_stage_", dir=str(self._db_path.parent)
+            ) as staging_tmp:
+                staging_dir = Path(staging_tmp)
                 stage_bytes = canonicalization.canonical_bytes(
                     {
                         "attempt_fencing_token": attempt_fencing_token,
@@ -1788,8 +2216,6 @@ class L4CertificationLedgerStore:
                 _, stage_disk_verified = atomic_write_and_readback(
                     staging_dir / "evidence_stage.jcs.json", stage_bytes
                 )
-            finally:
-                shutil.rmtree(staging_dir, ignore_errors=True)
         except Exception as exc:
             self._mark_attempt_status(attempt_fencing_token, "FAILED")
             if isinstance(exc, L4CertificationError):
@@ -2053,23 +2479,49 @@ class L4CertificationLedgerStore:
         return L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
 
     def list_certified_operations(self) -> tuple[str, ...]:
-        """Return sorted distinct operation_ids that hold a passing L4 certification."""
+        """Return sorted distinct operation_ids holding an intact, verified L4 certification."""
         conn = self._open_connection()
         try:
             rows = conn.execute(
-                "SELECT DISTINCT operation_id FROM l4_certification_records"
-                " WHERE certified = 1 ORDER BY operation_id ASC"
+                "SELECT sequence_id, certified, previous_bundle_hash, "
+                "bundle_jcs_sha256, bundle_json "
+                "FROM l4_certification_records ORDER BY sequence_id ASC"
             ).fetchall()
         finally:
             conn.close()
-        return tuple(str(r["operation_id"]) for r in rows)
+
+        expected_prev = GENESIS_PREV_HASH
+        verified_ops: set[str] = set()
+        for row in rows:
+            seq = int(row["sequence_id"])
+            prev_h = str(row["previous_bundle_hash"])
+            stored_sha = str(row["bundle_jcs_sha256"])
+            if prev_h != expected_prev:
+                raise L4CertificationError(
+                    f"seq {seq}: broken previous_bundle_hash ({prev_h} != {expected_prev})"
+                )
+            try:
+                bundle = L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
+            except Exception as exc:
+                raise L4CertificationError(f"seq {seq}: corrupted bundle_json ({exc})") from exc
+            if int(row["certified"]) != (1 if bundle.certified else 0):
+                raise L4CertificationError(
+                    f"seq {seq}: certified column tampered relative to sealed bundle"
+                )
+            if bundle.bundle_jcs_sha256 != stored_sha:
+                raise L4CertificationError(f"seq {seq}: stored bundle_jcs_sha256 mismatch")
+            expected_prev = stored_sha
+            if bundle.certified and self.verify_bundle_signature(bundle):
+                verified_ops.add(bundle.operation_id)
+        return tuple(sorted(verified_ops))
 
     def verify_hash_chain(self) -> tuple[bool, tuple[str, ...]]:
         """Independently verify unbroken ``previous_bundle_hash`` chain and keyring signatures."""
         conn = self._open_connection()
         try:
             rows = conn.execute(
-                "SELECT sequence_id, previous_bundle_hash, bundle_jcs_sha256, bundle_json "
+                "SELECT sequence_id, certified, previous_bundle_hash, "
+                "bundle_jcs_sha256, bundle_json "
                 "FROM l4_certification_records ORDER BY sequence_id ASC"
             ).fetchall()
         finally:
@@ -2085,7 +2537,14 @@ class L4CertificationLedgerStore:
                 errors.append(
                     f"seq {seq}: broken previous_bundle_hash ({prev_h} != {expected_prev})"
                 )
-            bundle = L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
+            try:
+                bundle = L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
+            except Exception as exc:  # noqa: BLE001 - fail-closed corrupted row capture
+                errors.append(f"seq {seq}: corrupted bundle_json ({exc})")
+                expected_prev = stored_sha
+                continue
+            if int(row["certified"]) != (1 if bundle.certified else 0):
+                errors.append(f"seq {seq}: certified column tampered relative to sealed bundle")
             if bundle.bundle_jcs_sha256 != stored_sha:
                 errors.append(f"seq {seq}: stored bundle_jcs_sha256 mismatch")
             if not self.verify_bundle_signature(bundle):
