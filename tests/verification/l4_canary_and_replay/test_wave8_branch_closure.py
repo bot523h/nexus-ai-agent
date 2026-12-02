@@ -907,7 +907,7 @@ def test_gum_keyring_telemetry_and_api_tamper_branch_closure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import os
-    from datetime import UTC, datetime
+    from datetime import datetime, timezone
 
     from nexus_ai_agent.api.studio_l4_certification_api import (
         derive_studio_caller_id,
@@ -1016,9 +1016,9 @@ def test_gum_keyring_telemetry_and_api_tamper_branch_closure(
             canary_latencies_ms=[15.0, 15.2, 15.4],
         )
 
-    dt_l0 = datetime(2026, 11, 30, 5, 0, tzinfo=UTC)
-    dt_s0 = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
-    dt_end = datetime(2026, 11, 30, 11, 0, tzinfo=UTC)
+    dt_l0 = datetime(2026, 11, 30, 5, 0, tzinfo=timezone.utc)
+    dt_s0 = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
+    dt_end = datetime(2026, 11, 30, 11, 0, tzinfo=timezone.utc)
     att_payload = {
         "operation_id": "media.play",
         "canary_observations": 600,
