@@ -136,6 +136,14 @@ def test_neumaier_sum_handles_both_compensation_branches() -> None:
     [
         [[1.0]],
         [[2.0, 0.5], [0.5, 3.0]],
+        [[1.0, 1.0], [1.0, 1.0]],  # rank-1 perfectly correlated PSD
+        [[1e-12, 1e-12], [1e-12, 1e-12]],  # tiny-scale rank-1 PSD
+        [[1e200]],  # huge-scale 1x1 PD without OverflowError
+        [[1e200, 0.0], [0.0, 1e200]],  # huge-scale 2x2 PD without OverflowError
+        [[1e200, 1e200], [1e200, 1e200]],  # huge-scale rank-1 PSD without OverflowError
+        [[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 2.0]],  # 3x3 rank-2 PSD (complete pivot)
+        [[0.0, 0.0], [0.0, 0.0]],  # all-zero PSD
+        [[0.0, 0.0, 0.0], [0.0, 1.0, 1.0], [0.0, 1.0, 1.0]],  # leading zero diag + rank-1 block
         [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 2.0]],
     ],
 )
@@ -148,15 +156,34 @@ def test_verify_covariance_psd_accepts_psd_matrices(covariance: list[list[float]
     [
         [],  # no dimensions at all
         [[1.0, 0.0]],  # not square
+        [[True]],  # boolean rejected even though bool subclasses int
         [[1.0, 0.5], [0.4, 1.0]],  # asymmetric
+        [[1.0, 0.5], [0.2, 1.0]],  # asymmetric
         [[-1.0]],  # negative variance
         [[float("nan")]],
         [[float("inf")]],
-        [[0.0, 1.0], [1.0, 1.0]],  # zero pivot with a non-zero row
+        [[0.0, 1.0], [1.0, 0.0]],  # zero-diagonal indefinite (eigenvalues +1, -1)
+        [[0.0, 1e-10], [1e-10, 0.0]],  # small-scale zero-diagonal indefinite (+1e-10, -1e-10)
+        [[1e-12, 2e-12], [2e-12, 1e-12]],  # tiny-scale indefinite
+        [[1e200, 2e200], [2e200, 1e200]],  # huge-scale indefinite without OverflowError
+        [[0.0, 1.0], [1.0, 1.0]],  # indefinite with zero first diagonal
+        [[1.0, 2.0], [2.0, 1.0]],  # positive diagonals but negative 2x2 minor (eigenvalues +3, -1)
+        [[1.0, 0.8, 0.8], [0.8, 1.0, -0.8], [0.8, -0.8, 1.0]],  # 3x3 indefinite at k=1 Schur step
+        [[10**400]],  # int exceeding IEEE-754 float64 max returns False cleanly
+        [[-(10**400)]],  # negative int exceeding IEEE-754 float64 range returns False cleanly
+        [[1.0, 10**400], [10**400, 1.0]],  # mixed finite + overflowing int returns False cleanly
     ],
 )
-def test_verify_covariance_psd_rejects_impossible_matrices(covariance: list[list[float]]) -> None:
+def test_verify_covariance_psd_rejects_impossible_matrices(covariance: list[list[Any]]) -> None:
     assert verify_covariance_psd(covariance) is False
+
+
+def test_verify_covariance_psd_rejects_invalid_or_overflowing_eps() -> None:
+    assert verify_covariance_psd([[1.0]], eps=10**400) is False
+    assert verify_covariance_psd([[1.0]], eps=-1.0e-12) is False
+    assert verify_covariance_psd([[1.0]], eps=float("nan")) is False
+    assert verify_covariance_psd([[1.0]], eps=True) is False
+    assert verify_covariance_psd([[1.0]], eps="bad") is False  # type: ignore[arg-type]
 
 
 # --------------------------------------------------------------------------- #

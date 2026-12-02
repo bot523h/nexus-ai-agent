@@ -377,3 +377,39 @@ def test_checkout_credentials_are_never_persisted(job: str) -> None:
             f"{job} persists the checkout token in .git/config while "
             "`pip install -e .` executes dependency build code"
         )
+
+
+def test_scheduled_run_without_database_url_emits_explicit_warning(tmp_path: Path) -> None:
+    """Scheduled maintenance without NEXUS_DATABASE_URL must emit ::warning transparency."""
+    lines = _job_lines("backup-db")
+    start = next(
+        i
+        for i, line in enumerate(lines)
+        if line.strip() == "- name: Detect maintenance mode (production secret present?)"
+    )
+    run_index = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+    run_indent = len(lines[run_index]) - len(lines[run_index].lstrip())
+    body: list[str] = []
+    body_indent: int | None = None
+    for line in lines[run_index + 1 :]:
+        if not line.strip():
+            body.append("")
+            continue
+        current = len(line) - len(line.lstrip())
+        if current <= run_indent:
+            break
+        if body_indent is None:
+            body_indent = current
+        body.append(line[body_indent:])
+    script = "\n".join(body).rstrip("\n") + "\n"
+    gh_out = tmp_path / "github_output.txt"
+    env = {
+        **os.environ,
+        "NEXUS_DATABASE_URL": "",
+        "GITHUB_EVENT_NAME": "schedule",
+        "GITHUB_OUTPUT": str(gh_out),
+    }
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    assert res.returncode == 0
+    assert "::warning" in res.stdout
+    assert "mode=ci" in gh_out.read_text(encoding="utf-8")

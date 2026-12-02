@@ -29,7 +29,11 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.responses import RedirectResponse
 
 from nexus_ai_agent import web as web_package
-from nexus_ai_agent.api import studio_federation, studio_session
+from nexus_ai_agent.api import (
+    studio_federation,
+    studio_l4_certification_api,
+    studio_session,
+)
 from nexus_ai_agent.api.studio_packs import resource_pack_report
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
@@ -305,6 +309,7 @@ def install_studio_web(app: FastAPI) -> None:
     app.include_router(api_router)
     app.include_router(workbench_router)
     app.include_router(studio_federation.router)
+    app.include_router(studio_l4_certification_api.router)
     app.include_router(web_router)
 
     @app.middleware("http")
@@ -313,7 +318,12 @@ def install_studio_web(app: FastAPI) -> None:
     ) -> Response:
         response = await call_next(request)
         if request.url.path.startswith(
-            ("/api/studio", "/studio/session", "/api/playground-marketplace")
+            (
+                "/api/studio",
+                "/api/v1/studio/l4-certification",
+                "/studio/session",
+                "/api/playground-marketplace",
+            )
         ):
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"

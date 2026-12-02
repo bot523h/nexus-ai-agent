@@ -243,6 +243,13 @@ SURFACES: tuple[Surface, ...] = (
         configuration="NEXUS_DASHBOARD_TOKEN + NEXUS_STUDIO_PROJECT_IDS",
     ),
     Surface(
+        name="studio-l4-certification-bearer",
+        path_prefix="/api/v1/studio/l4-certification",
+        unconfigured_status=503,
+        unauthenticated_status=401,
+        configuration="NEXUS_DASHBOARD_TOKEN",
+    ),
+    Surface(
         # The appearance marketplace (Wave 6): the same Studio bearer/session
         # gate as the dashboard lane (``require_studio_caller``) — 503 before
         # any credential is examined when the deployment token is not
