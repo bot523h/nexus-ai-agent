@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from nexus_ai_agent.api.dashboard import router as dashboard_router
@@ -131,6 +131,7 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     queue's own attempts and releases the lock last. It is idempotent, and a
     failure there is logged rather than masking the exit path.
     """
+    _app.state.lifespan_startup_complete = False
     from nexus_ai_agent.adapters.in_process_job_queue import QueueOwnershipError
 
     queue = get_creative_registry().queue
@@ -161,8 +162,10 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:  # noqa: BLE001 — mandatory queue recovery
             logger.exception("api_queue_recovery_failed")
             raise RuntimeError("mandatory queue recovery failed") from exc
+        _app.state.lifespan_startup_complete = True
         yield
     finally:
+        _app.state.lifespan_startup_complete = False
         try:
             await queue.shutdown()
         except Exception:  # noqa: BLE001 — shutdown must not mask the exit path
@@ -427,6 +430,17 @@ def _deployment_identity() -> dict[str, object]:
     return identity
 
 
+def _log_sanitized_readiness_exception(event: str, exc: BaseException) -> None:
+    """Log useful readiness diagnostics without retaining a DSN password."""
+    from nexus_ai_agent.maintenance.redact import redact_text
+
+    logger.error(
+        event,
+        exception_type=type(exc).__name__,
+        detail=redact_text(str(exc))[:200],
+    )
+
+
 async def _database_readiness(timeout: float = 2.5) -> tuple[bool, str]:
     """Probe DB connectivity WITHOUT schema creation (a probe never mutates).
 
@@ -446,11 +460,13 @@ async def _database_readiness(timeout: float = 2.5) -> tuple[bool, str]:
     try:
         db_url = enforce_postgres_policy()
     except BackendPolicyError as exc:
+        _log_sanitized_readiness_exception("readiness_database_policy_failed", exc)
         # PostgreSQL is required but unconfigured: report the *intended*
         # backend so a broken production deployment is never presented as a
         # healthy SQLite one.
         return False, f"postgresql (required): {exc}"[:200]
     except ValueError as exc:
+        _log_sanitized_readiness_exception("readiness_database_configuration_failed", exc)
         # F-008: a malformed URL (unsupported scheme, missing host, empty value
         # the policy did not catch) raised a bare ``ValueError`` out of the
         # endpoint, which FastAPI turned into an HTTP 500 — a crash page for a
@@ -510,6 +526,7 @@ async def _database_readiness(timeout: float = 2.5) -> tuple[bool, str]:
     try:
         return await asyncio.wait_for(_probe(), timeout=timeout)
     except Exception as exc:
+        _log_sanitized_readiness_exception("readiness_database_probe_failed", exc)
         # F-001 #10: connection failures must produce *sanitised* diagnostics.
         # The ValueError branch above redacts because a URL parser error can
         # quote the credential-bearing URL back; a driver error can do the same
@@ -518,53 +535,39 @@ async def _database_readiness(timeout: float = 2.5) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}: {redact_text(str(exc))}"[:200]
 
 
-@app.get("/readyz")
-async def readyz() -> JSONResponse:
-    """Readiness + deploy identity (separate from liveness on purpose).
+@app.get("/readyz", response_class=PlainTextResponse)
+async def readyz() -> PlainTextResponse:
+    """Return only a fixed readiness reason; never echo diagnostic details."""
+    try:
+        db_ok, _db_detail = await _database_readiness()
+    except Exception as exc:
+        _log_sanitized_readiness_exception("readiness_database_probe_failed", exc)
+        db_ok = False
 
-    200 only when the application can *use* its database; 503 otherwise —
-    with the failure class, so a platform never routes traffic at an
-    unready instance and an operator never sees a bare "not ready".
-    The identity block lets deploy smoke detect stale/wrong deployments:
-    a running version that differs from the shipped one is failed there,
-    never silently accepted here.
-    """
-    db_ok, db_detail = await _database_readiness()
     application = getattr(app.state, "webhook_application", None) or getattr(
         app.state, "runtime_application", None
     )
-    startup = dict(getattr(application, "bot_data", {}).get("startup_status", {}))
-    startup_state = startup.get("state")
-    startup_ok = startup_state == "ready"
-    identity = _deployment_identity()
-    # The backend the process *intends* to use, independent of whether the
-    # probe succeeded: a PostgreSQL deployment that cannot connect must report
-    # "postgresql", never a healthy "sqlite" (mission §14). F-008: a malformed
-    # URL must not turn this into an HTTP 500 either — report the intended
-    # backend and let the failed probe drive the 503.
-    from nexus_ai_agent.storage.db import selected_backend
+    bot_data = getattr(application, "bot_data", {})
+    startup = bot_data.get("startup_status", {}) if isinstance(bot_data, dict) else {}
+    startup_state = startup.get("state") if isinstance(startup, dict) else None
+    startup_ok = bool(getattr(app.state, "lifespan_startup_complete", False))
+    if application is not None:
+        startup_ok = startup_ok and startup_state == "ready"
+    startup_detail = startup.get("detail") if isinstance(startup, dict) else None
+    if not startup_ok and startup_detail:
+        _log_sanitized_readiness_exception(
+            "readiness_application_startup_failed", RuntimeError(str(startup_detail))
+        )
 
-    try:
-        backend = selected_backend()
-    except ValueError:
-        backend = "postgresql"
-    payload: dict[str, object] = {
-        "status": "ready" if db_ok and startup_ok else "not_ready",
-        "version": identity["version"],
-        "deploy_git_sha": identity["deploy_git_sha"],
-        "db": {
-            "ok": db_ok,
-            "backend": backend,
-            "detail": None if db_ok else db_detail,
-        },
-        "startup": {
-            "ok": startup_ok,
-            "state": startup_state or "not_observed",
-            "phase": startup.get("phase"),
-            "detail": startup.get("detail"),
-        },
-    }
-    return JSONResponse(payload, status_code=200 if db_ok and startup_ok else 503)
+    if db_ok and startup_ok:
+        return PlainTextResponse("ok", status_code=200)
+    if not db_ok and not startup_ok:
+        reason = "NOT_READY"
+    elif not db_ok:
+        reason = "DATABASE_UNAVAILABLE"
+    else:
+        reason = "STARTUP_NOT_COMPLETE"
+    return PlainTextResponse(reason, status_code=503)
 
 
 async def _save_upload_to_temp(upload: StarletteUploadFile) -> str:

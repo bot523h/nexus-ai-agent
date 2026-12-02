@@ -156,6 +156,9 @@ async def _serve_webhook(
     initialization_attempted = False
     initialized = False
     started = False
+    bot_data = getattr(application, "bot_data", None)
+    if isinstance(bot_data, dict):
+        bot_data["startup_status"] = {"state": "starting", "degraded": False}
     try:
         # 1) Bring the application up.  No Updater is started, so nothing polls:
         #    Telegram POSTs updates to /webhook/telegram instead.
@@ -195,6 +198,8 @@ async def _serve_webhook(
         # 2) Register the webhook.  Telegram will echo `webhook_secret` back
         #    in TELEGRAM_SECRET_TOKEN_HEADER on every delivery.
         await application.bot.set_webhook(url=webhook_url, secret_token=webhook_secret)
+        if isinstance(bot_data, dict):
+            bot_data["startup_status"] = {"state": "ready", "degraded": False}
 
         # 3) Serve.  uvicorn installs SIGINT/SIGTERM handlers that set
         #    `should_exit`; the server then stops accepting connections and
@@ -209,6 +214,12 @@ async def _serve_webhook(
         server = uvicorn.Server(config)
         await server.serve()
     except BaseException as primary:
+        if isinstance(bot_data, dict):
+            bot_data["startup_status"] = {
+                "state": "failed",
+                "phase": "webhook_startup",
+                "degraded": False,
+            }
         # Cleanup after a partial initialize is legal and required by PTB's
         # lifecycle contract.  It is bounded and attempted once.  A cleanup
         # failure is attached to (and never replaces) the primary failure.
