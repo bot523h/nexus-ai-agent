@@ -466,20 +466,40 @@ class KillReceipt:
     killed_by: str
 
 
+def _sha256_regular_file(path: Path) -> str:
+    """SHA-256 of a regular file, refusing a symlink or a non-regular inode."""
+    file_stat = os.lstat(path)
+    if not stat.S_ISREG(file_stat.st_mode):
+        raise RuntimeError(f"refusing to stage a non-regular source: {path}")
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as reader:
+        for chunk in iter(lambda: reader.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _copy_verified(source: Path, destination: Path, *, expected_sha256: str | None = None) -> Path:
     """Copy *source* to *destination* through a hidden temp file in the destination directory.
 
     ``os.link`` cannot cross filesystems (``EXDEV``): when the checkout and pytest's
     ``tmp_path`` live on different mounts, the clone has to copy bytes instead of
-    hardlinking.  A copy is never a reason to skip the campaign.  The source must be
-    a regular file (a symlinked source is refused, so the campaign can never read a
-    tree other than the one it names), the bytes are fsynced, the digest is verified
-    *before* the rename when one is supplied, and the temp file is removed on any
-    failure.
+    hardlinking.  A copy is never a reason to skip the campaign.
+
+    The staged bytes are checked three ways before publication: the digest computed
+    while streaming must equal the digest of the temp file re-read from disk (a torn
+    or short write is refused), that digest must equal the source digest captured
+    before staging (``expected_sha256`` or a pre-read), and the source digest is read
+    once more afterwards so a source that changed mid-copy is refused instead of
+    published.  Sources and existing destinations must be regular files — a symlink
+    is refused rather than followed.  Publication is ``os.replace`` plus a
+    parent-directory ``fsync``, and the temp file is removed on any failure.
     """
     source_stat = os.lstat(source)
     if not stat.S_ISREG(source_stat.st_mode):
         raise RuntimeError(f"refusing to stage a non-regular source: {source}")
+    if os.path.lexists(destination) and stat.S_ISLNK(os.lstat(destination).st_mode):
+        raise RuntimeError(f"refusing to publish over a symlink: {destination}")
+    expected = expected_sha256 if expected_sha256 is not None else _sha256_regular_file(source)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".partial-{secrets.token_hex(8)}-{destination.name}")
     digest = hashlib.sha256()
@@ -493,10 +513,16 @@ def _copy_verified(source: Path, destination: Path, *, expected_sha256: str | No
                 writer.write(chunk)
             writer.flush()
             os.fsync(writer.fileno())
-        if expected_sha256 is not None and digest.hexdigest() != expected_sha256:
+        staged_digest = digest.hexdigest()
+        on_disk_digest = _sha256_regular_file(Path(temporary))
+        if on_disk_digest != staged_digest:
             raise RuntimeError(
-                f"staged digest {digest.hexdigest()} does not match expected {expected_sha256}"
+                f"staged digest {on_disk_digest} does not match the bytes written {staged_digest}"
             )
+        if on_disk_digest != expected:
+            raise RuntimeError(f"staged digest {on_disk_digest} does not match expected {expected}")
+        if _sha256_regular_file(source) != expected:
+            raise RuntimeError(f"source changed while it was being staged: {source}")
         os.replace(temporary, destination)
         directory = os.open(destination.parent, os.O_RDONLY)
         try:
@@ -592,13 +618,24 @@ def test_clone_falls_back_to_a_verified_copy_on_exdev(
     the clone layout, the staged bytes and their digest — is the real code path.
     """
     real_link = os.link
+    real_replace = os.replace
+    published: list[str] = []
 
     def _exdev(*_args: object, **_kwargs: object) -> None:
         raise OSError(errno.EXDEV, "Invalid cross-device link")
 
+    def _spy_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        published.append(Path(str(src)).name)
+        real_replace(src, dst, *args, **kwargs)
+
     monkeypatch.setattr(os, "link", _exdev)
+    monkeypatch.setattr(os, "replace", _spy_replace)
     tree = _clone_tree(tmp_path / "clone")
+    monkeypatch.setattr(os, "replace", real_replace)
     monkeypatch.setattr(os, "link", real_link)
+
+    assert published, "no staging publication happened under the injected EXDEV"
+    assert all(name.startswith(".partial-") for name in published)
 
     relative = "src/nexus_ai_agent/creative/real_media_vertical_slice/media_container_io.py"
     original = (REPO_ROOT / relative).read_bytes()
@@ -639,6 +676,140 @@ def test_staging_copy_crosses_a_real_filesystem_boundary(tmp_path: Path) -> None
     linked = tmp_path / "same-device-link.bin"
     os.link(source, linked)
     assert linked.read_bytes() == payload
+
+
+def test_staging_copy_publishes_through_a_hidden_staging_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Publication is ``os.replace`` from a ``.partial-`` file, then a parent fsync.
+
+    Records the real syscalls (no stub): the source and the staging file are opened
+    with ``O_NOFOLLOW``, exactly one replace publishes the staging file from the
+    destination directory, and the parent directory is fsynced after that replace.
+    """
+    payload = b"wave9-staging-publication" * 4096
+    digest = hashlib.sha256(payload).hexdigest()
+    source = tmp_path / "source.bin"
+    source.write_bytes(payload)
+    destination = tmp_path / "nested" / "published.bin"
+    destination.parent.mkdir(parents=True)
+
+    sequence: list[str] = []
+    opens: list[tuple[str, int]] = []
+    replaces: list[tuple[str, str]] = []
+    fsyncs: list[tuple[int, bool]] = []
+    real_open, real_replace, real_fsync = os.open, os.replace, os.fsync
+
+    def _spy_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        opens.append((str(path), flags))
+        sequence.append("open")
+        return real_open(path, flags, *args, **kwargs)
+
+    def _spy_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        replaces.append((str(src), str(dst)))
+        sequence.append("replace")
+        real_replace(src, dst, *args, **kwargs)
+
+    def _spy_fsync(fd: int) -> None:
+        fsyncs.append((len(sequence), stat.S_ISDIR(os.fstat(fd).st_mode)))
+        sequence.append("fsync")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "open", _spy_open)
+    monkeypatch.setattr(os, "replace", _spy_replace)
+    monkeypatch.setattr(os, "fsync", _spy_fsync)
+    staged = _copy_verified(source, destination, expected_sha256=digest)
+    monkeypatch.undo()
+
+    assert staged.read_bytes() == payload
+    assert hashlib.sha256(staged.read_bytes()).hexdigest() == digest
+    assert any(path == str(source) and flags & os.O_NOFOLLOW for path, flags in opens)
+    assert any(
+        Path(path).name.startswith(".partial-") and flags & os.O_NOFOLLOW for path, flags in opens
+    )
+    assert len(replaces) == 1
+    staged_path, published_path = replaces[0]
+    assert Path(staged_path).name.startswith(".partial-")
+    assert Path(staged_path).parent == Path(published_path).parent == destination.parent
+    replace_index = sequence.index("replace")
+    assert any(not is_dir for _, is_dir in fsyncs), "the staged bytes were never fsynced"
+    assert any(index > replace_index and is_dir for index, is_dir in fsyncs), (
+        "the parent directory was not fsynced after publication"
+    )
+
+
+def test_staging_copy_refuses_a_source_changed_mid_copy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A source mutated after its bytes were staged is refused, not published."""
+    payload = b"wave9-original-bytes" * 2048
+    digest = hashlib.sha256(payload).hexdigest()
+    source = tmp_path / "source.bin"
+    source.write_bytes(payload)
+    destination = tmp_path / "published.bin"
+    destination.write_bytes(b"sentinel")
+    real_fsync = os.fsync
+    tampered: list[bool] = []
+
+    def _spy_fsync(fd: int) -> None:
+        real_fsync(fd)
+        if not tampered and not stat.S_ISDIR(os.fstat(fd).st_mode):
+            tampered.append(True)
+            source.write_bytes(b"wave9-tampered-bytes")
+
+    monkeypatch.setattr(os, "fsync", _spy_fsync)
+    with pytest.raises(RuntimeError, match="changed while it was being staged"):
+        _copy_verified(source, destination, expected_sha256=digest)
+    monkeypatch.undo()
+
+    assert tampered, "the tamper hook never ran"
+    assert destination.read_bytes() == b"sentinel"
+    assert not list(tmp_path.rglob(".partial-*"))
+
+
+def test_staging_copy_refuses_a_symlinked_destination(tmp_path: Path) -> None:
+    """A symlink where the destination should be is refused, never followed."""
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"wave9-source")
+    elsewhere = tmp_path / "elsewhere.bin"
+    elsewhere.write_bytes(b"keep")
+    destination = tmp_path / "published.bin"
+    destination.symlink_to(elsewhere)
+
+    with pytest.raises(RuntimeError, match="symlink"):
+        _copy_verified(source, destination)
+
+    assert elsewhere.read_bytes() == b"keep"
+    assert destination.is_symlink()
+    assert not list(tmp_path.rglob(".partial-*"))
+
+
+def test_staging_copy_refuses_a_torn_staging_write(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A staging file whose bytes differ from the streamed digest is never published."""
+    payload = b"wave9-torn-write" * 4096
+    digest = hashlib.sha256(payload).hexdigest()
+    source = tmp_path / "source.bin"
+    source.write_bytes(payload)
+    destination = tmp_path / "published.bin"
+    real_fsync = os.fsync
+    truncated: list[bool] = []
+
+    def _spy_fsync(fd: int) -> None:
+        real_fsync(fd)
+        if not truncated and not stat.S_ISDIR(os.fstat(fd).st_mode):
+            truncated.append(True)
+            os.ftruncate(fd, 16)
+
+    monkeypatch.setattr(os, "fsync", _spy_fsync)
+    with pytest.raises(RuntimeError, match="does not match the bytes written"):
+        _copy_verified(source, destination, expected_sha256=digest)
+    monkeypatch.undo()
+
+    assert truncated, "the truncation hook never ran"
+    assert not destination.exists()
+    assert not list(tmp_path.rglob(".partial-*"))
 
 
 def test_campaign_has_the_expected_mutants() -> None:
