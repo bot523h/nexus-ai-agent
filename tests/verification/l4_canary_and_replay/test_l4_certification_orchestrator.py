@@ -152,7 +152,7 @@ def test_law_r31_rbac_enforcement_inside_begin_immediate_and_revocation_race(
 def test_full_l4_certification_cryptographic_bundle_golden_workflow_and_idempotency(
     tmp_path: Path,
 ) -> None:
-    key_bytes = b"K" * 32
+    key_bytes = bytes(range(0x20, 0x40))
     key_ring = StaticKeyRing({"wave8-hmac-v1": key_bytes}, active_key_id="wave8-hmac-v1")
     db_path = tmp_path / "full_cert.sqlite3"
 

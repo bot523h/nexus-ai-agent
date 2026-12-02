@@ -21,9 +21,12 @@ and ``live_multi_region_cluster_verified = False``.
 
 from __future__ import annotations
 
+import fcntl
+import fractions
 import hashlib
 import hmac
 import json
+import logging
 import math
 import os
 import secrets
@@ -31,11 +34,14 @@ import sqlite3
 import stat
 import tempfile
 import threading
+import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
+from fractions import Fraction
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
@@ -90,12 +96,15 @@ __all__ = [
     "ALLOWED_APPROVER_ROLES",
     "ALLOWED_CERTIFIER_ROLES",
     "BUNDLE_DOMAIN_PREFIX",
+    "CHAIN_DOMAIN_CONTEXT",
     "ENV_ED25519_SEED_HEX",
     "ENV_HMAC_KEY_HEX",
+    "ENV_KEYRING_PATH",
     "ENV_KEY_ID",
     "ENV_NEXUS_ENV",
     "ENV_REQUIRE_CONFIGURED_KEYS",
     "GENESIS_PREV_HASH",
+    "MAX_KEYRING_FILE_BYTES",
     "ActorRecord",
     "ActorRole",
     "ActorStatus",
@@ -103,12 +112,14 @@ __all__ = [
     "CertificationActor",
     "InvalidCertificationRequestError",
     "KeyStatus",
+    "KeyringColocationError",
     "KeyringMetadata",
     "L4CertificationBundle",
     "L4CertificationError",
     "L4CertificationLedger",
     "L4CertificationLedgerStore",
     "L4CertificationOrchestrator",
+    "LedgerIntegrityError",
     "SealedCertificationBundle",
     "StaleCertificationAttemptError",
     "UnauthenticatedCertificationActorError",
@@ -116,12 +127,18 @@ __all__ = [
     "verify_certification_bundle_signatures",
 ]
 
+_LOGGER = logging.getLogger(__name__)
+
 BUNDLE_DOMAIN_PREFIX: Final[bytes] = b"NEXUS/L4/CANARY_REPLAY_CERT/v1\x00"
+CHAIN_DOMAIN_CONTEXT: Final[bytes] = b"nexus.l4.ledger.chain.v1"
 GENESIS_PREV_HASH: Final[str] = "0" * 64
+MAX_KEYRING_FILE_BYTES: Final[int] = 65536
+_SQLITE_MAGIC_HEADER: Final[bytes] = b"SQLite format 3\x00"
 
 ENV_HMAC_KEY_HEX: Final[str] = "NEXUS_L4_CERT_HMAC_KEY_HEX"
 ENV_ED25519_SEED_HEX: Final[str] = "NEXUS_L4_CERT_ED25519_SEED_HEX"
 ENV_KEY_ID: Final[str] = "NEXUS_L4_CERT_KEY_ID"
+ENV_KEYRING_PATH: Final[str] = "NEXUS_L4_CERT_KEYRING_PATH"
 ENV_NEXUS_ENV: Final[str] = "NEXUS_ENV"
 ENV_REQUIRE_CONFIGURED_KEYS: Final[str] = "NEXUS_L4_REQUIRE_CONFIGURED_KEYS"
 
@@ -135,6 +152,14 @@ _WAL_PRAGMAS: Final[tuple[str, ...]] = (
 
 class L4CertificationError(RuntimeError):
     """Base fail-closed error for L4 canary & replay certification."""
+
+
+class LedgerIntegrityError(L4CertificationError):
+    """Raised when certification ledger signatures, keyring metadata, or hash chain fail."""
+
+
+class KeyringColocationError(L4CertificationError):
+    """Raised in production when keyring_path shares a parent directory with ledger db_path."""
 
 
 class UnauthenticatedCertificationActorError(L4CertificationError):
@@ -175,7 +200,8 @@ class KeyStatus(str, Enum):
     """Lifecycle status of a signing key in ``l4_certification_keyring``."""
 
     ACTIVE = "ACTIVE"
-    RETIRING = "RETIRING"
+    RETIRED = "RETIRED"
+    RETIRING = "RETIRED"
     REVOKED = "REVOKED"
 
 
@@ -189,6 +215,37 @@ ALLOWED_APPROVER_ROLES: Final[frozenset[str]] = frozenset(
 
 def _utc_iso_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _now_epoch_fraction() -> Fraction:
+    return fractions.Fraction(time.time_ns() // 1_000, 1_000_000)
+
+
+def _generate_high_entropy_32b() -> bytes:
+    """Generate 32 bytes from ``os.urandom`` with ``>= 16`` distinct byte values."""
+    for _ in range(16):
+        candidate = os.urandom(32)
+        if len(candidate) == 32 and len(set(candidate)) >= 16:
+            return candidate
+    raise L4CertificationError("os.urandom failed entropy health check")  # pragma: no cover
+
+
+def _validate_secret_key_bytes(
+    raw: bytes,
+    *,
+    name: str,
+    exact_32: bool = False,
+) -> bytes:
+    out = bytes(raw)
+    if exact_32 and len(out) != 32:
+        raise ValueError(f"{name} must be exactly 32 bytes, got {len(out)}")
+    if len(out) < 32:
+        raise ValueError(
+            f"{name} must be >= 32 bytes (legacy 16 bytes floor superseded), got {len(out)}"
+        )
+    if len(set(out)) < 16:
+        raise ValueError(f"{name} must contain >= 16 distinct byte values (got {len(set(out))})")
+    return out
 
 
 def _raw_ed25519_public_hex(seed_bytes: bytes) -> str:
@@ -211,7 +268,7 @@ def _decode_32byte_hex(raw_hex: str, *, name: str) -> bytes:
         raise ValueError(f"{name} must be valid hexadecimal (64 hex chars = 32 bytes)") from exc
     if len(decoded) != 32:
         raise ValueError(f"{name} must decode to exactly 32 bytes, got {len(decoded)}")
-    return decoded
+    return _validate_secret_key_bytes(decoded, name=name, exact_32=True)
 
 
 def _is_production_key_requirement_enabled(explicit_flag: bool) -> bool:
@@ -274,12 +331,42 @@ class KeyringMetadata:
     ed25519_public_key_hex: str
     created_at_utc: str
     rotated_at_utc: str | None = None
+    created_at: Fraction = Fraction(0, 1)
+    hmac_key_fingerprint: str = ""
 
     def __repr__(self) -> str:
         return (
             f"KeyringMetadata(key_id={self.key_id!r}, status={self.status.value!r}, "
-            f"ed25519_public_key_hex={self.ed25519_public_key_hex!r}, secrets='<REDACTED>')"
+            f"ed25519_public_key_hex={self.ed25519_public_key_hex!r}, "
+            f"hmac_key_fingerprint={self.hmac_key_fingerprint!r}, secrets='<REDACTED>')"
         )
+
+    def __str__(self) -> str:
+        return self.__repr__()
+
+
+@dataclass(frozen=True)
+class _KeyringSecretEntry:
+    """In-memory keyring file entry with redacted string representations."""
+
+    key_id: str
+    hmac_secret: bytes
+    ed25519_seed: bytes
+    ed25519_public_key_hex: str
+    hmac_key_fingerprint: str
+    status: KeyStatus
+    created_at: Fraction
+    created_at_utc: str
+    rotated_at_utc: str | None = None
+
+    def __repr__(self) -> str:
+        return (
+            f"_KeyringSecretEntry(key_id={self.key_id!r}, status={self.status.value!r}, "
+            "hmac_secret='<REDACTED>', ed25519_seed='<REDACTED>')"
+        )
+
+    def __str__(self) -> str:
+        return self.__repr__()
 
 
 @dataclass(frozen=True)
@@ -549,9 +636,11 @@ def _run_active_one_byte_tamper_probe(
 _SCHEMA_KEYRING = """
 CREATE TABLE IF NOT EXISTS l4_certification_keyring (
     key_id TEXT PRIMARY KEY,
-    hmac_secret BLOB NOT NULL,
-    ed25519_seed BLOB NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'RETIRING', 'REVOKED')),
+    ed25519_public_key TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'RETIRED', 'REVOKED')),
+    created_at_num INTEGER NOT NULL,
+    created_at_den INTEGER NOT NULL CHECK (created_at_den > 0),
+    hmac_key_fingerprint TEXT NOT NULL,
     created_at_utc TEXT NOT NULL,
     rotated_at_utc TEXT
 );
@@ -601,14 +690,78 @@ CREATE TABLE IF NOT EXISTS l4_certification_records (
     maturity_tier TEXT NOT NULL,
     execution_tier TEXT NOT NULL,
     previous_bundle_hash TEXT NOT NULL,
+    prev_chain_hash TEXT NOT NULL,
+    chain_hash TEXT NOT NULL,
     bundle_jcs_sha256 TEXT NOT NULL,
     bundle_json TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 );
 """
 
+_SCHEMA_QUARANTINE = """
+CREATE TABLE IF NOT EXISTS l4_certification_quarantine (
+    quarantine_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sequence_id INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    certification_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    raw_row_json TEXT NOT NULL,
+    quarantined_at TEXT NOT NULL
+);
+"""
+
 _AUTHORITY_PROJECT_ID: Final[str] = "proj_l4_replay"
 _AUTHORITY_TENANT_ID: Final[str] = "tenant_l4_cert"
+
+
+def _compute_entry_chain_hash(
+    *,
+    hmac_key: bytes,
+    prev_chain_hash: str,
+    entry_without_hash: Mapping[str, Any],
+) -> str:
+    """Compute domain-separated keyed HMAC-SHA256 ledger chain digest (F2)."""
+    chain_key = hmac.new(hmac_key, CHAIN_DOMAIN_CONTEXT, hashlib.sha256).digest()
+    jcs_bytes = canonicalization.canonical_bytes(
+        dict(entry_without_hash), CanonicalizationScheme.JCS_RFC8785_V2
+    )
+    return hmac.new(
+        chain_key, prev_chain_hash.encode("ascii") + jcs_bytes, hashlib.sha256
+    ).hexdigest()
+
+
+def _build_entry_without_hash(
+    *,
+    actor_id: str,
+    bundle_dict: Mapping[str, Any],
+    bundle_jcs_sha256: str,
+    certification_id: str,
+    certified: bool,
+    execution_tier: str,
+    idempotency_key: str,
+    maturity_tier: str,
+    operation_id: str,
+    prev_chain_hash: str,
+    previous_bundle_hash: str,
+    recorded_at: str,
+    request_jcs_sha256: str,
+) -> dict[str, Any]:
+    return {
+        "actor_id": str(actor_id),
+        "bundle": dict(bundle_dict),
+        "bundle_jcs_sha256": str(bundle_jcs_sha256),
+        "certification_id": str(certification_id),
+        "certified": bool(certified),
+        "execution_tier": str(execution_tier),
+        "idempotency_key": str(idempotency_key),
+        "maturity_tier": str(maturity_tier),
+        "operation_id": str(operation_id),
+        "prev_chain_hash": str(prev_chain_hash),
+        "previous_bundle_hash": str(previous_bundle_hash),
+        "recorded_at": str(recorded_at),
+        "request_jcs_sha256": str(request_jcs_sha256),
+    }
 
 
 def _fsync_parent_directory(parent: Path) -> None:
@@ -625,6 +778,36 @@ def _fsync_parent_directory(parent: Path) -> None:
         pass
 
 
+@contextmanager
+def _keyring_flock(keyring_path: Path) -> Iterator[None]:
+    """Acquire an exclusive ``fcntl.flock`` lock on the keyring sidecar lockfile."""
+    keyring_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = keyring_path.parent / f".{keyring_path.name}.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(str(lock_path), flags, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _normalize_key_status_str(raw_status: str) -> str:
+    cleaned = str(raw_status).strip().upper()
+    if cleaned == "RETIRING":
+        return KeyStatus.RETIRED.value
+    if cleaned not in (
+        KeyStatus.ACTIVE.value,
+        KeyStatus.RETIRED.value,
+        KeyStatus.REVOKED.value,
+    ):
+        raise L4CertificationError(f"unsupported key status {raw_status!r}")
+    return cleaned
+
+
 def _read_persistent_keyring_file(keyring_path: Path) -> dict[str, Any]:
     """Read and validate persistent ``0o600`` keyring via ``lstat`` + ``O_NOFOLLOW`` + ``fstat``."""
     try:
@@ -637,9 +820,17 @@ def _read_persistent_keyring_file(keyring_path: Path) -> dict[str, Any]:
             "persistent keyring failed lstat check: symlinks and non-regular files are forbidden"
         )
     file_mode = stat.S_IMODE(st.st_mode)
-    if (file_mode & 0o077) != 0 or file_mode != 0o600:
+    if (file_mode & 0o077) != 0:
         raise L4CertificationError(
-            f"persistent keyring mode {oct(file_mode)} violates strict 0o600 permission invariant"
+            f"persistent keyring mode {oct(file_mode)} violates 0o600 group/world permission mask"
+        )
+    if st.st_uid != os.geteuid():
+        raise L4CertificationError(
+            f"persistent keyring uid {st.st_uid} does not match current euid {os.geteuid()}"
+        )
+    if st.st_size > MAX_KEYRING_FILE_BYTES:
+        raise L4CertificationError(
+            f"persistent keyring size {st.st_size} exceeds {MAX_KEYRING_FILE_BYTES} byte limit"
         )
 
     open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -652,19 +843,28 @@ def _read_persistent_keyring_file(keyring_path: Path) -> dict[str, Any]:
         if (
             not stat.S_ISREG(fst.st_mode)
             or (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino)
-            or stat.S_IMODE(fst.st_mode) != 0o600
-        ):  # pragma: no cover - defensive TOCTOU inode/mode swap guard
+            or (stat.S_IMODE(fst.st_mode) & 0o077) != 0
+            or fst.st_uid != os.geteuid()
+            or fst.st_size > MAX_KEYRING_FILE_BYTES
+        ):  # pragma: no cover - defensive TOCTOU inode/mode/uid/size swap guard
             raise L4CertificationError(
-                "persistent keyring fstat inode/mode verification failed after open"
+                "persistent keyring fstat inode/mode/uid/size verification failed after open"
             )
         with os.fdopen(fd, "rb") as handle:
-            raw_bytes = handle.read()
+            raw_bytes = handle.read(MAX_KEYRING_FILE_BYTES + 1)
     except Exception:  # pragma: no cover - defensive descriptor cleanup on fstat failure
         try:
             os.close(fd)
         except OSError:
             pass
         raise
+
+    if len(raw_bytes) > MAX_KEYRING_FILE_BYTES:  # pragma: no cover
+        raise L4CertificationError(
+            f"persistent keyring read exceeded {MAX_KEYRING_FILE_BYTES} bytes"
+        )
+    if raw_bytes.startswith(_SQLITE_MAGIC_HEADER):
+        raise L4CertificationError("keyring_path must not be a SQLite file")
 
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
@@ -675,11 +875,34 @@ def _read_persistent_keyring_file(keyring_path: Path) -> dict[str, Any]:
     return parsed
 
 
-def _write_persistent_keyring_file(keyring_path: Path, payload: Mapping[str, Any]) -> None:
-    """Persist keyring with ``O_CREAT|O_EXCL|O_NOFOLLOW`` mode ``0o600`` and fsync."""
+def _write_persistent_keyring_file(
+    keyring_path: Path,
+    payload: Mapping[str, Any],
+    *,
+    allow_replace: bool = False,
+) -> dict[str, Any]:
+    """Persist keyring via temp ``O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW`` + fsync + ``os.link``."""
     parent = keyring_path.parent
     parent.mkdir(parents=True, exist_ok=True)
     encoded = canonicalization.canonical_bytes(dict(payload), CanonicalizationScheme.JCS_RFC8785_V2)
+    if len(encoded) > MAX_KEYRING_FILE_BYTES:
+        raise L4CertificationError(
+            f"serialized keyring size {len(encoded)} exceeds {MAX_KEYRING_FILE_BYTES} bytes"
+        )
+
+    try:
+        existing_st = os.lstat(str(keyring_path))
+    except FileNotFoundError:
+        existing_st = None
+
+    if existing_st is not None:
+        if stat.S_ISLNK(existing_st.st_mode) or not stat.S_ISREG(existing_st.st_mode):
+            raise L4CertificationError("refusing symlink or non-regular keyring_path")
+        if (stat.S_IMODE(existing_st.st_mode) & 0o077) != 0:
+            raise L4CertificationError("existing keyring violates 0o600 permission invariant")
+        if existing_st.st_uid != os.geteuid():
+            raise L4CertificationError("existing keyring owned by foreign uid")
+
     excl_flags = (
         os.O_WRONLY
         | os.O_CREAT
@@ -687,43 +910,30 @@ def _write_persistent_keyring_file(keyring_path: Path, payload: Mapping[str, Any
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
     )
-
-    path_exists_lexically = False
+    tmp_path = parent / f".{keyring_path.name}.tmp.{secrets.token_hex(8)}"
+    fd = os.open(str(tmp_path), excl_flags, 0o600)
     try:
-        existing_st = os.lstat(str(keyring_path))
-        path_exists_lexically = True
-    except FileNotFoundError:
-        existing_st = None
-
-    if path_exists_lexically and existing_st is not None:
-        if stat.S_ISLNK(existing_st.st_mode) or not stat.S_ISREG(existing_st.st_mode):
-            raise L4CertificationError("refusing to overwrite symlink or non-regular keyring_path")
-        existing_mode = stat.S_IMODE(existing_st.st_mode)
-        if (existing_mode & 0o077) != 0 or existing_mode != 0o600:
-            raise L4CertificationError(
-                f"existing keyring mode {oct(existing_mode)} violates 0o600 invariant"
-            )
-        tmp_path = parent / f".{keyring_path.name}.tmp.{secrets.token_hex(8)}"
-        fd = os.open(str(tmp_path), excl_flags, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(str(tmp_path), str(keyring_path))
-            _fsync_parent_directory(parent)
-        finally:
-            if tmp_path.exists():  # pragma: no cover - defensive cleanup on write failure
-                tmp_path.unlink(missing_ok=True)
-    else:
-        fd = os.open(str(keyring_path), excl_flags, 0o600)
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(encoded)
             handle.flush()
             os.fsync(handle.fileno())
-        _fsync_parent_directory(parent)
+        if existing_st is None and not allow_replace:
+            try:
+                os.link(str(tmp_path), str(keyring_path))
+            except FileExistsError:
+                pass
+            finally:
+                tmp_path.unlink(missing_ok=True)
+            _fsync_parent_directory(parent)
+        else:
+            os.replace(str(tmp_path), str(keyring_path))
+            _fsync_parent_directory(parent)
+    finally:
+        if tmp_path.exists():  # pragma: no cover - defensive cleanup on write failure
+            tmp_path.unlink(missing_ok=True)
+
+    return _read_persistent_keyring_file(keyring_path)
 
 
 class L4CertificationLedgerStore:
@@ -740,6 +950,7 @@ class L4CertificationLedgerStore:
         keyring_path: str | Path | None = None,
         require_configured_keys: bool = False,
         require_signed_telemetry: bool = False,
+        quarantine_corrupted_on_startup: bool = False,
         contract_registry: UniversalSurfaceContractRegistry | None = None,
         replay_oracle: DeterministicReplayOracle | None = None,
         canary_gate: WaldSPRTCanaryGate | None = None,
@@ -750,15 +961,39 @@ class L4CertificationLedgerStore:
             raise ValueError("L4CertificationLedgerStore requires a filesystem WAL path")
         resolved_db.parent.mkdir(parents=True, exist_ok=True)
         self._db_path = resolved_db
-        self._keyring_path = (
-            Path(keyring_path)
-            if keyring_path is not None
-            else self._db_path.with_suffix(".keyring.json")
-        )
+
+        env_kr = os.environ.get(ENV_KEYRING_PATH, "").strip()
+        if keyring_path is not None:
+            resolved_kr = Path(keyring_path)
+        elif env_kr:
+            resolved_kr = Path(env_kr)
+        else:
+            resolved_kr = self._db_path.with_suffix(".keyring.json")
+
+        # Validate storage domain separation (F1c) BEFORE touching SQLite or keyring
+        if os.path.abspath(str(resolved_kr)) == os.path.abspath(str(self._db_path)):
+            raise ValueError("keyring_path must not equal ledger db_path")
+
+        db_parent_abs = os.path.abspath(str(self._db_path.parent))
+        kr_parent_abs = os.path.abspath(str(resolved_kr.parent))
+        self._keyring_colocated = kr_parent_abs == db_parent_abs
+        prod_required = _is_production_key_requirement_enabled(require_configured_keys)
+        if self._keyring_colocated and not prod_required:
+            _LOGGER.warning(
+                "L4 certification keyring %s is colocated in the same directory as ledger %s "
+                "(keyring_colocated=true)",
+                resolved_kr,
+                self._db_path,
+            )
+
+        self._keyring_path = resolved_kr
         self._require_signed_telemetry = bool(require_signed_telemetry)
+        self._quarantine_corrupted_on_startup = bool(quarantine_corrupted_on_startup)
         self._lock = threading.RLock()
         self._clock = clock
         self._closed = False
+        self._secret_entries: dict[str, _KeyringSecretEntry] = {}
+        self._actor_binding_secret: bytes = b""
         self._evidence_db_path = self._db_path.with_suffix(".proof_engine.sqlite3")
         self._evidence_recorder = DurableL4EvidenceRecorder(
             self._evidence_db_path, clock=self._clock
@@ -786,7 +1021,10 @@ class L4CertificationLedgerStore:
             )
             self._sync_all_actors_to_authority_store()
             self._recover_interrupted_attempts()
-            persisted_certified = self._verify_and_recover_ledger_on_startup()
+            if self._quarantine_corrupted_on_startup:
+                persisted_certified = self.recover_quarantining_corrupted_tail()
+            else:
+                persisted_certified = self._verify_and_recover_ledger_on_startup()
         except Exception:
             self._evidence_recorder.close()
             self._authority_store.close()
@@ -811,6 +1049,7 @@ class L4CertificationLedgerStore:
     def __repr__(self) -> str:
         return (
             f"L4CertificationLedgerStore(db_path={str(self._db_path)!r}, "
+            f"keyring_path={str(self._keyring_path)!r}, "
             f"closed={self._closed!r}, hmac_secret='<REDACTED>', ed25519_seed='<REDACTED>')"
         )
 
@@ -826,6 +1065,10 @@ class L4CertificationLedgerStore:
     def keyring_path(self) -> Path:
         self._ensure_open()
         return self._keyring_path
+
+    @property
+    def keyring_colocated(self) -> bool:
+        return self._keyring_colocated
 
     @property
     def authority_bridge(self) -> StudioUnifiedAuthorityBridge:
@@ -885,6 +1128,31 @@ class L4CertificationLedgerStore:
         try:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                existing_kr_cols = {
+                    str(r["name"])
+                    for r in conn.execute("PRAGMA table_info(l4_certification_keyring)").fetchall()
+                }
+                if existing_kr_cols and (
+                    "hmac_secret" in existing_kr_cols
+                    or "ed25519_seed" in existing_kr_cols
+                    or "ed25519_public_key" not in existing_kr_cols
+                    or "hmac_key_fingerprint" not in existing_kr_cols
+                ):
+                    raise L4CertificationError(
+                        "legacy in-ledger keyring detected; secret columns are forbidden in SQLite"
+                    )
+                existing_rec_cols = {
+                    str(r["name"])
+                    for r in conn.execute("PRAGMA table_info(l4_certification_records)").fetchall()
+                }
+                if existing_rec_cols and (
+                    "prev_chain_hash" not in existing_rec_cols
+                    or "chain_hash" not in existing_rec_cols
+                ):
+                    raise LedgerIntegrityError(
+                        "legacy unkeyed l4_certification_records schema detected"
+                    )
+
                 conn.execute(_SCHEMA_KEYRING)
                 conn.execute(_SCHEMA_ACTORS)
                 conn.execute(_SCHEMA_APPROVALS)
@@ -894,6 +1162,7 @@ class L4CertificationLedgerStore:
                 )
                 conn.execute(_SCHEMA_ATTEMPTS)
                 conn.execute(_SCHEMA_RECORDS)
+                conn.execute(_SCHEMA_QUARANTINE)
                 conn.commit()
             except Exception:  # pragma: no cover - defensive SQLite DDL rollback
                 conn.rollback()
@@ -901,49 +1170,124 @@ class L4CertificationLedgerStore:
         finally:
             conn.close()
 
-    def _serialize_keyring_rows(
-        self, conn: sqlite3.Connection, *, telemetry_secret: bytes
+    @staticmethod
+    def _parse_keyring_entries(raw_data: Mapping[str, Any]) -> list[_KeyringSecretEntry]:
+        entries: list[_KeyringSecretEntry] = []
+        raw_keys = raw_data.get("keys")
+        if not isinstance(raw_keys, list):
+            raise L4CertificationError("persistent keyring keys list missing")
+        seen_ids: set[str] = set()
+        for item in raw_keys:
+            if not isinstance(item, Mapping):
+                raise L4CertificationError("persistent keyring entry must be an object")
+            kid = str(item.get("key_id", "")).strip()
+            if not kid or kid in seen_ids:
+                raise L4CertificationError(f"invalid or duplicate key_id {kid!r} in keyring")
+            seen_ids.add(kid)
+            hmac_sec = _decode_32byte_hex(
+                str(item.get("hmac_secret_hex", "")), name="hmac_secret_hex"
+            )
+            ed_seed = _decode_32byte_hex(
+                str(item.get("ed25519_seed_hex", "")), name="ed25519_seed_hex"
+            )
+            if hmac.compare_digest(hmac_sec, ed_seed):
+                raise L4CertificationError("hmac_secret and ed25519_seed must be independent")
+            status_norm = KeyStatus(_normalize_key_status_str(str(item.get("status", ""))))
+            c_num = int(item.get("created_at_num", 1))
+            c_den = int(item.get("created_at_den", 1))
+            if c_den <= 0:
+                raise L4CertificationError("created_at_den must be > 0")
+            c_frac = Fraction(c_num, c_den)
+            pub_hex = _raw_ed25519_public_hex(ed_seed)
+            fp_hex = hashlib.sha256(hmac_sec).hexdigest()
+            entries.append(
+                _KeyringSecretEntry(
+                    key_id=kid,
+                    hmac_secret=hmac_sec,
+                    ed25519_seed=ed_seed,
+                    ed25519_public_key_hex=pub_hex,
+                    hmac_key_fingerprint=fp_hex,
+                    status=status_norm,
+                    created_at=c_frac,
+                    created_at_utc=str(item.get("created_at_utc", _utc_iso_now())),
+                    rotated_at_utc=(
+                        None if item.get("rotated_at_utc") is None else str(item["rotated_at_utc"])
+                    ),
+                )
+            )
+        return entries
+
+    @staticmethod
+    def _serialize_keyring_payload(
+        entries: Sequence[_KeyringSecretEntry],
+        *,
+        telemetry_secret: bytes,
+        actor_binding_secret: bytes,
     ) -> dict[str, Any]:
-        rows = conn.execute(
-            "SELECT key_id, hmac_secret, ed25519_seed, status, created_at_utc, rotated_at_utc "
-            "FROM l4_certification_keyring ORDER BY created_at_utc ASC"
-        ).fetchall()
         return {
-            "schema": "nexus.l4.keyring.v1",
-            "telemetry_producer_secret_hex": telemetry_secret.hex(),
+            "actor_binding_secret_hex": actor_binding_secret.hex(),
             "keys": [
                 {
-                    "created_at_utc": str(r["created_at_utc"]),
-                    "ed25519_seed_hex": bytes(r["ed25519_seed"]).hex(),
-                    "hmac_secret_hex": bytes(r["hmac_secret"]).hex(),
-                    "key_id": str(r["key_id"]),
-                    "rotated_at_utc": (
-                        None if r["rotated_at_utc"] is None else str(r["rotated_at_utc"])
-                    ),
-                    "status": str(r["status"]),
+                    "created_at_den": entry.created_at.denominator,
+                    "created_at_num": entry.created_at.numerator,
+                    "created_at_utc": entry.created_at_utc,
+                    "ed25519_public_key_hex": entry.ed25519_public_key_hex,
+                    "ed25519_seed_hex": entry.ed25519_seed.hex(),
+                    "hmac_key_fingerprint": entry.hmac_key_fingerprint,
+                    "hmac_secret_hex": entry.hmac_secret.hex(),
+                    "key_id": entry.key_id,
+                    "rotated_at_utc": entry.rotated_at_utc,
+                    "status": entry.status.value,
                 }
-                for r in rows
+                for entry in entries
             ],
+            "schema": "nexus.l4.keyring.v2",
+            "telemetry_producer_secret_hex": telemetry_secret.hex(),
         }
 
-    def _rebuild_keyring_from_conn(
-        self, conn: sqlite3.Connection
-    ) -> tuple[StaticKeyRing, Ed25519PrivateKey, str]:
-        rows = conn.execute(
-            "SELECT key_id, hmac_secret, ed25519_seed, status "
-            "FROM l4_certification_keyring ORDER BY created_at_utc ASC"
-        ).fetchall()
+    @staticmethod
+    def _sync_public_keyring_rows_in_tx(
+        conn: sqlite3.Connection, entries: Sequence[_KeyringSecretEntry]
+    ) -> None:
+        """Persist ONLY public key metadata in SQLite ``l4_certification_keyring`` (F1a)."""
+        for entry in entries:
+            conn.execute(
+                "INSERT INTO l4_certification_keyring ("
+                " key_id, ed25519_public_key, status, created_at_num, created_at_den,"
+                " hmac_key_fingerprint, created_at_utc, rotated_at_utc"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(key_id) DO UPDATE SET "
+                " ed25519_public_key = excluded.ed25519_public_key,"
+                " status = excluded.status,"
+                " hmac_key_fingerprint = excluded.hmac_key_fingerprint,"
+                " rotated_at_utc = excluded.rotated_at_utc",
+                (
+                    entry.key_id,
+                    entry.ed25519_public_key_hex,
+                    entry.status.value,
+                    entry.created_at.numerator,
+                    entry.created_at.denominator,
+                    entry.hmac_key_fingerprint,
+                    entry.created_at_utc,
+                    entry.rotated_at_utc,
+                ),
+            )
+
+    @staticmethod
+    def _rebuild_runtime_keyring(
+        entries: Sequence[_KeyringSecretEntry],
+    ) -> tuple[StaticKeyRing, Ed25519PrivateKey, str, dict[str, _KeyringSecretEntry]]:
         verifiable_map: dict[str, bytes] = {}
+        entry_map: dict[str, _KeyringSecretEntry] = {}
         active_kid: str | None = None
         active_seed: bytes | None = None
-        for r in rows:
-            st = str(r["status"])
-            kid = str(r["key_id"])
-            if st in (KeyStatus.ACTIVE.value, KeyStatus.RETIRING.value):
-                verifiable_map[kid] = bytes(r["hmac_secret"])
-            if st == KeyStatus.ACTIVE.value:
-                active_kid = kid
-                active_seed = bytes(r["ed25519_seed"])
+        for entry in entries:
+            entry_map[entry.key_id] = entry
+            if entry.status in (KeyStatus.ACTIVE, KeyStatus.RETIRED):
+                verifiable_map[entry.key_id] = entry.hmac_secret
+            if entry.status == KeyStatus.ACTIVE:
+                active_kid = entry.key_id
+                active_seed = entry.ed25519_seed
         if active_kid is None or active_seed is None:
             raise L4CertificationError(
                 "No ACTIVE signing key available in l4_certification_keyring"
@@ -951,7 +1295,7 @@ class L4CertificationLedgerStore:
         ring = StaticKeyRing(verifiable_map, active_key_id=active_kid)
         priv = Ed25519PrivateKey.from_private_bytes(active_seed)
         pub_hex = _raw_ed25519_public_hex(active_seed)
-        return (ring, priv, pub_hex)
+        return (ring, priv, pub_hex, entry_map)
 
     def _init_persistent_keyring(
         self,
@@ -977,170 +1321,184 @@ class L4CertificationLedgerStore:
         )
         configured_hmac: bytes | None = None
         configured_seed: bytes | None = None
+        prod_required = _is_production_key_requirement_enabled(require_configured_keys)
 
         if explicit_key_ring is not None:
-            active_k = explicit_key_ring.key(explicit_key_ring.active_key_id)
-            configured_hmac = bytes(active_k.material)
-            explicit_kid = active_k.key_id
             if explicit_ed25519_seed is not None:
-                if len(explicit_ed25519_seed) != 32:
-                    raise ValueError("ed25519_seed must be exactly 32 bytes")
-                configured_seed = bytes(explicit_ed25519_seed)
-            elif not _is_production_key_requirement_enabled(require_configured_keys):
-                configured_seed = secrets.token_bytes(32)
+                configured_seed = _validate_secret_key_bytes(
+                    bytes(explicit_ed25519_seed), name="ed25519_seed", exact_32=True
+                )
+            elif not prod_required:
+                configured_seed = _generate_high_entropy_32b()
+            active_k = explicit_key_ring.key(explicit_key_ring.active_key_id)
+            configured_hmac = _validate_secret_key_bytes(
+                bytes(active_k.material), name="key_ring.active_key"
+            )
+            explicit_kid = active_k.key_id
         elif explicit_hmac_secret is not None or explicit_ed25519_seed is not None:
-            if explicit_ed25519_seed is not None and len(explicit_ed25519_seed) != 32:
-                raise ValueError("ed25519_seed must be exactly 32 bytes")
-            if explicit_hmac_secret is not None and len(explicit_hmac_secret) < 16:
-                raise ValueError("hmac_secret must be at least 16 bytes")
+            if explicit_ed25519_seed is not None:
+                _validate_secret_key_bytes(
+                    bytes(explicit_ed25519_seed), name="ed25519_seed", exact_32=True
+                )
+            if explicit_hmac_secret is not None:
+                _validate_secret_key_bytes(bytes(explicit_hmac_secret), name="hmac_secret")
             if explicit_hmac_secret is not None and explicit_ed25519_seed is not None:
                 configured_hmac = bytes(explicit_hmac_secret)
                 configured_seed = bytes(explicit_ed25519_seed)
-            elif not _is_production_key_requirement_enabled(require_configured_keys):
+            elif not prod_required:
                 configured_hmac = (
                     bytes(explicit_hmac_secret)
                     if explicit_hmac_secret is not None
-                    else secrets.token_bytes(32)
+                    else _generate_high_entropy_32b()
                 )
                 configured_seed = (
                     bytes(explicit_ed25519_seed)
                     if explicit_ed25519_seed is not None
-                    else secrets.token_bytes(32)
+                    else _generate_high_entropy_32b()
                 )
         elif env_hmac and env_seed:
             configured_hmac = _decode_32byte_hex(env_hmac, name=ENV_HMAC_KEY_HEX)
             configured_seed = _decode_32byte_hex(env_seed, name=ENV_ED25519_SEED_HEX)
 
-        if _is_production_key_requirement_enabled(require_configured_keys) and (
-            configured_hmac is None or configured_seed is None
-        ):
+        if prod_required and (configured_hmac is None or configured_seed is None):
             raise RuntimeError(
                 "Explicit L4 certification cryptographic keys are required in production mode"
             )
-
-        existing_file_data: dict[str, Any] | None = None
-        keyring_present = False
-        try:
-            os.lstat(str(self._keyring_path))
-            keyring_present = True
-        except FileNotFoundError:
-            keyring_present = False
-        if keyring_present:
-            existing_file_data = _read_persistent_keyring_file(self._keyring_path)
-
-        telemetry_secret: bytes
-        if existing_file_data is not None and isinstance(
-            existing_file_data.get("telemetry_producer_secret_hex"), str
+        if prod_required and self._keyring_colocated:
+            raise KeyringColocationError(
+                "L4_KEYRING_COLOCATED_WITH_LEDGER: keyring_path and ledger db_path "
+                "must reside in distinct parent directories in production mode"
+            )
+        if (
+            configured_hmac is not None
+            and configured_seed is not None
+            and hmac.compare_digest(configured_hmac, configured_seed)
         ):
-            telemetry_secret = _decode_32byte_hex(
-                str(existing_file_data["telemetry_producer_secret_hex"]),
-                name="telemetry_producer_secret_hex",
-            )
-        else:
-            telemetry_secret = secrets.token_bytes(32)
+            raise ValueError("hmac_secret and ed25519_seed must be independent secrets")
 
-        now_iso = self._clock()
-        conn = self._open_connection()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with _keyring_flock(self._keyring_path):
+            keyring_present = False
             try:
-                if existing_file_data is not None:
-                    for entry in existing_file_data["keys"]:
-                        entry_kid = str(entry["key_id"])
-                        row_chk = conn.execute(
-                            "SELECT 1 FROM l4_certification_keyring WHERE key_id = ?",
-                            (entry_kid,),
-                        ).fetchone()
-                        if row_chk is None:
-                            conn.execute(
-                                "INSERT INTO l4_certification_keyring("
-                                "key_id, hmac_secret, ed25519_seed, status, "
-                                "created_at_utc, rotated_at_utc"
-                                ") VALUES (?, ?, ?, ?, ?, ?)",
-                                (
-                                    entry_kid,
-                                    sqlite3.Binary(bytes.fromhex(str(entry["hmac_secret_hex"]))),
-                                    sqlite3.Binary(bytes.fromhex(str(entry["ed25519_seed_hex"]))),
-                                    str(entry["status"]),
-                                    str(entry["created_at_utc"]),
-                                    entry.get("rotated_at_utc"),
-                                ),
-                            )
-                if configured_hmac is not None and configured_seed is not None:
-                    kid = explicit_kid or (
-                        "l4-key-"
-                        + hashlib.sha256(configured_hmac + b":" + configured_seed).hexdigest()[:12]
-                    )
-                    existing = conn.execute(
-                        "SELECT status FROM l4_certification_keyring WHERE key_id = ?",
-                        (kid,),
-                    ).fetchone()
-                    if existing is None:
-                        conn.execute(
-                            "UPDATE l4_certification_keyring "
-                            "SET status = ?, rotated_at_utc = ? WHERE status = ?",
-                            (KeyStatus.RETIRING.value, now_iso, KeyStatus.ACTIVE.value),
-                        )
-                        conn.execute(
-                            "INSERT INTO l4_certification_keyring("
-                            "key_id, hmac_secret, ed25519_seed, status, created_at_utc"
-                            ") VALUES (?, ?, ?, ?, ?)",
-                            (
-                                kid,
-                                sqlite3.Binary(configured_hmac),
-                                sqlite3.Binary(configured_seed),
-                                KeyStatus.ACTIVE.value,
-                                now_iso,
-                            ),
-                        )
-                    elif str(existing["status"]) == KeyStatus.REVOKED.value:
-                        raise L4CertificationError(f"Configured key_id {kid!r} is REVOKED")
-                else:
-                    active_row = conn.execute(
-                        "SELECT key_id FROM l4_certification_keyring WHERE status = ? LIMIT 1",
-                        (KeyStatus.ACTIVE.value,),
-                    ).fetchone()
-                    if active_row is None:
-                        gen_hmac = secrets.token_bytes(32)
-                        gen_seed = secrets.token_bytes(32)
-                        gen_kid = explicit_kid or f"l4-generated-{secrets.token_hex(6)}"
-                        conn.execute(
-                            "INSERT INTO l4_certification_keyring("
-                            "key_id, hmac_secret, ed25519_seed, status, created_at_utc"
-                            ") VALUES (?, ?, ?, ?, ?)",
-                            (
-                                gen_kid,
-                                sqlite3.Binary(gen_hmac),
-                                sqlite3.Binary(gen_seed),
-                                KeyStatus.ACTIVE.value,
-                                now_iso,
-                            ),
-                        )
-                ring, priv, pub_hex = self._rebuild_keyring_from_conn(conn)
-                serialized_keyring = self._serialize_keyring_rows(
-                    conn, telemetry_secret=telemetry_secret
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        finally:
-            conn.close()
+                os.lstat(str(self._keyring_path))
+                keyring_present = True
+            except FileNotFoundError:
+                keyring_present = False
 
-        _write_persistent_keyring_file(self._keyring_path, serialized_keyring)
-        _read_persistent_keyring_file(self._keyring_path)
-        return (ring, priv, pub_hex, telemetry_secret)
-
-    def _sync_keyring_file_from_db(self) -> None:
-        conn = self._open_connection()
-        try:
-            serialized = self._serialize_keyring_rows(
-                conn, telemetry_secret=self._telemetry_producer_secret
+            existing_file_data = (
+                _read_persistent_keyring_file(self._keyring_path) if keyring_present else None
             )
-        finally:
-            conn.close()
-        _write_persistent_keyring_file(self._keyring_path, serialized)
-        _read_persistent_keyring_file(self._keyring_path)
+            entries = (
+                self._parse_keyring_entries(existing_file_data)
+                if existing_file_data is not None
+                else []
+            )
+
+            if existing_file_data is not None and isinstance(
+                existing_file_data.get("telemetry_producer_secret_hex"), str
+            ):
+                telemetry_secret = _decode_32byte_hex(
+                    str(existing_file_data["telemetry_producer_secret_hex"]),
+                    name="telemetry_producer_secret_hex",
+                )
+            else:
+                telemetry_secret = _generate_high_entropy_32b()
+
+            if existing_file_data is not None and isinstance(
+                existing_file_data.get("actor_binding_secret_hex"), str
+            ):
+                actor_secret = _decode_32byte_hex(
+                    str(existing_file_data["actor_binding_secret_hex"]),
+                    name="actor_binding_secret_hex",
+                )
+            else:
+                actor_secret = _generate_high_entropy_32b()
+
+            now_iso = self._clock()
+            now_frac = _now_epoch_fraction()
+            mutated_entries = False
+
+            if configured_hmac is not None and configured_seed is not None:
+                kid = explicit_kid or (
+                    "l4-key-"
+                    + hashlib.sha256(configured_hmac + b":" + configured_seed).hexdigest()[:12]
+                )
+                matched = next((e for e in entries if e.key_id == kid), None)
+                if matched is None:
+                    entries = [
+                        (
+                            replace(e, status=KeyStatus.RETIRED, rotated_at_utc=now_iso)
+                            if e.status == KeyStatus.ACTIVE
+                            else e
+                        )
+                        for e in entries
+                    ]
+                    entries.append(
+                        _KeyringSecretEntry(
+                            key_id=kid,
+                            hmac_secret=configured_hmac,
+                            ed25519_seed=configured_seed,
+                            ed25519_public_key_hex=_raw_ed25519_public_hex(configured_seed),
+                            hmac_key_fingerprint=hashlib.sha256(configured_hmac).hexdigest(),
+                            status=KeyStatus.ACTIVE,
+                            created_at=now_frac,
+                            created_at_utc=now_iso,
+                            rotated_at_utc=None,
+                        )
+                    )
+                    mutated_entries = True
+                elif matched.status == KeyStatus.REVOKED:
+                    raise L4CertificationError(f"Configured key_id {kid!r} is REVOKED")
+            elif not any(e.status == KeyStatus.ACTIVE for e in entries) and not entries:
+                gen_hmac = _generate_high_entropy_32b()
+                gen_seed = _generate_high_entropy_32b()
+                while hmac.compare_digest(gen_hmac, gen_seed):  # pragma: no cover
+                    gen_seed = _generate_high_entropy_32b()
+                gen_kid = explicit_kid or f"l4-generated-{secrets.token_hex(6)}"
+                entries.append(
+                    _KeyringSecretEntry(
+                        key_id=gen_kid,
+                        hmac_secret=gen_hmac,
+                        ed25519_seed=gen_seed,
+                        ed25519_public_key_hex=_raw_ed25519_public_hex(gen_seed),
+                        hmac_key_fingerprint=hashlib.sha256(gen_hmac).hexdigest(),
+                        status=KeyStatus.ACTIVE,
+                        created_at=now_frac,
+                        created_at_utc=now_iso,
+                        rotated_at_utc=None,
+                    )
+                )
+                mutated_entries = True
+
+            if not keyring_present or mutated_entries:
+                serialized = self._serialize_keyring_payload(
+                    entries,
+                    telemetry_secret=telemetry_secret,
+                    actor_binding_secret=actor_secret,
+                )
+                persisted_data = _write_persistent_keyring_file(
+                    self._keyring_path,
+                    serialized,
+                    allow_replace=keyring_present,
+                )
+                entries = self._parse_keyring_entries(persisted_data)
+
+            ring, priv, pub_hex, entry_map = self._rebuild_runtime_keyring(entries)
+            self._secret_entries = entry_map
+            self._actor_binding_secret = actor_secret
+
+            conn = self._open_connection()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    self._sync_public_keyring_rows_in_tx(conn, entries)
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+            finally:
+                conn.close()
+
+        return (ring, priv, pub_hex, telemetry_secret)
 
     def _sync_actor_to_authority_store(self, actor: CertificationActor) -> None:
         principal_id = canonical_studio_principal_id(actor.actor_id)
@@ -1223,10 +1581,10 @@ class L4CertificationLedgerStore:
             )
 
     def _verify_and_recover_ledger_on_startup(self) -> tuple[str, ...]:
-        """Verify unbroken hash chain + Ed25519/HMAC signatures on startup recovery (D11)."""
+        """Verify unbroken keyed HMAC chain + Ed25519/HMAC signatures on startup recovery."""
         chain_ok, chain_errors = self.verify_hash_chain()
         if not chain_ok:
-            raise L4CertificationError(
+            raise LedgerIntegrityError(
                 "Startup ledger recovery failed cryptographic/chain verification: "
                 + "; ".join(chain_errors)
             )
@@ -1244,6 +1602,179 @@ class L4CertificationLedgerStore:
             if bundle.certified and int(r["certified"]) == 1:
                 verified_ops.add(bundle.operation_id)
         return tuple(sorted(verified_ops))
+
+    def _validate_single_record_row(
+        self,
+        row: sqlite3.Row,
+        *,
+        expected_prev_bundle_hash: str,
+        expected_prev_chain_hash: str,
+        file_entries: Mapping[str, _KeyringSecretEntry],
+    ) -> tuple[L4CertificationBundle | None, str, str, list[str]]:
+        """Validate a single ledger row's keyed HMAC chain, columns, and dual signatures."""
+        seq = int(row["sequence_id"])
+        row_errors: list[str] = []
+        prev_bundle_h = str(row["previous_bundle_hash"])
+        prev_chain_h = str(row["prev_chain_hash"])
+        stored_chain_h = str(row["chain_hash"])
+        stored_sha = str(row["bundle_jcs_sha256"])
+
+        if not hmac.compare_digest(prev_bundle_h, expected_prev_bundle_hash):
+            row_errors.append(
+                f"seq {seq}: broken previous_bundle_hash ({prev_bundle_h} != "
+                f"{expected_prev_bundle_hash})"
+            )
+        if not hmac.compare_digest(prev_chain_h, expected_prev_chain_hash):
+            row_errors.append(
+                f"seq {seq}: broken prev_chain_hash ({prev_chain_h} != {expected_prev_chain_hash})"
+            )
+
+        try:
+            parsed_json = json.loads(str(row["bundle_json"]))
+            if not isinstance(parsed_json, Mapping):
+                raise ValueError("bundle_json is not a JSON object")
+            bundle = L4CertificationBundle.from_dict(parsed_json)
+        except Exception as exc:  # noqa: BLE001
+            row_errors.append(f"seq {seq}: corrupted bundle_json ({exc})")
+            return (None, stored_sha, stored_chain_h, row_errors)
+
+        if (
+            str(row["idempotency_key"]) != bundle.idempotency_key
+            or str(row["certification_id"]) != bundle.certification_id
+            or str(row["operation_id"]) != bundle.operation_id
+            or str(row["actor_id"]) != bundle.actor_id
+            or str(row["request_jcs_sha256"]) != bundle.request_jcs_sha256
+            or int(row["certified"]) != (1 if bundle.certified else 0)
+            or str(row["maturity_tier"]) != bundle.maturity_tier.value
+            or str(row["execution_tier"]) != bundle.execution_tier
+            or str(row["recorded_at"]) != bundle.recorded_at
+            or not hmac.compare_digest(bundle.bundle_jcs_sha256, stored_sha)
+        ):
+            row_errors.append(f"seq {seq}: ledger column mismatch relative to sealed bundle")
+
+        key_entry = file_entries.get(bundle.hmac_key_id)
+        if key_entry is None or key_entry.status not in (KeyStatus.ACTIVE, KeyStatus.RETIRED):
+            row_errors.append(
+                f"seq {seq}: key_id {bundle.hmac_key_id!r} missing or not verifiable in keyring"
+            )
+        else:
+            entry_wo_hash = _build_entry_without_hash(
+                actor_id=str(row["actor_id"]),
+                bundle_dict=parsed_json,
+                bundle_jcs_sha256=stored_sha,
+                certification_id=str(row["certification_id"]),
+                certified=bool(int(row["certified"])),
+                execution_tier=str(row["execution_tier"]),
+                idempotency_key=str(row["idempotency_key"]),
+                maturity_tier=str(row["maturity_tier"]),
+                operation_id=str(row["operation_id"]),
+                prev_chain_hash=prev_chain_h,
+                previous_bundle_hash=prev_bundle_h,
+                recorded_at=str(row["recorded_at"]),
+                request_jcs_sha256=str(row["request_jcs_sha256"]),
+            )
+            expected_chain_h = _compute_entry_chain_hash(
+                hmac_key=key_entry.hmac_secret,
+                prev_chain_hash=prev_chain_h,
+                entry_without_hash=entry_wo_hash,
+            )
+            if not hmac.compare_digest(expected_chain_h, stored_chain_h):
+                row_errors.append(f"seq {seq}: keyed HMAC chain_hash verification failed")
+
+        if not self.verify_bundle_signature(bundle):
+            row_errors.append(f"seq {seq}: signature or keyring verification failed")
+
+        return (bundle, stored_sha, stored_chain_h, row_errors)
+
+    def recover_quarantining_corrupted_tail(self) -> tuple[str, ...]:
+        """Rebuild certified state from verified prefix only; quarantine from first broken row."""
+        file_data = _read_persistent_keyring_file(self._keyring_path)
+        file_entries = {e.key_id: e for e in self._parse_keyring_entries(file_data)}
+
+        conn = self._open_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                rows = conn.execute(
+                    "SELECT * FROM l4_certification_records ORDER BY sequence_id ASC"
+                ).fetchall()
+                expected_prev_bundle = GENESIS_PREV_HASH
+                expected_prev_chain = GENESIS_PREV_HASH
+                verified_ops: set[str] = set()
+                broken_idx: int | None = None
+                broken_reason = ""
+
+                for idx, row in enumerate(rows):
+                    bundle, next_b, next_c, errs = self._validate_single_record_row(
+                        row,
+                        expected_prev_bundle_hash=expected_prev_bundle,
+                        expected_prev_chain_hash=expected_prev_chain,
+                        file_entries=file_entries,
+                    )
+                    if errs or bundle is None:
+                        broken_idx = idx
+                        broken_reason = "; ".join(errs) if errs else "corrupted_ledger_entry"
+                        break
+                    expected_prev_bundle = next_b
+                    expected_prev_chain = next_c
+                    if bundle.certified:
+                        verified_ops.add(bundle.operation_id)
+
+                if broken_idx is not None:
+                    now_iso = self._clock()
+                    first_bad_seq = int(rows[broken_idx]["sequence_id"])
+                    for q_idx in range(broken_idx, len(rows)):
+                        q_row = rows[q_idx]
+                        reason = (
+                            broken_reason
+                            if q_idx == broken_idx
+                            else f"quarantined_after_broken_seq_{first_bad_seq}"
+                        )
+                        raw_dict = {k: q_row[k] for k in q_row.keys()}
+                        conn.execute(
+                            "INSERT INTO l4_certification_quarantine ("
+                            " sequence_id, idempotency_key, certification_id, operation_id,"
+                            " reason, raw_row_json, quarantined_at"
+                            ") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                int(q_row["sequence_id"]),
+                                str(q_row["idempotency_key"]),
+                                str(q_row["certification_id"]),
+                                str(q_row["operation_id"]),
+                                reason,
+                                json.dumps(raw_dict, sort_keys=True),
+                                now_iso,
+                            ),
+                        )
+                    conn.execute(
+                        "DELETE FROM l4_certification_records WHERE sequence_id >= ?",
+                        (first_bad_seq,),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        finally:
+            conn.close()
+
+        base = UniversalSurfaceContractRegistry.from_runtime_registry()
+        self._contract_registry = (
+            base.with_certified_operations(tuple(sorted(verified_ops))) if verified_ops else base
+        )
+        return tuple(sorted(verified_ops))
+
+    def list_quarantined_records(self) -> tuple[Mapping[str, Any], ...]:
+        """Return immutable snapshots of quarantined ledger rows ordered by quarantine_id."""
+        conn = self._open_connection()
+        try:
+            rows = conn.execute(
+                "SELECT quarantine_id, sequence_id, idempotency_key, certification_id, "
+                "operation_id, reason, raw_row_json, quarantined_at "
+                "FROM l4_certification_quarantine ORDER BY quarantine_id ASC"
+            ).fetchall()
+        finally:
+            conn.close()
+        return tuple(MappingProxyType({k: r[k] for k in r.keys()}) for r in rows)
 
     def _recover_interrupted_attempts(self) -> None:
         conn = self._open_connection()
@@ -1264,10 +1795,15 @@ class L4CertificationLedgerStore:
             conn.close()
 
     def active_hmac_secret_bytes(self) -> bytes:
-        """Internal accessor for deriving domain-separated server HMAC secrets."""
+        """Internal accessor for the active keyring HMAC secret."""
         self._ensure_open()
         active_key = self._key_ring.key(self._key_ring.active_key_id)
         return bytes(active_key.material)
+
+    def actor_binding_secret_bytes(self) -> bytes:
+        """Dedicated >=32B high-entropy secret stored in the keyring file for actor binding."""
+        self._ensure_open()
+        return bytes(self._actor_binding_secret)
 
     def telemetry_producer_secret_bytes(self) -> bytes:
         """Dedicated producer signing key for canary telemetry attestation (D9)."""
@@ -1285,145 +1821,188 @@ class L4CertificationLedgerStore:
         new_hmac_secret: bytes | None = None,
         new_ed25519_seed: bytes | None = None,
     ) -> KeyringMetadata:
-        """Atomically transition ACTIVE key(s) -> RETIRING and activate a new key."""
+        """Atomically transition ACTIVE key(s) -> RETIRED under ``fcntl.flock`` and activate new."""
         if (new_hmac_secret is None) != (new_ed25519_seed is None):
             raise ValueError("new_hmac_secret and new_ed25519_seed must be supplied together")
-        hmac_bytes = (
-            bytes(new_hmac_secret) if new_hmac_secret is not None else secrets.token_bytes(32)
-        )
-        seed_bytes = (
-            bytes(new_ed25519_seed) if new_ed25519_seed is not None else secrets.token_bytes(32)
-        )
-        if len(hmac_bytes) < 16:
-            raise ValueError("new_hmac_secret must be at least 16 bytes")
-        if len(seed_bytes) != 32:
-            raise ValueError("new_ed25519_seed must be exactly 32 bytes")
+        if new_hmac_secret is not None:
+            hmac_bytes = _validate_secret_key_bytes(bytes(new_hmac_secret), name="new_hmac_secret")
+        else:
+            hmac_bytes = _generate_high_entropy_32b()
+        if new_ed25519_seed is not None:
+            seed_bytes = _validate_secret_key_bytes(
+                bytes(new_ed25519_seed), name="new_ed25519_seed", exact_32=True
+            )
+        else:
+            seed_bytes = _generate_high_entropy_32b()
+        if hmac.compare_digest(hmac_bytes, seed_bytes):
+            raise ValueError("new_hmac_secret and new_ed25519_seed must be independent")
+
         kid = (
             new_key_id.strip()
             if new_key_id and new_key_id.strip()
             else f"l4-rot-{secrets.token_hex(6)}"
         )
         now_iso = self._clock()
-        with self._lock:
+        now_frac = _now_epoch_fraction()
+        pub_hex = _raw_ed25519_public_hex(seed_bytes)
+        fp_hex = hashlib.sha256(hmac_bytes).hexdigest()
+
+        with self._lock, _keyring_flock(self._keyring_path):
+            file_data = _read_persistent_keyring_file(self._keyring_path)
+            entries = self._parse_keyring_entries(file_data)
+            if any(e.key_id == kid for e in entries):
+                raise InvalidCertificationRequestError(f"key_id {kid!r} already exists in keyring")
+            updated_entries = [
+                (
+                    replace(e, status=KeyStatus.RETIRED, rotated_at_utc=now_iso)
+                    if e.status == KeyStatus.ACTIVE
+                    else e
+                )
+                for e in entries
+            ]
+            new_entry = _KeyringSecretEntry(
+                key_id=kid,
+                hmac_secret=hmac_bytes,
+                ed25519_seed=seed_bytes,
+                ed25519_public_key_hex=pub_hex,
+                hmac_key_fingerprint=fp_hex,
+                status=KeyStatus.ACTIVE,
+                created_at=now_frac,
+                created_at_utc=now_iso,
+                rotated_at_utc=None,
+            )
+            updated_entries.append(new_entry)
+            serialized = self._serialize_keyring_payload(
+                updated_entries,
+                telemetry_secret=self._telemetry_producer_secret,
+                actor_binding_secret=self._actor_binding_secret,
+            )
+            persisted_data = _write_persistent_keyring_file(
+                self._keyring_path, serialized, allow_replace=True
+            )
+            verified_entries = self._parse_keyring_entries(persisted_data)
+            ring, priv, active_pub_hex, entry_map = self._rebuild_runtime_keyring(verified_entries)
+
             conn = self._open_connection()
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
-                    dup = conn.execute(
-                        "SELECT 1 FROM l4_certification_keyring WHERE key_id = ?", (kid,)
-                    ).fetchone()
-                    if dup is not None:
-                        raise InvalidCertificationRequestError(
-                            f"key_id {kid!r} already exists in keyring"
-                        )
-                    conn.execute(
-                        "UPDATE l4_certification_keyring "
-                        "SET status = ?, rotated_at_utc = ? WHERE status = ?",
-                        (KeyStatus.RETIRING.value, now_iso, KeyStatus.ACTIVE.value),
-                    )
-                    conn.execute(
-                        "INSERT INTO l4_certification_keyring("
-                        "key_id, hmac_secret, ed25519_seed, status, created_at_utc"
-                        ") VALUES (?, ?, ?, ?, ?)",
-                        (
-                            kid,
-                            sqlite3.Binary(hmac_bytes),
-                            sqlite3.Binary(seed_bytes),
-                            KeyStatus.ACTIVE.value,
-                            now_iso,
-                        ),
-                    )
-                    self._key_ring, self._ed25519_private, self._ed25519_public_hex = (
-                        self._rebuild_keyring_from_conn(conn)
-                    )
+                    self._sync_public_keyring_rows_in_tx(conn, verified_entries)
                     conn.commit()
                 except Exception:
                     conn.rollback()
                     raise
             finally:
                 conn.close()
-            self._sync_keyring_file_from_db()
+
+            self._key_ring = ring
+            self._ed25519_private = priv
+            self._ed25519_public_hex = active_pub_hex
+            self._secret_entries = entry_map
+
         return KeyringMetadata(
             key_id=kid,
             status=KeyStatus.ACTIVE,
-            ed25519_public_key_hex=_raw_ed25519_public_hex(seed_bytes),
+            ed25519_public_key_hex=pub_hex,
             created_at_utc=now_iso,
             rotated_at_utc=None,
+            created_at=now_frac,
+            hmac_key_fingerprint=fp_hex,
         )
 
     def revoke_signing_key(self, key_id: str) -> None:
-        """Mark ``key_id`` as REVOKED so all bundles signed under it fail verification."""
+        """Mark ``key_id`` as REVOKED under ``fcntl.flock`` in keyring file + SQLite metadata."""
         if not isinstance(key_id, str) or not key_id.strip():
             raise ValueError("key_id must be a non-empty string")
         now_iso = self._clock()
-        with self._lock:
+        with self._lock, _keyring_flock(self._keyring_path):
+            file_data = _read_persistent_keyring_file(self._keyring_path)
+            entries = self._parse_keyring_entries(file_data)
+            if not any(e.key_id == key_id for e in entries):
+                raise KeyError(f"unknown key_id {key_id!r}")
+            updated_entries = [
+                (
+                    replace(
+                        e,
+                        status=KeyStatus.REVOKED,
+                        rotated_at_utc=e.rotated_at_utc or now_iso,
+                    )
+                    if e.key_id == key_id
+                    else e
+                )
+                for e in entries
+            ]
+            serialized = self._serialize_keyring_payload(
+                updated_entries,
+                telemetry_secret=self._telemetry_producer_secret,
+                actor_binding_secret=self._actor_binding_secret,
+            )
+            persisted_data = _write_persistent_keyring_file(
+                self._keyring_path, serialized, allow_replace=True
+            )
+            verified_entries = self._parse_keyring_entries(persisted_data)
+
             conn = self._open_connection()
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
-                    cur = conn.execute(
-                        "UPDATE l4_certification_keyring "
-                        "SET status = ?, rotated_at_utc = COALESCE(rotated_at_utc, ?) "
-                        "WHERE key_id = ?",
-                        (KeyStatus.REVOKED.value, now_iso, key_id),
-                    )
-                    if cur.rowcount == 0:
-                        raise KeyError(f"unknown key_id {key_id!r}")
-                    active_exists = conn.execute(
-                        "SELECT 1 FROM l4_certification_keyring WHERE status = ? LIMIT 1",
-                        (KeyStatus.ACTIVE.value,),
-                    ).fetchone()
-                    if active_exists is not None:
-                        self._key_ring, self._ed25519_private, self._ed25519_public_hex = (
-                            self._rebuild_keyring_from_conn(conn)
-                        )
+                    self._sync_public_keyring_rows_in_tx(conn, verified_entries)
                     conn.commit()
                 except Exception:
                     conn.rollback()
                     raise
             finally:
                 conn.close()
-            self._sync_keyring_file_from_db()
+
+            self._secret_entries = {e.key_id: e for e in verified_entries}
+            if any(e.status == KeyStatus.ACTIVE for e in verified_entries):
+                ring, priv, active_pub_hex, _ = self._rebuild_runtime_keyring(verified_entries)
+                self._key_ring = ring
+                self._ed25519_private = priv
+                self._ed25519_public_hex = active_pub_hex
 
     def list_keyring_metadata(self) -> tuple[KeyringMetadata, ...]:
         """List public metadata for all keys in ``l4_certification_keyring``."""
         conn = self._open_connection()
         try:
             rows = conn.execute(
-                "SELECT key_id, ed25519_seed, status, created_at_utc, rotated_at_utc "
-                "FROM l4_certification_keyring ORDER BY created_at_utc ASC"
+                "SELECT key_id, ed25519_public_key, status, created_at_num, created_at_den, "
+                "hmac_key_fingerprint, created_at_utc, rotated_at_utc "
+                "FROM l4_certification_keyring ORDER BY created_at_num ASC, rowid ASC"
             ).fetchall()
         finally:
             conn.close()
         return tuple(
             KeyringMetadata(
                 key_id=str(r["key_id"]),
-                status=KeyStatus(str(r["status"])),
-                ed25519_public_key_hex=_raw_ed25519_public_hex(bytes(r["ed25519_seed"])),
+                status=KeyStatus(_normalize_key_status_str(str(r["status"]))),
+                ed25519_public_key_hex=str(r["ed25519_public_key"]),
                 created_at_utc=str(r["created_at_utc"]),
                 rotated_at_utc=(None if r["rotated_at_utc"] is None else str(r["rotated_at_utc"])),
+                created_at=Fraction(int(r["created_at_num"]), int(r["created_at_den"])),
+                hmac_key_fingerprint=str(r["hmac_key_fingerprint"]),
             )
             for r in rows
         )
 
     def verify_bundle_signature(self, bundle: L4CertificationBundle) -> bool:
-        """Verify ``bundle`` against ``0o600`` keyring + ``l4_certification_keyring``."""
+        """Verify ``bundle`` against ``0o600`` keyring file AND public SQLite metadata."""
         try:
             keyring_file_data = _read_persistent_keyring_file(self._keyring_path)
+            entries = {e.key_id: e for e in self._parse_keyring_entries(keyring_file_data)}
         except L4CertificationError:
             return False
-        file_status_map = {
-            str(entry["key_id"]): str(entry["status"]) for entry in keyring_file_data["keys"]
-        }
-        if file_status_map.get(bundle.hmac_key_id) not in (
-            KeyStatus.ACTIVE.value,
-            KeyStatus.RETIRING.value,
+        secret_entry = entries.get(bundle.hmac_key_id)
+        if secret_entry is None or secret_entry.status not in (
+            KeyStatus.ACTIVE,
+            KeyStatus.RETIRED,
         ):
             return False
+
         conn = self._open_connection()
         try:
             row = conn.execute(
-                "SELECT hmac_secret, ed25519_seed, status "
+                "SELECT ed25519_public_key, status, hmac_key_fingerprint "
                 "FROM l4_certification_keyring WHERE key_id = ?",
                 (bundle.hmac_key_id,),
             ).fetchone()
@@ -1431,19 +2010,27 @@ class L4CertificationLedgerStore:
             conn.close()
         if row is None:
             return False
-        status_str = str(row["status"])
-        if status_str not in (KeyStatus.ACTIVE.value, KeyStatus.RETIRING.value):
+        try:
+            db_status = KeyStatus(_normalize_key_status_str(str(row["status"])))
+        except L4CertificationError:
             return False
-        expected_pub = _raw_ed25519_public_hex(bytes(row["ed25519_seed"]))
+        if db_status not in (KeyStatus.ACTIVE, KeyStatus.RETIRED):
+            return False
         if not hmac.compare_digest(
-            expected_pub,
-            bundle.ed25519_public_hex
-            if hasattr(bundle, "ed25519_public_hex")
-            else bundle.ed25519_public_key_hex,
+            secret_entry.ed25519_public_key_hex, str(row["ed25519_public_key"])
         ):
             return False
+        if not hmac.compare_digest(
+            secret_entry.hmac_key_fingerprint, str(row["hmac_key_fingerprint"])
+        ):
+            return False
+        if not hmac.compare_digest(
+            secret_entry.ed25519_public_key_hex, bundle.ed25519_public_key_hex
+        ):
+            return False
+
         single_ring = StaticKeyRing(
-            {bundle.hmac_key_id: bytes(row["hmac_secret"])},
+            {bundle.hmac_key_id: secret_entry.hmac_secret},
             active_key_id=bundle.hmac_key_id,
         )
         if not verify_certification_bundle_signatures(bundle, key_ring=single_ring):
@@ -2094,7 +2681,10 @@ class L4CertificationLedgerStore:
                             f"idempotency_key {resolved_idem_key!r} reused with mutated request"
                         )
                     conn.commit()
-                    return L4CertificationBundle.from_dict(json.loads(str(existing["bundle_json"])))
+                    verified_cached = self.get_bundle_by_idempotency_key(resolved_idem_key)
+                    if verified_cached is None:  # pragma: no cover
+                        raise LedgerIntegrityError("cached idempotency bundle vanished")
+                    return verified_cached
 
                 if expected_fencing_token is not None:
                     fencing_row = conn.execute(
@@ -2248,9 +2838,10 @@ class L4CertificationLedgerStore:
                         (self._clock(), attempt_fencing_token),
                     )
                     conn.commit()
-                    return L4CertificationBundle.from_dict(
-                        json.loads(str(existing_race["bundle_json"]))
-                    )
+                    verified_race = self.get_bundle_by_idempotency_key(resolved_idem_key)
+                    if verified_race is None:  # pragma: no cover
+                        raise LedgerIntegrityError("deduplicated idempotency bundle vanished")
+                    return verified_race
 
                 max_row = conn.execute(
                     "SELECT MAX(attempt_fencing_token) AS max_tok "
@@ -2275,11 +2866,14 @@ class L4CertificationLedgerStore:
                 )
 
                 head_row = conn.execute(
-                    "SELECT bundle_jcs_sha256 FROM l4_certification_records "
+                    "SELECT bundle_jcs_sha256, chain_hash FROM l4_certification_records "
                     "ORDER BY sequence_id DESC LIMIT 1"
                 ).fetchone()
                 prev_hash = (
                     GENESIS_PREV_HASH if head_row is None else str(head_row["bundle_jcs_sha256"])
+                )
+                prev_chain_hash = (
+                    GENESIS_PREV_HASH if head_row is None else str(head_row["chain_hash"])
                 )
 
                 recorded_at = self._clock()
@@ -2406,16 +3000,41 @@ class L4CertificationLedgerStore:
                 ):  # pragma: no cover - post-seal cryptographic invariant
                     raise L4CertificationError("self-verification of sealed certification failed")
 
+                sealed_dict = sealed_bundle.to_dict()
                 bundle_json = canonicalization.canonical_bytes(
-                    sealed_bundle.to_dict(), CanonicalizationScheme.JCS_RFC8785_V2
+                    sealed_dict, CanonicalizationScheme.JCS_RFC8785_V2
                 ).decode("utf-8")
+                active_hmac_material = bytes(
+                    self._key_ring.key(self._key_ring.active_key_id).material
+                )
+                entry_wo_hash = _build_entry_without_hash(
+                    actor_id=sealed_bundle.actor_id,
+                    bundle_dict=sealed_dict,
+                    bundle_jcs_sha256=sealed_bundle.bundle_jcs_sha256,
+                    certification_id=sealed_bundle.certification_id,
+                    certified=sealed_bundle.certified,
+                    execution_tier=sealed_bundle.execution_tier,
+                    idempotency_key=resolved_idem_key,
+                    maturity_tier=sealed_bundle.maturity_tier.value,
+                    operation_id=sealed_bundle.operation_id,
+                    prev_chain_hash=prev_chain_hash,
+                    previous_bundle_hash=sealed_bundle.previous_bundle_hash,
+                    recorded_at=sealed_bundle.recorded_at,
+                    request_jcs_sha256=sealed_bundle.request_jcs_sha256,
+                )
+                chain_hash = _compute_entry_chain_hash(
+                    hmac_key=active_hmac_material,
+                    prev_chain_hash=prev_chain_hash,
+                    entry_without_hash=entry_wo_hash,
+                )
 
                 conn.execute(
                     "INSERT INTO l4_certification_records ("
                     " idempotency_key, certification_id, operation_id, actor_id,"
                     " request_jcs_sha256, certified, maturity_tier, execution_tier,"
-                    " previous_bundle_hash, bundle_jcs_sha256, bundle_json, recorded_at"
-                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " previous_bundle_hash, prev_chain_hash, chain_hash,"
+                    " bundle_jcs_sha256, bundle_json, recorded_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         resolved_idem_key,
                         sealed_bundle.certification_id,
@@ -2426,6 +3045,8 @@ class L4CertificationLedgerStore:
                         sealed_bundle.maturity_tier.value,
                         sealed_bundle.execution_tier,
                         sealed_bundle.previous_bundle_hash,
+                        prev_chain_hash,
+                        chain_hash,
                         sealed_bundle.bundle_jcs_sha256,
                         bundle_json,
                         sealed_bundle.recorded_at,
@@ -2450,106 +3071,90 @@ class L4CertificationLedgerStore:
         finally:
             conn.close()
 
-    def get_bundle_by_idempotency_key(self, idempotency_key: str) -> L4CertificationBundle | None:
-        """Fetch a persisted certification bundle by idempotency key."""
-        conn = self._open_connection()
+    def _verify_all_records_and_load(self) -> tuple[L4CertificationBundle, ...]:
+        """Verify full keyed HMAC chain + dual signatures on read; raise on tampering."""
         try:
-            row = conn.execute(
-                "SELECT bundle_json FROM l4_certification_records WHERE idempotency_key = ?",
-                (idempotency_key,),
-            ).fetchone()
-        finally:
-            conn.close()
-        if row is None:
-            return None
-        return L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
+            file_data = _read_persistent_keyring_file(self._keyring_path)
+            file_entries = {e.key_id: e for e in self._parse_keyring_entries(file_data)}
+        except L4CertificationError as exc:
+            raise LedgerIntegrityError(f"keyring verification failed on read: {exc}") from exc
 
-    def get_bundle(self, certification_id: str) -> L4CertificationBundle | None:
-        """Fetch a persisted certification bundle by ``certification_id``."""
-        conn = self._open_connection()
-        try:
-            row = conn.execute(
-                "SELECT bundle_json FROM l4_certification_records WHERE certification_id = ?",
-                (certification_id,),
-            ).fetchone()
-        finally:
-            conn.close()
-        if row is None:
-            return None
-        return L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
-
-    def list_certified_operations(self) -> tuple[str, ...]:
-        """Return sorted distinct operation_ids holding an intact, verified L4 certification."""
         conn = self._open_connection()
         try:
             rows = conn.execute(
-                "SELECT sequence_id, certified, previous_bundle_hash, "
-                "bundle_jcs_sha256, bundle_json "
-                "FROM l4_certification_records ORDER BY sequence_id ASC"
+                "SELECT * FROM l4_certification_records ORDER BY sequence_id ASC"
             ).fetchall()
         finally:
             conn.close()
 
-        expected_prev = GENESIS_PREV_HASH
-        verified_ops: set[str] = set()
+        expected_prev_bundle = GENESIS_PREV_HASH
+        expected_prev_chain = GENESIS_PREV_HASH
+        verified_bundles: list[L4CertificationBundle] = []
         for row in rows:
-            seq = int(row["sequence_id"])
-            prev_h = str(row["previous_bundle_hash"])
-            stored_sha = str(row["bundle_jcs_sha256"])
-            if prev_h != expected_prev:
-                raise L4CertificationError(
-                    f"seq {seq}: broken previous_bundle_hash ({prev_h} != {expected_prev})"
-                )
-            try:
-                bundle = L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
-            except Exception as exc:
-                raise L4CertificationError(f"seq {seq}: corrupted bundle_json ({exc})") from exc
-            if int(row["certified"]) != (1 if bundle.certified else 0):
-                raise L4CertificationError(
-                    f"seq {seq}: certified column tampered relative to sealed bundle"
-                )
-            if bundle.bundle_jcs_sha256 != stored_sha:
-                raise L4CertificationError(f"seq {seq}: stored bundle_jcs_sha256 mismatch")
-            expected_prev = stored_sha
-            if bundle.certified and self.verify_bundle_signature(bundle):
-                verified_ops.add(bundle.operation_id)
+            bundle, next_b, next_c, errs = self._validate_single_record_row(
+                row,
+                expected_prev_bundle_hash=expected_prev_bundle,
+                expected_prev_chain_hash=expected_prev_chain,
+                file_entries=file_entries,
+            )
+            if errs or bundle is None:
+                raise LedgerIntegrityError("; ".join(errs) if errs else "corrupted ledger record")
+            expected_prev_bundle = next_b
+            expected_prev_chain = next_c
+            verified_bundles.append(bundle)
+        return tuple(verified_bundles)
+
+    def get_bundle_by_idempotency_key(self, idempotency_key: str) -> L4CertificationBundle | None:
+        """Fetch and verify a persisted certification bundle by idempotency key."""
+        verified_bundles = self._verify_all_records_and_load()
+        for bundle in verified_bundles:
+            if bundle.idempotency_key == idempotency_key:
+                return bundle
+        return None
+
+    def get_bundle(self, certification_id: str) -> L4CertificationBundle | None:
+        """Fetch and verify a persisted certification bundle by ``certification_id``."""
+        verified_bundles = self._verify_all_records_and_load()
+        for bundle in verified_bundles:
+            if bundle.certification_id == certification_id:
+                return bundle
+        return None
+
+    def list_certified_operations(self) -> tuple[str, ...]:
+        """Return sorted distinct operation_ids holding an intact, verified L4 certification."""
+        verified_bundles = self._verify_all_records_and_load()
+        verified_ops = {b.operation_id for b in verified_bundles if b.certified}
         return tuple(sorted(verified_ops))
 
     def verify_hash_chain(self) -> tuple[bool, tuple[str, ...]]:
-        """Independently verify unbroken ``previous_bundle_hash`` chain and keyring signatures."""
+        """Independently verify unbroken keyed HMAC chain, columns, and keyring signatures."""
+        try:
+            file_data = _read_persistent_keyring_file(self._keyring_path)
+            file_entries = {e.key_id: e for e in self._parse_keyring_entries(file_data)}
+        except L4CertificationError as exc:
+            return (False, (f"keyring_error: {exc}",))
+
         conn = self._open_connection()
         try:
             rows = conn.execute(
-                "SELECT sequence_id, certified, previous_bundle_hash, "
-                "bundle_jcs_sha256, bundle_json "
-                "FROM l4_certification_records ORDER BY sequence_id ASC"
+                "SELECT * FROM l4_certification_records ORDER BY sequence_id ASC"
             ).fetchall()
         finally:
             conn.close()
 
         errors: list[str] = []
-        expected_prev = GENESIS_PREV_HASH
+        expected_prev_bundle = GENESIS_PREV_HASH
+        expected_prev_chain = GENESIS_PREV_HASH
         for row in rows:
-            seq = int(row["sequence_id"])
-            prev_h = str(row["previous_bundle_hash"])
-            stored_sha = str(row["bundle_jcs_sha256"])
-            if prev_h != expected_prev:
-                errors.append(
-                    f"seq {seq}: broken previous_bundle_hash ({prev_h} != {expected_prev})"
-                )
-            try:
-                bundle = L4CertificationBundle.from_dict(json.loads(str(row["bundle_json"])))
-            except Exception as exc:  # noqa: BLE001 - fail-closed corrupted row capture
-                errors.append(f"seq {seq}: corrupted bundle_json ({exc})")
-                expected_prev = stored_sha
-                continue
-            if int(row["certified"]) != (1 if bundle.certified else 0):
-                errors.append(f"seq {seq}: certified column tampered relative to sealed bundle")
-            if bundle.bundle_jcs_sha256 != stored_sha:
-                errors.append(f"seq {seq}: stored bundle_jcs_sha256 mismatch")
-            if not self.verify_bundle_signature(bundle):
-                errors.append(f"seq {seq}: signature or keyring verification failed")
-            expected_prev = stored_sha
+            _, next_b, next_c, row_errs = self._validate_single_record_row(
+                row,
+                expected_prev_bundle_hash=expected_prev_bundle,
+                expected_prev_chain_hash=expected_prev_chain,
+                file_entries=file_entries,
+            )
+            errors.extend(row_errs)
+            expected_prev_bundle = next_b
+            expected_prev_chain = next_c
         return (len(errors) == 0, tuple(errors))
 
 

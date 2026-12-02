@@ -178,6 +178,9 @@ def sign_certification_telemetry_payload(
 def _resolve_ledger(request: Request) -> Any:
     """Return configured persistent ``L4CertificationLedgerStore`` or fail closed (503)."""
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        ENV_KEYRING_PATH,
+        KeyringColocationError,
+        L4CertificationError,
         L4CertificationLedgerStore,
     )
 
@@ -197,12 +200,35 @@ def _resolve_ledger(request: Request) -> Any:
             detail="l4_certification_ledger_unconfigured",
         )
 
-    cache_key = str(db_path)
+    override_kr = getattr(request.app.state, "l4_certification_keyring_path", None)
+    env_kr = os.environ.get(ENV_KEYRING_PATH, "").strip()
+    resolved_kr: Path | None = None
+    if override_kr is not None and str(override_kr).strip():
+        resolved_kr = Path(str(override_kr))
+    elif env_kr:
+        resolved_kr = Path(env_kr)
+
+    cache_key = f"{db_path}::{resolved_kr}"
     with _LEDGER_CACHE_LOCK:
         cached = _LEDGER_CACHE.get(cache_key)
         if cached is not None and not getattr(cached, "closed", False):
             return cached
-        store = L4CertificationLedgerStore(db_path)
+        try:
+            store = L4CertificationLedgerStore(db_path, keyring_path=resolved_kr)
+        except KeyringColocationError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "L4_KEYRING_COLOCATED_WITH_LEDGER",
+                    "keyring_colocated": True,
+                    "message": str(exc),
+                },
+            ) from exc
+        except (L4CertificationError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"l4_certification_ledger_unavailable:{exc}",
+            ) from exc
         _LEDGER_CACHE[cache_key] = store
         return store
 
@@ -624,6 +650,33 @@ async def certify_operation(
         _raise_http_for_cert_error(exc)
 
 
+@router.get("/readiness", dependencies=[Depends(require_studio_caller)])
+async def l4_certification_readiness(request: Request) -> dict[str, object]:
+    """Return L4 certification ledger & keyring readiness status (F1c)."""
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        L4CertificationError,
+    )
+
+    enforce_project_allowlist(request)
+    store = await asyncio.to_thread(_resolve_ledger, request)
+
+    def _probe() -> dict[str, object]:
+        chain_ok, chain_errors = store.verify_hash_chain()
+        if not chain_ok:
+            raise L4CertificationError("; ".join(chain_errors))
+        return {
+            "active_key_id": store.key_id,
+            "hash_chain_verified": chain_ok,
+            "keyring_colocated": bool(getattr(store, "keyring_colocated", False)),
+            "ready": True,
+        }
+
+    try:
+        return await asyncio.to_thread(_probe)
+    except L4CertificationError as exc:
+        raise HTTPException(status_code=503, detail=f"ledger_integrity_error:{exc}") from exc
+
+
 @router.get("/surface-contracts", dependencies=[Depends(require_studio_caller)])
 async def list_surface_contracts(request: Request) -> dict[str, object]:
     """List ``UniversalSurfaceContractRegistry`` bindings reconstructed from ledger."""
@@ -644,6 +697,7 @@ async def list_surface_contracts(request: Request) -> dict[str, object]:
             "catalog_only_count": len(registry.catalog_only_ids),
             "maturity_tier_summary": summary,
             "certified_l4_operations": list(certified_ops),
+            "keyring_colocated": bool(getattr(store, "keyring_colocated", False)),
             "contracts": [c.to_dict() for c in registry.contracts.values()],
         }
 
@@ -659,6 +713,10 @@ async def get_certification_bundle(
     request: Request,
 ) -> dict[str, object]:
     """Retrieve a persisted certification bundle and verify its keyring & hash chain."""
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        L4CertificationError,
+    )
+
     enforce_project_allowlist(request)
     store = await asyncio.to_thread(_resolve_ledger, request)
 
@@ -675,7 +733,10 @@ async def get_certification_bundle(
             "hash_chain_errors": list(chain_errors),
         }
 
-    found = await asyncio.to_thread(_fetch)
+    try:
+        found = await asyncio.to_thread(_fetch)
+    except L4CertificationError as exc:
+        raise HTTPException(status_code=409, detail=f"ledger_integrity_error:{exc}") from exc
     if found is None:
         raise HTTPException(status_code=404, detail="bundle_not_found")
     return found

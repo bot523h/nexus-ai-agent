@@ -421,22 +421,27 @@ def test_orchestrator_and_api_full_branch_closure(
     # 1. Orchestrator keyring / env / validation branches
     with pytest.raises(ValueError, match="filesystem WAL path"):
         L4CertificationLedgerStore(":memory:")
+    hi_a = bytes(range(0x10, 0x30))
+    hi_b = bytes(range(0x30, 0x50))
+    hi_e = bytes(range(0x50, 0x70))
+    hi_h = bytes(range(0x70, 0x90))
+    hi_s = bytes(range(0x90, 0xB0))
     with pytest.raises(ValueError, match="not both"):
         L4CertificationLedgerStore(
             tmp_path / "both.db",
-            key_ring=StaticKeyRing({"k": b"A" * 32}, active_key_id="k"),
-            hmac_secret=b"B" * 32,
+            key_ring=StaticKeyRing({"k": hi_a}, active_key_id="k"),
+            hmac_secret=hi_b,
         )
     with pytest.raises(ValueError, match="32 bytes"):
         L4CertificationLedgerStore(
             tmp_path / "bad_ed_with_ring.db",
-            key_ring=StaticKeyRing({"k": b"A" * 32}, active_key_id="k"),
+            key_ring=StaticKeyRing({"k": hi_a}, active_key_id="k"),
             ed25519_seed=b"short",
         )
     with L4CertificationLedgerStore(
         tmp_path / "good_ed_with_ring.db",
-        key_ring=StaticKeyRing({"k": b"A" * 32}, active_key_id="k"),
-        ed25519_seed=b"E" * 32,
+        key_ring=StaticKeyRing({"k": hi_a}, active_key_id="k"),
+        ed25519_seed=hi_e,
     ) as sr:
         assert sr.key_id == "k"
         assert len(sr.ed25519_public_key_hex) == 64
@@ -445,25 +450,25 @@ def test_orchestrator_and_api_full_branch_closure(
         L4CertificationLedgerStore(tmp_path / "short_hmac.db", hmac_secret=b"short")
     with L4CertificationLedgerStore(
         tmp_path / "explicit_both.db",
-        hmac_secret=b"H" * 32,
-        ed25519_seed=b"S" * 32,
+        hmac_secret=hi_h,
+        ed25519_seed=hi_s,
         key_id="explicit-v1",
     ) as sb:
         assert sb.key_id == "explicit-v1"
     with L4CertificationLedgerStore(
         tmp_path / "explicit_hmac_only.db",
-        hmac_secret=b"H" * 32,
+        hmac_secret=hi_h,
     ) as sh:
         assert len(sh.ed25519_public_key_hex) == 64
 
     # Env hex key parsing & validation
-    monkeypatch.setenv(ENV_HMAC_KEY_HEX, "aa" * 32)
+    monkeypatch.setenv(ENV_HMAC_KEY_HEX, hi_a.hex())
     monkeypatch.delenv(ENV_ED25519_SEED_HEX, raising=False)
     with pytest.raises(ValueError, match="together"):
         L4CertificationLedgerStore(tmp_path / "one_env.db")
 
     monkeypatch.setenv(ENV_HMAC_KEY_HEX, "not-hex")
-    monkeypatch.setenv(ENV_ED25519_SEED_HEX, "bb" * 32)
+    monkeypatch.setenv(ENV_ED25519_SEED_HEX, hi_b.hex())
     with pytest.raises(ValueError, match="hexadecimal"):
         L4CertificationLedgerStore(tmp_path / "bad_hex_env.db")
 
@@ -471,8 +476,8 @@ def test_orchestrator_and_api_full_branch_closure(
     with pytest.raises(ValueError, match="32 bytes"):
         L4CertificationLedgerStore(tmp_path / "short_hex_env.db")
 
-    monkeypatch.setenv(ENV_HMAC_KEY_HEX, "aa" * 32)
-    monkeypatch.setenv(ENV_ED25519_SEED_HEX, "bb" * 32)
+    monkeypatch.setenv(ENV_HMAC_KEY_HEX, hi_a.hex())
+    monkeypatch.setenv(ENV_ED25519_SEED_HEX, hi_b.hex())
     with L4CertificationLedgerStore(tmp_path / "valid_env.db", key_id="env-k1") as se:
         assert se.key_id == "env-k1"
         se.rotate_signing_key(new_key_id="env-k2")
@@ -487,11 +492,11 @@ def test_orchestrator_and_api_full_branch_closure(
     db_main = tmp_path / "closure_main.db"
     with L4CertificationLedgerStore(db_main) as store:
         with pytest.raises(ValueError, match="together"):
-            store.rotate_signing_key(new_hmac_secret=b"H" * 32)
+            store.rotate_signing_key(new_hmac_secret=hi_h)
         with pytest.raises(ValueError, match="16 bytes"):
-            store.rotate_signing_key(new_hmac_secret=b"short", new_ed25519_seed=b"S" * 32)
+            store.rotate_signing_key(new_hmac_secret=b"short", new_ed25519_seed=hi_s)
         with pytest.raises(ValueError, match="32 bytes"):
-            store.rotate_signing_key(new_hmac_secret=b"H" * 32, new_ed25519_seed=b"short")
+            store.rotate_signing_key(new_hmac_secret=hi_h, new_ed25519_seed=b"short")
         dup_kid = store.key_id
         with pytest.raises(InvalidCertificationRequestError, match="already exists"):
             store.rotate_signing_key(new_key_id=dup_kid)
@@ -825,21 +830,21 @@ def test_orchestrator_and_api_full_branch_closure(
     with pytest.raises(RuntimeError, match="production mode"):
         L4CertificationLedgerStore(
             tmp_path / "ring_prod.db",
-            key_ring=StaticKeyRing({"k": b"A" * 32}, active_key_id="k"),
+            key_ring=StaticKeyRing({"k": hi_a}, active_key_id="k"),
             require_configured_keys=True,
         )
     with pytest.raises(RuntimeError, match="production mode"):
         L4CertificationLedgerStore(
             tmp_path / "hmac_prod.db",
-            hmac_secret=b"H" * 32,
+            hmac_secret=hi_h,
             require_configured_keys=True,
         )
     # Reopen explicit_both.db while explicit-v1 is ACTIVE, rotate to v2, revoke v2 -> only
     # RETIRING v1 left
     with L4CertificationLedgerStore(
         tmp_path / "explicit_both.db",
-        hmac_secret=b"H" * 32,
-        ed25519_seed=b"S" * 32,
+        hmac_secret=hi_h,
+        ed25519_seed=hi_s,
         key_id="explicit-v1",
     ) as sb_reopen:
         assert sb_reopen.key_id == "explicit-v1"
@@ -848,8 +853,8 @@ def test_orchestrator_and_api_full_branch_closure(
     with pytest.raises(L4CertificationError, match="No ACTIVE"):
         L4CertificationLedgerStore(
             tmp_path / "explicit_both.db",
-            hmac_secret=b"H" * 32,
-            ed25519_seed=b"S" * 32,
+            hmac_secret=hi_h,
+            ed25519_seed=hi_s,
             key_id="explicit-v1",
         )
 
