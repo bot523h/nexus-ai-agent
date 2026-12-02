@@ -94,6 +94,11 @@ dev = [
   "mypy>=1.10",
   "pypdf>=6.21.4",  # keep the pdf-extraction test path real, not mocked
   "imageio-ffmpeg>=0.5",  # bundles a static FFmpeg: the render test runs a real encode
+  # The Stage 5 coverage floor in `.github/workflows/ci.yml` is a real gate, so
+  # the reporter that enforces it is a declared dev dependency rather than an
+  # invisible `pip install` inside the step: a floor nobody declared is a
+  # floor that silently disappears the day the runner image changes.
+  "pytest-cov>=5.0",
   "deptry>=0.20",  # declared-vs-imported dependency gate (`make deps`, CI lint job)
   "pip-audit>=2.7",  # known-vulnerability gate (`make audit`, CI dependency-audit job)
   # `scripts/dependency_audit.py` parses pyproject.toml to prove a declared floor
@@ -131,6 +136,9 @@ quote-style = "double"
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/task255_mutation_probes.py" = ["E501"]
+# Mutation anchors are verbatim source text: wrapping them would break the
+# exactly-once contract the campaign enforces, so long anchors are allowed.
+"scripts/run_stage5_workbench_memory_mutations.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

@@ -7,7 +7,7 @@ nine-stage pipeline for every operation of the universe (catalogue ∪ runtime).
 Statuses: `MISSING` / `PARTIAL` (design-only or wired-unproven) / `PRESENT`
 (static fact) / `PROVEN` (backed by executable evidence).
 
-Universe: **114** operations — catalogue 70, runtime 91, overlap 47, missing 23, runtime-only 44, surface-reachable 12.
+Universe: **114** operations — catalogue 70, runtime 94, overlap 50, missing 20, runtime-only 44, surface-reachable 12.
 
 | operation | id | flag | product | contract | registry | capability | | surface | command | execution | artifact | proof | L | UX modes | pack | | locality | registrar |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -43,10 +43,10 @@ Universe: **114** operations — catalogue 70, runtime 91, overlap 47, missing 2
 | color.adjust_exposure | T62 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | color.apply_lut | T65 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | color.auto_balance | T61 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
-| color.deband_denoise | T67 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | PROVEN | PROVEN | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
-| color.hdr_tonemap | T66 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | PROVEN | PROVEN | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
+| color.deband_denoise | T67 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | PROVEN | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
+| color.hdr_tonemap | T66 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | PROVEN | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | color.match_shot | T64 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
-| color.white_balance | T63 | REGISTERED | PRESENT | PARTIAL | MISSING | MISSING | MISSING | MISSING | MISSING | PROVEN | PROVEN | L0 | all three | LOCAL PACK NEEDED | LOCAL_ONLY | NOT_AVAILABLE |
+| color.white_balance | T63 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | PROVEN | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | delivery.export_otio | T70 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | delivery.make_proxy_480p | T68 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | delivery.render_master_4k | T69 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | manual | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |

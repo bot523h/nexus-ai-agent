@@ -326,10 +326,26 @@ def test_scientific_and_catalog_modules_are_reachable_from_the_api_app() -> None
             orphans[package] = missing
         delta[package] = len(members & reachable) - len(members & before)
     assert not orphans, f"unreachable scientific/catalog modules: {orphans}"
-    # The Wave 7 surface is what closed the gap: it must add at least one
-    # previously-unreachable module per scientific package it claims to wire.
-    assert delta["creative.atlas"] >= 9, delta
-    assert delta["creative.audio_engine"] >= 10, delta
+    # The Wave 7 surface must remain a *contributor* to that closure: it adds at
+    # least one previously-unreachable module per scientific package it claims
+    # to wire.  Measured on the merged tree this is 8 (atlas) and 8
+    # (audio_engine); it was 9 and 10 when Wave 7 stood alone, before main's
+    # Stage 5 ``creative/studio_workbench/scientific_engine_bridge.py`` also
+    # reached one atlas and two audio_engine kernels.  Total reachability is
+    # unchanged (35/35 and 22/22, asserted above), so the invariant binds the
+    # contribution, not a number that other wiring can legitimately share.
+    assert delta["creative.atlas"] >= 1, delta
+    assert delta["creative.audio_engine"] >= 1, delta
+    # Direct evidence, independent of whatever else main wires: the router's
+    # own static import closure carries the four Wave 7 runtime modules.
+    from_router = _reachable(graph, (router_module,))
+    for module in (
+        "nexus_ai_agent.creative.catalog_runtime_closure.omega_atlas_unified_dispatcher",
+        "nexus_ai_agent.creative.catalog_runtime_closure.portrait_pipeline_executor",
+        "nexus_ai_agent.creative.catalog_runtime_closure.scene_pipeline_executor",
+        "nexus_ai_agent.creative.catalog_runtime_closure.pwa_offline_range_conformance",
+    ):
+        assert module in from_router, module
 
 
 # --------------------------------------------------------------------------- #

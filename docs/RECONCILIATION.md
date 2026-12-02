@@ -1,3 +1,15 @@
+> **Dated record — not the live view.** This page is the 2026-09-24 audit snapshot
+> (runtime registry 57 at commit `035a896`). The **live** reconciliation is the
+> generated [`RECONCILIATION.md`](../RECONCILIATION.md) at the repository root,
+> produced by `python -m nexus_ai_agent.nagar --docs` and checked by
+> `python -m nexus_ai_agent.nagar --check`; the per-operation truth is
+> [`OPERATION_TRUTH.json`](../OPERATION_TRUTH.json). Numbers below are historical.
+>
+> **Amendment 2026-11-30:** `color.white_balance`, `color.hdr_tonemap` and
+> `color.deband_denoise` are no longer gaps — they are registered on the
+> `nexus.color.delivery` pack (runtime registry 94, overlap 50, missing 20). The
+> §3 table keeps them because it records the state of that date.
+
 # RECONCILIATION: Product Catalog (70) ↔ Runtime Registry (57)
 
 **Mission:** Agent B — Operation Truth & Wave Planning Mission  

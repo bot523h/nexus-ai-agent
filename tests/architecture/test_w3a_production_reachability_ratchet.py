@@ -34,14 +34,18 @@ PRODUCTION_ROOTS = (
 ORPHAN_CEILING: dict[str, frozenset[str]] = {
     # Wave 7 (production-DR router): every ``creative/audio_engine`` kernel is
     # statically reachable from ``api/app.py`` through the OMEGA+ATLAS unified
-    # dispatcher, so the reviewed orphan inventory for this package is empty.
+    # dispatcher (and, since Stage 5, also through
+    # ``creative/studio_workbench/scientific_engine_bridge.py``), so the reviewed
+    # orphan inventory for this package is empty. The ceiling is monotonic: the
+    # earlier explicit-orphan allowance from PR #353 can only shrink, never grow.
     "creative/audio_engine": frozenset(),
     "creative/storyboard_compiler": frozenset(),
     "creative/hyper_compiler": frozenset(),
     "storage/personal_cloud_vault": frozenset(),
+    # ``nexus_ai_agent.selfhood`` itself is reachable: ``agent/self_vitals.py``
+    # imports its submodules, which executes the package ``__init__``.
     "selfhood": frozenset(
         {
-            "nexus_ai_agent.selfhood",
             "nexus_ai_agent.selfhood.amend",
             "nexus_ai_agent.selfhood.witness",
         }
@@ -149,8 +153,17 @@ def _import_graph() -> tuple[dict[str, ast.Module], dict[str, set[str]]]:
                 resolved = candidate
                 while resolved and resolved not in known:
                     resolved = resolved.rpartition(".")[0]
-                if resolved:
-                    graph[name].add(resolved)
+                if not resolved:
+                    continue
+                graph[name].add(resolved)
+                # Importing ``pkg.sub`` executes ``pkg/__init__.py`` first, so a
+                # package is reachable whenever any of its submodules is. Without
+                # this, a package's public surface is invisible to the census and
+                # a re-export there can never satisfy a reachability requirement.
+                package = resolved.rpartition(".")[0]
+                while package and package in known:
+                    graph[name].add(package)
+                    package = package.rpartition(".")[0]
     return modules_by_path, graph
 
 
@@ -202,6 +215,10 @@ def test_critical_render_verification_and_approval_modules_are_production_reacha
         "nexus_ai_agent.creative.artifact_passport",
         "nexus_ai_agent.creative.artifact_download",
         "nexus_ai_agent.nagar.ibpc.approval",
+        # Bounded causal analysis over the canonical CausalGraph: reachable only
+        # through the `nexus_ai_agent.memory` package surface, so a dropped
+        # re-export must fail here rather than silently orphan the module again.
+        "nexus_ai_agent.memory.causal_graph",
     }
     assert required <= set(modules)
     assert required <= reachable, (

@@ -82,6 +82,47 @@ class AutoBalanceInput(BaseModel):
     output_asset_id: str | None = None
 
 
+class WhiteBalanceInput(BaseModel):
+    """Input payload for ``color.white_balance`` (Level B).
+
+    The bounds mirror the executor's own ``_number`` guards in
+    :mod:`nexus_ai_agent.creative.packs.color_now_wave`, so a payload the
+    contract accepts is never refused by the measurement it contracts.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    clip_asset_id: str = Field(min_length=1)
+    source_cct_kelvin: float = Field(ge=1800.0, le=25000.0)
+    target_cct_kelvin: float = Field(default=6504.0, ge=1800.0, le=25000.0)
+    tint_offset: float = Field(default=0.0, ge=-1.0, le=1.0)
+    output_asset_id: str | None = None
+
+
+class HdrTonemapInput(BaseModel):
+    """Input payload for ``color.hdr_tonemap`` (Level B)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    clip_asset_id: str = Field(min_length=1)
+    source_peak_nits: float = Field(default=1000.0, ge=100.0, le=10000.0)
+    target_sdr_nits: float = Field(default=100.0, ge=80.0, le=300.0)
+    knee_strength: float = Field(default=1.0, ge=0.1, le=5.0)
+    output_asset_id: str | None = None
+
+
+class DebandDenoiseInput(BaseModel):
+    """Input payload for ``color.deband_denoise`` (Level B)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    clip_asset_id: str = Field(min_length=1)
+    spatial_sigma: float = Field(default=1.5, gt=0.1, le=10.0)
+    range_sigma: float = Field(default=0.06, gt=0.005, le=0.5)
+    dither_strength: float = Field(default=1.0, ge=0.0, le=2.0)
+    output_asset_id: str | None = None
+
+
 class MakeProxyInput(BaseModel):
     """Input payload for ``delivery.make_proxy_480p`` (Level A)."""
 

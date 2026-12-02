@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "e7ef961222c609419d89f29429ff977d8900d308",
-    "generated_at": "2026-11-30T16:43:44Z",
+    "source_revision": "4275621c544910ae75d7cc2aa0ed4587c8a3cc35",
+    "generated_at": "2026-12-02T05:25:44Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -64,15 +64,14 @@
   "l4_unavailable_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
   "reconciliation": {
     "catalog_count": 70,
-    "runtime_count": 91,
-    "overlap_count": 47,
-    "missing_count": 23,
+    "runtime_count": 94,
+    "overlap_count": 50,
+    "missing_count": 20,
     "runtime_only_count": 44,
     "universe_count": 114,
     "surface_count": 12,
     "suite_executed_count": 85,
     "missing_by_category": {
-      "color": 3,
       "portrait": 10,
       "scene": 10
     },
@@ -88,9 +87,6 @@
       "timeline": 1
     },
     "missing": [
-      "color.deband_denoise",
-      "color.hdr_tonemap",
-      "color.white_balance",
       "portrait.background_blur",
       "portrait.correct_gaze",
       "portrait.detect_landmarks",
@@ -160,8 +156,8 @@
     ]
   },
   "declaration_parity": {
-    "declared_count": 91,
-    "registered_count": 91,
+    "declared_count": 94,
+    "registered_count": 94,
     "declared_not_registered": [],
     "registered_not_declared": []
   },
@@ -493,13 +489,16 @@
           "dispatch"
         ],
         "files": [
+          "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py",
           "tests/unit/creative_ir_testkit.py",
           "tests/unit/test_creative_ir.py",
           "tests/unit/test_creative_ir_determinism.py",
           "tests/unit/test_creative_render_jobs.py",
           "tests/unit/test_delivery_pack.py",
           "tests/unit/test_delivery_signing.py",
-          "tests/unit/test_studio_integration_contracts.py"
+          "tests/unit/test_studio_integration_contracts.py",
+          "tests/verification/l4_canary_and_replay/test_l4_certification_orchestrator.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ]
       },
       "color.apply_lut": {
@@ -580,6 +579,7 @@
         ],
         "files": [
           "tests/architecture/test_nagar_studio_isolation.py",
+          "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py",
           "tests/integration/test_w4_ingress_e2e.py",
           "tests/unit/test_cognition_e2e_pipeline.py",
           "tests/unit/test_cognition_gateway.py",
@@ -593,7 +593,9 @@
           "tests/unit/test_studio_discovery.py",
           "tests/unit/test_studio_integration_contracts.py",
           "tests/unit/test_studio_preview_master_boundary.py",
-          "tests/unit/test_w4_cp4_coverage.py"
+          "tests/unit/test_w4_cp4_coverage.py",
+          "tests/verification/l4_canary_and_replay/test_l4_certification_orchestrator.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ]
       },
       "motion.add_glow": {
@@ -1047,6 +1049,7 @@
         ],
         "files": [
           "tests/architecture/test_nagar_studio_isolation.py",
+          "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py",
           "tests/unit/test_command_capability_contract.py",
           "tests/unit/test_creative_spine.py",
           "tests/unit/test_nagar_wave1_green_cockpit.py",
@@ -1054,7 +1057,8 @@
           "tests/unit/test_studio_discovery.py",
           "tests/unit/test_studio_integration_contracts.py",
           "tests/unit/test_studio_preview_master_boundary.py",
-          "tests/unit/test_undo_contract_mutations.py"
+          "tests/unit/test_undo_contract_mutations.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ]
       },
       "timeline.retime_to_music": {
@@ -1553,78 +1557,6 @@
     }
   ],
   "missing_set": [
-    {
-      "operation_id": "color.deband_denoise",
-      "category": "color",
-      "pack_id": "nexus.color.delivery",
-      "capability": "nexus.color.delivery",
-      "t_id": "T67",
-      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
-      "dependency": "operation_registration",
-      "engine_evidence": "temporal filter",
-      "io_evidence": "`ClipRef + quality_profile` → `DerivedAsset`",
-      "execution_lane": "pure reducer / typed domain handler",
-      "test_requirement": "tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py",
-      "pack_requirement": "nexus.color.delivery",
-      "pack_ships_today": true,
-      "locality": "LOCAL_ONLY",
-      "security": "permission level B per catalogue",
-      "permission_level": "B",
-      "complexity": "reducer or filtergraph-level (no model)",
-      "depends_on": [],
-      "needed_by": [],
-      "in_degree": 0,
-      "out_degree": 0,
-      "wave": "NOW"
-    },
-    {
-      "operation_id": "color.hdr_tonemap",
-      "category": "color",
-      "pack_id": "nexus.color.delivery",
-      "capability": "nexus.color.delivery",
-      "t_id": "T66",
-      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
-      "dependency": "operation_registration",
-      "engine_evidence": "native/GPU",
-      "io_evidence": "`ClipRef + HDRProfile + target_space` → `ColorLayerRef`",
-      "execution_lane": "master (FFmpeg/native)",
-      "test_requirement": "tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py",
-      "pack_requirement": "nexus.color.delivery",
-      "pack_ships_today": true,
-      "locality": "LOCAL_ONLY",
-      "security": "permission level B per catalogue",
-      "permission_level": "B",
-      "complexity": "reducer or filtergraph-level (no model)",
-      "depends_on": [],
-      "needed_by": [],
-      "in_degree": 0,
-      "out_degree": 0,
-      "wave": "NOW"
-    },
-    {
-      "operation_id": "color.white_balance",
-      "category": "color",
-      "pack_id": "nexus.color.delivery",
-      "capability": "nexus.color.delivery",
-      "t_id": "T63",
-      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
-      "dependency": "operation_registration",
-      "engine_evidence": "shader",
-      "io_evidence": "`ClipRef + TempTintCurve` → `ColorLayerRef`",
-      "execution_lane": "pure reducer / typed domain handler",
-      "test_requirement": "tests/unit/test_color_pack.py + tests/architecture/test_color_pack_boundary.py",
-      "pack_requirement": "nexus.color.delivery",
-      "pack_ships_today": true,
-      "locality": "LOCAL_ONLY",
-      "security": "permission level B per catalogue",
-      "permission_level": "B",
-      "complexity": "reducer or filtergraph-level (no model)",
-      "depends_on": [],
-      "needed_by": [],
-      "in_degree": 0,
-      "out_degree": 0,
-      "wave": "NOW"
-    },
     {
       "operation_id": "portrait.background_blur",
       "category": "portrait",
@@ -3789,13 +3721,16 @@
           "dispatch"
         ],
         "suite_reference_files": [
+          "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py",
           "tests/unit/creative_ir_testkit.py",
           "tests/unit/test_creative_ir.py",
           "tests/unit/test_creative_ir_determinism.py",
           "tests/unit/test_creative_render_jobs.py",
           "tests/unit/test_delivery_pack.py",
           "tests/unit/test_delivery_signing.py",
-          "tests/unit/test_studio_integration_contracts.py"
+          "tests/unit/test_studio_integration_contracts.py",
+          "tests/verification/l4_canary_and_replay/test_l4_certification_orchestrator.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ],
         "recorded_execution_proof": true,
         "recorded_artifact_proof": true,
@@ -3953,9 +3888,9 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PARTIAL",
-        "registry": "MISSING",
-        "capability": "MISSING",
+        "contract": "PRESENT",
+        "registry": "PRESENT",
+        "capability": "PRESENT",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
@@ -3963,15 +3898,17 @@
         "proof": "PROVEN"
       },
       "maturity": {
-        "level": 0,
-        "token": "L0",
-        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
+        "level": 1,
+        "token": "L1",
+        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
       },
       "evidence": {
         "suite_execution_kinds": [],
         "suite_reference_files": [
+          "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
           "tests/unit/nagar/test_l4_golden_certification.py",
-          "tests/unit/nagar/test_l4_proof_engine.py"
+          "tests/unit/nagar/test_l4_proof_engine.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ],
         "recorded_execution_proof": true,
         "recorded_artifact_proof": true,
@@ -3993,15 +3930,18 @@
         "artifact_kind": "materialized_file",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
+        "input_model": "nexus_ai_agent.creative.packs.delivery.models.DebandDenoiseInput",
+        "handler": "_deband_denoise",
+        "permission_level": "B"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:474",
-        "registered_in": null,
+        "registered_in": "build_runtime_registry()",
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "NOT_AVAILABLE"
+      "registrar_pack": "nexus.color.delivery"
     },
     {
       "operation_id": "color.hdr_tonemap",
@@ -4016,9 +3956,9 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PARTIAL",
-        "registry": "MISSING",
-        "capability": "MISSING",
+        "contract": "PRESENT",
+        "registry": "PRESENT",
+        "capability": "PRESENT",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
@@ -4026,14 +3966,16 @@
         "proof": "PROVEN"
       },
       "maturity": {
-        "level": 0,
-        "token": "L0",
-        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
+        "level": 1,
+        "token": "L1",
+        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
       },
       "evidence": {
         "suite_execution_kinds": [],
         "suite_reference_files": [
-          "tests/unit/nagar/test_l4_golden_certification.py"
+          "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
+          "tests/unit/nagar/test_l4_golden_certification.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ],
         "recorded_execution_proof": true,
         "recorded_artifact_proof": true,
@@ -4055,15 +3997,18 @@
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
+        "input_model": "nexus_ai_agent.creative.packs.delivery.models.HdrTonemapInput",
+        "handler": "_hdr_tonemap",
+        "permission_level": "B"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:473",
-        "registered_in": null,
+        "registered_in": "build_runtime_registry()",
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "NOT_AVAILABLE"
+      "registrar_pack": "nexus.color.delivery"
     },
     {
       "operation_id": "color.match_shot",
@@ -4133,9 +4078,9 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PARTIAL",
-        "registry": "MISSING",
-        "capability": "MISSING",
+        "contract": "PRESENT",
+        "registry": "PRESENT",
+        "capability": "PRESENT",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
@@ -4143,14 +4088,18 @@
         "proof": "PROVEN"
       },
       "maturity": {
-        "level": 0,
-        "token": "L0",
-        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
+        "level": 1,
+        "token": "L1",
+        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
       },
       "evidence": {
         "suite_execution_kinds": [],
         "suite_reference_files": [
-          "tests/unit/nagar/test_l4_golden_certification.py"
+          "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
+          "tests/unit/nagar/test_l4_golden_certification.py",
+          "tests/verification/l4_canary_and_replay/test_deterministic_replay_oracle.py",
+          "tests/verification/l4_canary_and_replay/test_l4_certification_orchestrator.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ],
         "recorded_execution_proof": true,
         "recorded_artifact_proof": true,
@@ -4172,15 +4121,18 @@
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
+        "input_model": "nexus_ai_agent.creative.packs.delivery.models.WhiteBalanceInput",
+        "handler": "_white_balance",
+        "permission_level": "B"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:470",
-        "registered_in": null,
+        "registered_in": "build_runtime_registry()",
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "NOT_AVAILABLE"
+      "registrar_pack": "nexus.color.delivery"
     },
     {
       "operation_id": "delivery.export_otio",
@@ -4470,6 +4422,7 @@
         ],
         "suite_reference_files": [
           "tests/architecture/test_nagar_studio_isolation.py",
+          "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py",
           "tests/integration/test_w4_ingress_e2e.py",
           "tests/unit/test_cognition_e2e_pipeline.py",
           "tests/unit/test_cognition_gateway.py",
@@ -4483,7 +4436,9 @@
           "tests/unit/test_studio_discovery.py",
           "tests/unit/test_studio_integration_contracts.py",
           "tests/unit/test_studio_preview_master_boundary.py",
-          "tests/unit/test_w4_cp4_coverage.py"
+          "tests/unit/test_w4_cp4_coverage.py",
+          "tests/verification/l4_canary_and_replay/test_l4_certification_orchestrator.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
@@ -8058,6 +8013,7 @@
         ],
         "suite_reference_files": [
           "tests/architecture/test_nagar_studio_isolation.py",
+          "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py",
           "tests/unit/test_command_capability_contract.py",
           "tests/unit/test_creative_spine.py",
           "tests/unit/test_nagar_wave1_green_cockpit.py",
@@ -8065,7 +8021,8 @@
           "tests/unit/test_studio_discovery.py",
           "tests/unit/test_studio_integration_contracts.py",
           "tests/unit/test_studio_preview_master_boundary.py",
-          "tests/unit/test_undo_contract_mutations.py"
+          "tests/unit/test_undo_contract_mutations.py",
+          "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py"
         ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,

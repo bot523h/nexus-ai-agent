@@ -19,6 +19,11 @@ import uuid
 from fractions import Fraction
 from typing import Any
 
+from nexus_ai_agent.creative.packs.color_now_wave import (
+    OPERATION_DEBAND_DENOISE,
+    OPERATION_HDR_TONEMAP,
+    OPERATION_WHITE_BALANCE,
+)
 from nexus_ai_agent.creative.packs.delivery.models import (
     DELIVERY_PACKAGE_ID,
     DOMAIN_COLOR,
@@ -33,7 +38,9 @@ from nexus_ai_agent.creative.packs.delivery.models import (
     AdjustExposureInput,
     ApplyLutInput,
     AutoBalanceInput,
+    DebandDenoiseInput,
     ExportOtioInput,
+    HdrTonemapInput,
     MakeProxyInput,
     MatchShotInput,
     OtioClip,
@@ -41,6 +48,7 @@ from nexus_ai_agent.creative.packs.delivery.models import (
     RationalTime,
     RenderMaster4KInput,
     TimeRange,
+    WhiteBalanceInput,
 )
 from nexus_ai_agent.creative.studio.capabilities import (
     CapabilityRegistry,
@@ -59,12 +67,6 @@ from nexus_ai_agent.creative.temporal import (
     FrameRateResolver,
     RoundingPolicy,
 )
-
-
-def _gcd(a: int, b: int) -> int:
-    while b:
-        a, b = b, a % b
-    return abs(a)
 
 
 def _asset_index(project: Project) -> dict[str, AssetRecord]:
@@ -207,6 +209,130 @@ def _auto_balance(project: Project, context: OperationContext) -> OperationOutco
             "source_asset_id": clip_rec.asset_id,
             "content_sha256": graded_record.content_sha256,
         },
+    )
+
+
+#: Media kinds the NOW-wave colour operations accept. They measure and rewrite
+#: frame pixels, so a project-scoped audio or document asset is a typed refusal.
+_COLOR_WAVE_MEDIA_KINDS = frozenset({"image", "video"})
+
+
+def _color_wave_outcome(
+    project: Project,
+    context: OperationContext,
+    *,
+    operation_id: str,
+    clip_asset_id: str,
+    parameters: dict[str, Any],
+    processor: str,
+    output_asset_id: str | None,
+) -> OperationOutcome:
+    """Derive the ``DerivedAsset`` record for a NOW-wave colour operation.
+
+    The measurement itself runs in
+    :mod:`nexus_ai_agent.creative.packs.color_now_wave` over real PNG bytes (the
+    L4 certification drives it end to end); this handler owns the *contract*
+    half: it validates the reference scope, records every measured parameter in
+    the derived asset's provenance and derives a deterministic content digest, so
+    the same clip plus the same parameters always name the same derived asset.
+    """
+    known = _asset_index(project)
+    try:
+        clip_rec = known[clip_asset_id]
+    except KeyError:
+        raise CommandValidationError(
+            f"{operation_id} references unknown clip asset: {clip_asset_id!r}"
+        ) from None
+    if clip_rec.media_kind not in _COLOR_WAVE_MEDIA_KINDS:
+        raise CommandValidationError(
+            f"{operation_id} requires an image or video asset, got: {clip_rec.media_kind!r}"
+        )
+
+    ordered = {name: parameters[name] for name in sorted(parameters)}
+    output_id = output_asset_id or f"{clip_asset_id}_{operation_id.split('.', 1)[1]}"
+    digest_seed = ":".join(
+        [clip_rec.content_sha256, operation_id, *(f"{k}={v}" for k, v in ordered.items())]
+    )
+    derived_sha256 = hashlib.sha256(digest_seed.encode("utf-8")).hexdigest()
+
+    derived_record = AssetRecord(
+        asset_id=output_id,
+        media_kind=clip_rec.media_kind,
+        content_sha256=f"sha256:{derived_sha256}",
+        duration_us=clip_rec.duration_us,
+        parent_asset_ids=(clip_rec.asset_id,),
+        provenance={
+            "source_asset_id": clip_rec.asset_id,
+            "processor": processor,
+            **ordered,
+        },
+    )
+
+    new_project = project.model_copy(update={"assets": [*project.assets, derived_record]})
+    return OperationOutcome(
+        new_project,
+        context.history,
+        {
+            "asset_id": output_id,
+            "source_asset_id": clip_rec.asset_id,
+            "content_sha256": derived_record.content_sha256,
+            "processor": processor,
+            "parameters": ordered,
+        },
+    )
+
+
+def _white_balance(project: Project, context: OperationContext) -> OperationOutcome:
+    """Level B (REVERSIBLE) handler for color.white_balance."""
+    payload = WhiteBalanceInput.model_validate(context.input_data)
+    return _color_wave_outcome(
+        project,
+        context,
+        operation_id=OPERATION_WHITE_BALANCE,
+        clip_asset_id=payload.clip_asset_id,
+        parameters={
+            "source_cct_kelvin": payload.source_cct_kelvin,
+            "target_cct_kelvin": payload.target_cct_kelvin,
+            "tint_offset": payload.tint_offset,
+        },
+        processor="nagar.color.white_balance.v1",
+        output_asset_id=payload.output_asset_id,
+    )
+
+
+def _hdr_tonemap(project: Project, context: OperationContext) -> OperationOutcome:
+    """Level B (REVERSIBLE) handler for color.hdr_tonemap."""
+    payload = HdrTonemapInput.model_validate(context.input_data)
+    return _color_wave_outcome(
+        project,
+        context,
+        operation_id=OPERATION_HDR_TONEMAP,
+        clip_asset_id=payload.clip_asset_id,
+        parameters={
+            "source_peak_nits": payload.source_peak_nits,
+            "target_sdr_nits": payload.target_sdr_nits,
+            "knee_strength": payload.knee_strength,
+        },
+        processor="nagar.color.hdr_tonemap.v1",
+        output_asset_id=payload.output_asset_id,
+    )
+
+
+def _deband_denoise(project: Project, context: OperationContext) -> OperationOutcome:
+    """Level B (REVERSIBLE) handler for color.deband_denoise."""
+    payload = DebandDenoiseInput.model_validate(context.input_data)
+    return _color_wave_outcome(
+        project,
+        context,
+        operation_id=OPERATION_DEBAND_DENOISE,
+        clip_asset_id=payload.clip_asset_id,
+        parameters={
+            "spatial_sigma": payload.spatial_sigma,
+            "range_sigma": payload.range_sigma,
+            "dither_strength": payload.dither_strength,
+        },
+        processor="nagar.color.deband_denoise.v1",
+        output_asset_id=payload.output_asset_id,
     )
 
 
@@ -530,6 +656,52 @@ def register_delivery_operations(registry: CapabilityRegistry) -> None:
             permission_level=PermissionLevel.REVERSIBLE,
             input_model=AutoBalanceInput,
             handler=_auto_balance,
+            required_packs=(DELIVERY_PACKAGE_ID,),
+            deterministic=True,
+        ),
+    )
+
+    # NOW-wave colour operations: the catalogue's three ``color.*`` L0 rows that
+    # ``creative/packs/color_now_wave.py`` implements over real PNG bytes. They
+    # are registered here because the catalogue assigns them to this pack; the
+    # handler owns the typed contract, the pixel measurement runs in the wave.
+    registry.register_operation(
+        DOMAIN_COLOR,
+        "white_balance",
+        OperationSpec(
+            operation_id=OPERATION_WHITE_BALANCE,
+            description=(
+                "Bradford/von Kries chromatic adaptation between stated illuminants (Level B)."
+            ),
+            permission_level=PermissionLevel.REVERSIBLE,
+            input_model=WhiteBalanceInput,
+            handler=_white_balance,
+            required_packs=(DELIVERY_PACKAGE_ID,),
+            deterministic=True,
+        ),
+    )
+    registry.register_operation(
+        DOMAIN_COLOR,
+        "hdr_tonemap",
+        OperationSpec(
+            operation_id=OPERATION_HDR_TONEMAP,
+            description="Luminance-preserving BT.2390-style HDR-to-SDR roll-off (Level B).",
+            permission_level=PermissionLevel.REVERSIBLE,
+            input_model=HdrTonemapInput,
+            handler=_hdr_tonemap,
+            required_packs=(DELIVERY_PACKAGE_ID,),
+            deterministic=True,
+        ),
+    )
+    registry.register_operation(
+        DOMAIN_COLOR,
+        "deband_denoise",
+        OperationSpec(
+            operation_id=OPERATION_DEBAND_DENOISE,
+            description="Edge-preserving bilateral denoise plus deterministic dither (Level B).",
+            permission_level=PermissionLevel.REVERSIBLE,
+            input_model=DebandDenoiseInput,
+            handler=_deband_denoise,
             required_packs=(DELIVERY_PACKAGE_ID,),
             deterministic=True,
         ),
