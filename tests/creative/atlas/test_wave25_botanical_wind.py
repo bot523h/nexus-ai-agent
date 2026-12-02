@@ -104,11 +104,13 @@ def test_trapezoid_integral_matches_numpy_for_real_mode_shape_samples() -> None:
     x = np.linspace(0.0, 1.0, 128)
     y = stem.mode_shape(2, x) ** 2
     integral = b._trapezoid_integral(x, y)
-    if hasattr(np, "trapezoid"):
-        reference = float(np.trapezoid(y, x))
-        assert abs(integral - reference) / abs(reference) <= 1e-12
-    else:
-        assert np.isfinite(integral) and integral > 0.0
+    # NumPy 2.x exposes trapezoid; NumPy 1.26 exposes the legacy trapz name.
+    trapezoid = getattr(np, "trapezoid", None)
+    if trapezoid is None:
+        legacy_api = "trapz"
+        trapezoid = getattr(np, legacy_api)
+    reference = float(trapezoid(y, x))
+    assert abs(integral - reference) / abs(reference) <= 1e-12
 
 
 def test_gust_field_has_target_standard_deviation() -> None:
@@ -301,7 +303,7 @@ def test_refuse_bad_seed() -> None:
     with pytest.raises(b.BotanyError):
         b.davenport_gusts(seed=-1)
     with pytest.raises(b.BotanyError):
-        b.davenport_gusts(seed=True)  # type: ignore[arg-type]
+        b.davenport_gusts(seed=True)
 
 
 def test_refuse_bad_air_density() -> None:
@@ -337,7 +339,7 @@ def test_refuse_bad_integration_scheme() -> None:
     stem = _stem()
     g = b.davenport_gusts(n_samples=64, seed=0)
     with pytest.raises(b.BotanyError):
-        b.modal_wind_response(stem, g, integration="rk4")  # type: ignore[arg-type]
+        b.modal_wind_response(stem, g, integration="rk4")
 
 
 def test_refuse_negative_drag_in_response() -> None:

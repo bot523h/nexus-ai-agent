@@ -27,8 +27,9 @@ import hmac
 import ipaddress
 import socket
 import time
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import httpcore
@@ -45,14 +46,14 @@ from nexus_ai_agent.core.ssrf_guard import SafeAsyncTransport, SSRFBlockError, v
 
 
 @pytest.fixture()
-def _fresh_settings_cache():
+def _fresh_settings_cache() -> Iterator[None]:
     settings_module.get_settings.cache_clear()
     yield
     settings_module.get_settings.cache_clear()
 
 
 @pytest.fixture()
-def api_client(_fresh_settings_cache) -> TestClient:
+def api_client(_fresh_settings_cache: Iterator[None]) -> TestClient:
     from nexus_ai_agent.api.app import app
 
     return TestClient(app)
@@ -65,7 +66,7 @@ def temp_download_dir(
     """Point creative_temp_dir at a scratch dir so we can inspect litter."""
     import nexus_ai_agent.api.app as app_module
 
-    target = tmp_path / "creative-tmp"
+    target = Path(tmp_path / "creative-tmp")
     monkeypatch.setattr(
         app_module,
         "get_settings",
@@ -225,7 +226,7 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
             if oversize_mode == "terminal":
                 raise RuntimeError("upstream returned a terminal failure")
 
-        async def aiter_bytes(self):
+        async def aiter_bytes(self) -> AsyncIterator[bytes]:
             if oversize_mode in {"timeout", "cancelled"}:
                 await asyncio.sleep(10)
             if oversize_mode == "success":
@@ -246,7 +247,7 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
         def stream(self, method: str, url: str) -> FakeResponse:
             return FakeResponse()
 
-    monkeypatch.setattr(app_module.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
     if oversize_mode == "timeout":
         original_wait_for = asyncio.wait_for
 
@@ -254,7 +255,7 @@ async def test_download_rejects_over_limit_and_cleans_temp_file(
             assert timeout == 300.0
             return await original_wait_for(awaitable, timeout=0.01)
 
-        monkeypatch.setattr(app_module.asyncio, "wait_for", short_deadline)
+        monkeypatch.setattr(asyncio, "wait_for", short_deadline)
         with pytest.raises(asyncio.TimeoutError):
             await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
     elif oversize_mode == "cancelled":
@@ -336,7 +337,12 @@ class _ScriptedStream(httpcore.AsyncNetworkStream):
     async def aclose(self) -> None:
         return None
 
-    async def start_tls(self, server_hostname: str, ssl_context: Any, timeout: Any = None) -> Any:
+    async def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.AsyncNetworkStream:
         return self  # "TLS" already established in fake-land
 
     def get_extra_info(self, info: str) -> Any:
@@ -517,7 +523,7 @@ async def test_https_to_http_redirect_is_refused_not_followed(
     )
     backend = _ClosureScriptedBackend([hop1, hop2])
     transport = SafeAsyncTransport()
-    transport._pool._network_backend._inner = backend
+    cast(Any, transport)._pool._network_backend._inner = backend
     monkeypatch.setattr(socket, "getaddrinfo", _closure_getaddrinfo)
     try:
         async with httpx.AsyncClient(transport=transport, follow_redirects=True) as client:
@@ -526,7 +532,7 @@ async def test_https_to_http_redirect_is_refused_not_followed(
         assert "Only https" in str(excinfo.value)
         # hop 1 only — the http hop never even attempted a TCP connect
         assert backend.connects == ["93.184.216.34:443"]
-        assert hop2_payload not in (str(excinfo.value),)
+        assert hop2_payload.decode() not in str(excinfo.value)
     finally:
         await transport.aclose()
 
@@ -542,7 +548,7 @@ def test_transport_refuses_plain_http_at_request_time() -> None:
             raise AssertionError("no connection may be attempted for http scheme")
 
     transport = SafeAsyncTransport()
-    transport._pool._network_backend._inner = _Never()
+    cast(Any, transport)._pool._network_backend._inner = _Never()
 
     async def _run() -> None:
         try:
