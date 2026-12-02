@@ -44,6 +44,59 @@ SCIENTIFIC_PACKAGES = (
     "creative.catalog_runtime_closure",
     "execution.multihost_fencing_and_dr",
 )
+ROUTER_MODULE = "nexus_ai_agent.api.studio_production_dr_api"
+DISPATCHER = "nexus_ai_agent.creative.catalog_runtime_closure.omega_atlas_unified_dispatcher"
+SCENE_EXECUTOR = "nexus_ai_agent.creative.catalog_runtime_closure.scene_pipeline_executor"
+KERNEL_PACKAGES = ("creative.atlas", "creative.audio_engine")
+
+# Every kernel module a Wave 7 module imports directly, pinned exactly.  A second
+# Wave 7 path (scene_pipeline_executor also imports atlas.botanical_modal_wind;
+# audio_engine.stereo_hpss also imports audio_engine.wiener_denoise) keeps the
+# reachability invariant green when the dispatcher's own edge is deleted, so only
+# an exact per-importer set notices the dropped edge.  Deleting one kernel import
+# from the dispatcher MUST fail here -- proven red in a scratch worktree for
+# atlas.rigid_contact_pgs_lcp, atlas.botanical_modal_wind, audio_engine.stereo_hpss
+# and audio_engine.wiener_denoise, green on the unmutated tree.  A Wave 7 module
+# that starts or stops importing a kernel changes this set: re-baseline only with
+# the proof that the portfolio itself changed (never to make a deletion pass).
+EXPECTED_KERNEL_EDGES: dict[str, frozenset[str]] = {
+    DISPATCHER: frozenset(
+        f"nexus_ai_agent.creative.atlas.{name}"
+        for name in (
+            "adjoint_inverse_cinema_solver",
+            "atlas_ffmpeg",
+            "botanical_modal_wind",
+            "holographic_equation_vault",
+            "pack_coverage_seal",
+            "rigid_contact_pgs_lcp",
+            "self_healing_linear_ledger",
+            "studio_render_adapter",
+            "twin_taxonomy_provisioner",
+        )
+    )
+    | frozenset(
+        f"nexus_ai_agent.creative.audio_engine.{name}"
+        for name in (
+            "ambisonics_binaural_fdn",
+            "av_subframe_foley_sync",
+            "cinema_kernels",
+            "forensic_qc",
+            "loudness_bs1770",
+            "master_cinema_pipeline",
+            "psychoacoustic_bark_mastering",
+            "spectral_voice_restoration",
+            "spine_lineage",
+            "stereo_hpss",
+            "wiener_denoise",
+        )
+    ),
+    SCENE_EXECUTOR: frozenset(
+        {
+            "nexus_ai_agent.creative.atlas.botanical_modal_wind",
+            "nexus_ai_agent.creative.atlas.eikonal_crowd_social_force",
+        }
+    ),
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -347,6 +400,44 @@ def test_scientific_and_catalog_modules_are_reachable_from_the_api_app() -> None
         "nexus_ai_agent.creative.catalog_runtime_closure.pwa_offline_range_conformance",
     ):
         assert module in from_router, module
+
+
+def test_wave7_kernel_edges_are_pinned_exactly() -> None:
+    paths_by_name, graph = _import_graph()
+    kernel_members = _package_members(paths_by_name, "creative.atlas") | _package_members(
+        paths_by_name, "creative.audio_engine"
+    )
+    package_roots = {f"nexus_ai_agent.{package}" for package in KERNEL_PACKAGES}
+    wave7_modules = (
+        _package_members(paths_by_name, "creative.catalog_runtime_closure")
+        | _package_members(paths_by_name, "execution.multihost_fencing_and_dr")
+        | {ROUTER_MODULE}
+    )
+    assert wave7_modules <= set(graph), sorted(wave7_modules - set(graph))
+    edges = {
+        importer: graph[importer] & (kernel_members - package_roots) for importer in wave7_modules
+    }
+    lost = {
+        importer: sorted(EXPECTED_KERNEL_EDGES[importer] - edges[importer])
+        for importer in EXPECTED_KERNEL_EDGES
+        if EXPECTED_KERNEL_EDGES[importer] - edges[importer]
+    }
+    gained = {
+        importer: sorted(imported - EXPECTED_KERNEL_EDGES.get(importer, frozenset()))
+        for importer, imported in edges.items()
+        if imported - EXPECTED_KERNEL_EDGES.get(importer, frozenset())
+    }
+    assert not lost and not gained, (
+        f"Wave 7 kernel edges changed -- lost {lost}, gained {gained}; "
+        "re-baseline EXPECTED_KERNEL_EDGES only with proof the portfolio changed"
+    )
+    # The pinned edges are exactly what makes the dispatcher's portfolio reachable.
+    for package in KERNEL_PACKAGES:
+        assert any(
+            edge.startswith(f"nexus_ai_agent.{package}.")
+            for imported in EXPECTED_KERNEL_EDGES.values()
+            for edge in imported
+        ), package
 
 
 # --------------------------------------------------------------------------- #
