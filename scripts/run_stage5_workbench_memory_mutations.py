@@ -130,7 +130,7 @@ def _api(*nodes: str) -> tuple[str, ...]:
     return tuple(f"{GATEWAY_TESTS}::{node}" for node in nodes)
 
 
-#: 75 mutants.  Each attacks a different invariant: exact rational arithmetic,
+#: 98 mutants.  Each attacks a different invariant: exact rational arithmetic,
 #: conservation, colourimetry, diff correctness, idempotency, d-separation,
 #: counterfactual identification, PSD guarantees, anytime-validity.
 MUTATIONS: tuple[Mutation, ...] = (
