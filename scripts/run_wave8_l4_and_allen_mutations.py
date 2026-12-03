@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M93).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M95).
 
-Ninety-three surgical, AST-validated source mutations across all nine Wave 8 & Studio
+Ninety-five surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -15,6 +15,7 @@ M49..M60  (12)          ``creative/editorial_interval_algebra/allen_interval_alg
 M61..M72  (12)          ``creative/editorial_interval_algebra/nonlinear_trim_calculus.py``
 M73..M85  (13)          D0..D12 forensic hardening across the 6 core modules + Studio APIs
 M86..M93  (8)           F1..F4, F7, F8 (external keyring, keyed HMAC chain, 422, D6/D7/D12)
+M94..M95  (2)           TRUTH030 fail-closed keyring ``created_at_num``/``created_at_den`` parsing
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -122,6 +123,7 @@ HARDENING_T = (
 F1_F2_T = "tests/verification/l4_canary_and_replay/test_f1_f2_keyring_and_keyed_chain.py::"
 F3_T = "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_precedence.py::"
 F7_F8_T = "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py::"
+W1_T = "tests/verification/l4_canary_and_replay/test_w1_truth030_fail_closed.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -141,6 +143,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_f1_f2_keyring_and_keyed_chain",
     "test_f3_unknown_operation_and_precedence",
     "test_f7_f8_d1_d12_complete_proof",
+    "test_w1_truth030_fail_closed",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -997,6 +1000,29 @@ MUTANTS: tuple[Mutant, ...] = (
         "    cross_term = 0.0\n",
         (f"{F7_F8_T}test_d12_missing_rho_typeerror_and_exact_1_1_4_9_power_vectors",),
         "F8/D12: correlated crossfade mixed power drops 2*g_L*g_R*rho*sqrt(P_L*P_R) interference term",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M94..M95: TRUTH030 fail-closed keyring created_at_num / created_at_den parsing
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M94",
+        ORCH,
+        '        if raw_num is None:\n            raise L4CertificationError(\n                f"keyring entry {key_id!r}: created_at_num must be explicitly provided"\n            )\n',
+        "        if raw_num is None:\n            raw_num = 1\n",
+        (
+            f"{W1_T}test_malformed_created_at_fails_closed",
+            f"{W1_T}test_missing_created_at_is_not_defaulted_to_one",
+            f"{W1_T}test_parser_source_has_no_truthy_get_default",
+        ),
+        "W1/TRUTH030: absent created_at_num silently defaulted to 1 (the original fail-open defect)",
+    ),
+    Mutant(
+        "M95",
+        ORCH,
+        "            if isinstance(value, bool) or not isinstance(value, int):\n",
+        "            if not isinstance(value, int):\n",
+        (f"{W1_T}test_malformed_created_at_fails_closed",),
+        "W1/TRUTH030: bool accepted as an integer created_at component (True forges 1)",
     ),
 )
 

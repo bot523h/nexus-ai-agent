@@ -1176,6 +1176,41 @@ class L4CertificationLedgerStore:
             conn.close()
 
     @staticmethod
+    def _parse_created_at_fraction(item: Mapping[str, Any], *, key_id: str) -> Fraction:
+        """Parse ``created_at_num``/``created_at_den`` fail-closed (TRUTH030, W1).
+
+        A keyring entry's creation instant is signed provenance, so a missing,
+        ``null``, non-integral, boolean or non-positive-denominator value is a
+        *finding*, never a defaultable field.  In particular there is no
+        ``.get(..., 1)`` fallback: an entry written before these columns existed
+        must be rejected loudly so an operator re-provisions it, rather than
+        silently loading a fabricated ``created_at`` of 1/1.
+        """
+        raw_num = item.get("created_at_num")
+        raw_den = item.get("created_at_den")
+        if raw_num is None:
+            raise L4CertificationError(
+                f"keyring entry {key_id!r}: created_at_num must be explicitly provided"
+            )
+        if raw_den is None:
+            raise L4CertificationError(
+                f"keyring entry {key_id!r}: created_at_den must be explicitly provided"
+            )
+        # ``bool`` is an ``int`` subclass in Python: True would otherwise sneak
+        # through as 1 and silently forge a timestamp.
+        for name, value in (("created_at_num", raw_num), ("created_at_den", raw_den)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise L4CertificationError(
+                    f"keyring entry {key_id!r}: {name} must be an integer, "
+                    f"got {type(value).__name__}"
+                )
+        if raw_den <= 0:
+            raise L4CertificationError(
+                f"keyring entry {key_id!r}: created_at_den must be > 0, got {raw_den}"
+            )
+        return Fraction(raw_num, raw_den)
+
+    @staticmethod
     def _parse_keyring_entries(raw_data: Mapping[str, Any]) -> list[_KeyringSecretEntry]:
         entries: list[_KeyringSecretEntry] = []
         raw_keys = raw_data.get("keys")
@@ -1198,13 +1233,7 @@ class L4CertificationLedgerStore:
             if hmac.compare_digest(hmac_sec, ed_seed):
                 raise L4CertificationError("hmac_secret and ed25519_seed must be independent")
             status_norm = KeyStatus(_normalize_key_status_str(str(item.get("status", ""))))
-            raw_c_num = item.get("created_at_num")
-            raw_c_den = item.get("created_at_den")
-            c_num = 1 if raw_c_num is None else int(raw_c_num)
-            c_den = 1 if raw_c_den is None else int(raw_c_den)
-            if c_den <= 0:
-                raise L4CertificationError("created_at_den must be > 0")
-            c_frac = Fraction(c_num, c_den)
+            c_frac = L4CertificationLedgerStore._parse_created_at_fraction(item, key_id=kid)
             pub_hex = _raw_ed25519_public_hex(ed_seed)
             fp_hex = hashlib.sha256(hmac_sec).hexdigest()
             entries.append(
