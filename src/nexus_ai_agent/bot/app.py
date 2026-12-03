@@ -337,6 +337,11 @@ def build_application(
     feature_engines = engines["feature_engines"]
 
     async def _post_init(application: Any) -> None:
+        # Publish the queue reference for the webhook cleanup boundary: when
+        # webhook mode serves PTB manually (initialize/start + uvicorn),
+        # PTB's ``post_shutdown`` never fires, so ``_shutdown_webhook_job_queue``
+        # is the only place that stops workers and releases the process lock.
+        application.bot_data["job_queue"] = job_queue
         application.bot_data["startup_status"] = {"state": "starting", "degraded": False}
         asset_service = application.bot_data.get("asset_library_service")
         asset_root = application.bot_data.get("asset_library_root")

@@ -179,6 +179,23 @@ async def _serve_webhook(
         bot_data = getattr(application, "bot_data", {})
         if not isinstance(bot_data, dict):
             raise RuntimeError("webhook application bot_data is unavailable")
+        job_queue = bot_data.get("job_queue")
+        if job_queue is not None:
+            # task-283: webhook mode must obey the same ownership contract as
+            # polling mode. When the shared startup hook ran (the production
+            # path), ``post_init`` already acquired the exclusive lock and
+            # completed recovery *before returning*; ``queue_ownership`` is
+            # the marker it leaves behind. Re-running recovery then would not
+            # be an idempotent no-op: a fast-failing freshly scheduled task
+            # could be re-listed and re-dispatched. So the re-assert only
+            # fires for applications whose ``post_init`` did not establish
+            # ownership (compositions built elsewhere) — it then acquires and
+            # recovers here, failing closed, before ``start`` admits work.
+            ownership = bot_data.get("queue_ownership")
+            established = isinstance(ownership, dict) and ownership.get("acquired") is True
+            if not established:
+                await job_queue.acquire_ownership()
+                await job_queue.resume_pending()
         await application.start()
         started = True
         # 2) Register the webhook.  Telegram will echo `webhook_secret` back

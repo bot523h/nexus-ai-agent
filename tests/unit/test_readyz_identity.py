@@ -140,28 +140,35 @@ class TestReadyzChaos:
 
 
 def test_readyz_does_not_echo_database_exception_text(
-    ready_client: TestClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import structlog
+
     class ReadinessLeakError(RuntimeError):
         pass
 
     async def fail_probe() -> tuple[bool, str]:
         raise ReadinessLeakError(
-            "SECRET-DSN-postgres://u:p@h/db leaked from /private/data/app.sqlite"
+            "postgresql://user:SECRETPW@host/db leaked from /private/data/app.sqlite"
         )
 
     monkeypatch.setattr(app_module, "_database_readiness", fail_probe)
-    response = ready_client.get("/readyz")
-    unsafe = "SECRET-DSN-postgres://u:p@h/db leaked from /private/data/app.sqlite"
+    with structlog.testing.capture_logs() as captured_logs:
+        response = ready_client.get("/readyz")
+    unsafe = "postgresql://user:SECRETPW@host/db leaked from /private/data/app.sqlite"
     assert response.status_code == 503
     assert response.text == "DATABASE_UNAVAILABLE"
     assert unsafe not in response.text + str(response.headers)
-    captured = capsys.readouterr()
-    logs = captured.out + captured.err
-    assert "ReadinessLeakError" in logs
-    assert "SECRET-DSN-postgres://u:p@h/db" not in logs
-    assert "u:p@h" not in logs
-    assert "u:***REDACTED***@h" in logs
+    assert "SECRETPW" not in response.text + str(response.headers)
+    assert "/private/data/app.sqlite" not in response.text + str(response.headers)
+    assert any(entry.get("exception_type") == "ReadinessLeakError" for entry in captured_logs), (
+        captured_logs
+    )
+    rendered_logs = str(captured_logs)
+    assert "postgresql://user:SECRETPW@host/db" not in rendered_logs
+    assert "user:SECRETPW@host" not in rendered_logs
+    assert "SECRETPW" not in rendered_logs
+    assert "user:***REDACTED***@host" in rendered_logs
 
 
 def test_readyz_returns_combined_reason_when_database_and_startup_fail(
