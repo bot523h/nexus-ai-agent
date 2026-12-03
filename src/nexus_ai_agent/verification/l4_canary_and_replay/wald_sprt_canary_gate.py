@@ -46,6 +46,7 @@ from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracl
 )
 
 __all__ = [
+    "fold_window_counts",
     "CanaryBurnRateWindowSummary",
     "CanaryDecision",
     "CanaryGateReport",
@@ -757,6 +758,57 @@ class CanaryGateReport:
         }
 
 
+def fold_window_counts(
+    *,
+    canary_observations: int,
+    canary_failures: int,
+    short_window_failures: int | None,
+    short_window_observations: int | None,
+    short_window_total: int | None,
+    long_window_failures: int | None,
+    long_window_observations: int | None,
+    long_window_total: int | None,
+    strict: bool = True,
+) -> tuple[int, int, int, int]:
+    """Resolve the effective (short_fail, short_total, long_fail, long_total) (W6).
+
+    The gate internally treated an absent short window as "the global canary
+    counters" (``sw_total = canary_observations``, ``sw_fail = canary_failures``)
+    while the HTTP layer signed the window fields as absent.  A signature is an
+    HMAC over an exact mapping, so the same request was signed over
+    ``short_window_observations=None`` and verified over
+    ``short_window_observations=600`` — the gate then rejected a *correctly*
+    signed body with ``missing_or_invalid_telemetry_producer_signature``.
+
+    This function is the single definition of that fold, used by the gate, by
+    the HTTP verifier and by the client-side signer, so all three agree.
+
+    ``strict=False`` is for the signer only: a client must be able to produce a
+    signature over *whatever* JSON it is about to send, including a body whose
+    window counts are incomplete.  If signing raised instead, the route would
+    answer 403 "bad signature" where the honest answer is 400 "your windows are
+    inconsistent" — and the client would spend its debugging time on HMACs
+    instead of on its own numbers.  The route validates before it verifies, so
+    such a body never reaches the comparison.
+    """
+    eff_sw_total = (
+        short_window_observations if short_window_observations is not None else short_window_total
+    )
+    eff_lw_total = (
+        long_window_observations if long_window_observations is not None else long_window_total
+    )
+    if eff_lw_total is None and strict:
+        raise ValueError(
+            "long_window_observations (or long_window_total) is required and must strictly "
+            "exceed short_window_total (1h and 6h windows cannot share identical counts)"
+        )
+    sw_fail = canary_failures if short_window_failures is None else short_window_failures
+    sw_total = canary_observations if eff_sw_total is None else eff_sw_total
+    lw_fail = canary_failures if long_window_failures is None else long_window_failures
+    lw_total = eff_lw_total
+    return sw_fail, sw_total, lw_fail, lw_total  # type: ignore[return-value]
+
+
 class WaldSPRTCanaryGate:
     """Production statistical canary deployment gate."""
 
@@ -831,23 +883,16 @@ class WaldSPRTCanaryGate:
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise ValueError("operation_id must be a non-empty string")
 
-        eff_sw_total = (
-            short_window_observations
-            if short_window_observations is not None
-            else short_window_total
+        sw_fail, sw_total, lw_fail, lw_total = fold_window_counts(
+            canary_observations=canary_observations,
+            canary_failures=canary_failures,
+            short_window_failures=short_window_failures,
+            short_window_observations=short_window_observations,
+            short_window_total=short_window_total,
+            long_window_failures=long_window_failures,
+            long_window_observations=long_window_observations,
+            long_window_total=long_window_total,
         )
-        eff_lw_total = (
-            long_window_observations if long_window_observations is not None else long_window_total
-        )
-        if eff_lw_total is None:
-            raise ValueError(
-                "long_window_observations (or long_window_total) is required and must strictly "
-                "exceed short_window_total (1h and 6h windows cannot share identical counts)"
-            )
-        sw_fail = canary_failures if short_window_failures is None else short_window_failures
-        sw_total = canary_observations if eff_sw_total is None else eff_sw_total
-        lw_fail = canary_failures if long_window_failures is None else long_window_failures
-        lw_total = eff_lw_total
 
         active_secret = (
             bytes(telemetry_producer_secret)

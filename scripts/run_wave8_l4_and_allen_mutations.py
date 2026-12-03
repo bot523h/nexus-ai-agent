@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M101).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M105).
 
-One hundred one surgical, AST-validated source mutations across all nine Wave 8 & Studio
+One hundred five surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -20,6 +20,7 @@ M96..M97  (2)           ``_strict_float`` overflow/bool discipline + D6 AST isol
 M98       (1)           unified ``422 UNKNOWN_OPERATION`` across all three L4 write routes
 M99       (1)           ``/readiness`` & ledger-path hardening (fixed 503, no path leak)
 M100..M101 (2)         ``401`` before body parsing + NUL-free identifiers
+M102..M105 (4)         producer-signed canary telemetry + one folding rule
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -132,6 +133,7 @@ W2_T = "tests/verification/l4_canary_and_replay/test_w2_strict_float_and_verifie
 W3_T = "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_routes.py::"
 W4_T = "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_path.py::"
 W5_T = "tests/verification/l4_canary_and_replay/test_w5_auth_before_body_parsing.py::"
+W6_T = "tests/verification/l4_canary_and_replay/test_w6_signed_canary_telemetry.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -156,6 +158,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_w3_unknown_operation_all_routes",
     "test_w4_readiness_and_ledger_path",
     "test_w5_auth_before_body_parsing",
+    "test_w6_signed_canary_telemetry",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -1111,6 +1114,45 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{W5_T}test_authenticated_malformed_body_is_never_401",),
         "W5: NUL byte accepted inside an identifier, persisted into the approval/record tables",
     ),
+    # ----------------------------------------------------------------------- #
+    # M102..M105: producer-signed canary telemetry + one folding rule
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M102",
+        L4_API,
+        "        if not verify_canary_telemetry_signature(\n            build_telemetry_attestation(",
+        "        if False and not verify_canary_telemetry_signature(\n            build_telemetry_attestation(",
+        (f"{W6_T}test_unsigned_telemetry_is_rejected",),
+        "W6: /canary-evaluate promotes on unsigned or forged telemetry again",
+    ),
+    Mutant(
+        "M103",
+        L4_API,
+        "    if store is None:\n        raise _L4TelemetryUnconfiguredError(",
+        "    if store is None:\n        return b\"0\" * 32  # type: ignore[return-value]\n        raise _L4TelemetryUnconfiguredError(",
+        (f"{W6_T}test_no_secret_anywhere_is_a_fixed_503",),
+        "W6: missing telemetry secret silently becomes a usable all-zero key",
+    ),
+    Mutant(
+        "M104",
+        CANARY,
+        "    if eff_lw_total is None and strict:\n        raise ValueError(",
+        "    if False and strict:\n        raise ValueError(",
+        (f"{W6_T}test_canonical_body_matches_what_the_gate_signs",),
+        "W6: fold accepts a missing long window, so signed windows can be absent",
+    ),
+    Mutant(
+        "M105",
+        CANARY,
+        "    sw_fail = canary_failures if short_window_failures is None else short_window_failures",
+        "    sw_fail = short_window_failures",
+        (
+            f"{W6_T}test_canonical_body_matches_what_the_gate_signs",
+            f"{W6_T}test_signer_and_verifier_agree_on_every_documented_shape",
+        ),
+        "W6: gate stops folding the global counters into the short window again",
+    ),
+
 )
 
 

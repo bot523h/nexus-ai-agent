@@ -637,19 +637,25 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         assert r_replay_missing.status_code == 200
         assert r_replay_missing.json()["verdict"] == "EXECUTION_FAILURE"
 
-        # 10. POST /canary-evaluate
+        # 10. POST /canary-evaluate (producer-signed body — W6 makes the
+        # telemetry signature mandatory on the decision route too, so an
+        # unsigned body is a 403 rather than a promotable verdict)
+        canary_body = {
+            "operation_id": "color.adjust_exposure",
+            "canary_observations": 600,
+            "canary_failures": 0,
+            "short_window_observations": 600,
+            "long_window_observations": 3600,
+            "baseline_latencies_ms": [19.5 + (i % 5) * 0.3 for i in range(35)],
+            "canary_latencies_ms": [19.6 + (i % 5) * 0.3 for i in range(35)],
+        }
+        canary_body["telemetry_signature"] = sign_certification_telemetry_payload(
+            canary_body, secret=telem_sec
+        )
         r_canary = client.post(
             "/api/v1/studio/l4-certification/canary-evaluate",
             headers=headers,
-            json={
-                "operation_id": "color.adjust_exposure",
-                "canary_observations": 600,
-                "canary_failures": 0,
-                "short_window_observations": 600,
-                "long_window_observations": 3600,
-                "baseline_latencies_ms": [19.5 + (i % 5) * 0.3 for i in range(35)],
-                "canary_latencies_ms": [19.6 + (i % 5) * 0.3 for i in range(35)],
-            },
+            json=canary_body,
         )
         assert r_canary.status_code == 200
         assert r_canary.json()["overall_decision"] == "PROMOTE_CANARY"

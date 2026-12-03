@@ -31,7 +31,8 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -72,7 +73,9 @@ class L4AuthenticatedAPIRoute(APIRoute):
     same code path the dependency uses — not a second, weaker copy.
     """
 
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+    def get_route_handler(
+        self,
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         original = super().get_route_handler()
 
         async def _authenticated_first(request: Request) -> Response:
@@ -179,7 +182,7 @@ def _ledger_unavailable_503_response() -> JSONResponse:
     )
 
 
-def _ledger_path_rejection_reason(raw: str) -> str | None:
+def _ledger_path_rejection_reason(raw: object) -> str | None:
     """Return why ``raw`` is not an acceptable ledger path, or ``None`` if fine.
 
     A ledger path arrives from configuration (``NEXUS_L4_CERT_LEDGER_DB_PATH``)
@@ -273,11 +276,26 @@ def resolve_actor_binding_secret(store: Any = None) -> bytes:
     )
 
 
+class _L4TelemetryUnconfiguredError(Exception):
+    """No producer signing secret is available, so no signature can be verified."""
+
+
 def resolve_telemetry_secret(store: Any) -> bytes:
-    """Resolve server-side producer HMAC secret for ``telemetry_signature``."""
+    """Resolve server-side producer HMAC secret for ``telemetry_signature``.
+
+    ``store`` may be ``None`` (the canary route does not resolve a ledger).  With
+    no ledger and no ``NEXUS_L4_TELEMETRY_HMAC_SECRET`` there is nothing to derive
+    a key from, so this fails closed with :class:`_L4TelemetryUnconfiguredError`
+    instead of the ``AttributeError: 'NoneType' object has no attribute ...``
+    that used to surface as a bare 500.
+    """
     env_raw = os.environ.get(ENV_TELEMETRY_HMAC_SECRET, "").strip()
     if env_raw:
         return hashlib.sha256(b"nexus.l4.telemetry_env.v1:" + env_raw.encode()).digest()
+    if store is None:
+        raise _L4TelemetryUnconfiguredError(
+            f"neither {ENV_TELEMETRY_HMAC_SECRET} nor an L4 certification ledger is configured"
+        )
     if hasattr(store, "telemetry_producer_secret_bytes"):
         return bytes(store.telemetry_producer_secret_bytes())
     return hmac.new(
@@ -316,25 +334,150 @@ def verify_actor_binding_signature(
     return hmac.compare_digest(expected.encode("ascii"), normalized.encode("ascii"))
 
 
+_TELEMETRY_ATTESTATION_KEYS = (
+    "operation_id",
+    "canary_observations",
+    "canary_failures",
+    "baseline_latencies_ms",
+    "canary_latencies_ms",
+    "short_window_failures",
+    "short_window_total",
+    "short_window_observations",
+    "long_window_failures",
+    "long_window_total",
+    "long_window_observations",
+    "short_window_start_utc",
+    "short_window_end_utc",
+    "long_window_start_utc",
+    "long_window_end_utc",
+)
+
+
+def build_telemetry_attestation(
+    *,
+    operation_id: str,
+    canary_observations: int,
+    canary_failures: int,
+    baseline_latencies_ms: Sequence[float],
+    canary_latencies_ms: Sequence[float],
+    short_window_failures: int | None,
+    short_window_observations: int | None,
+    long_window_failures: int | None,
+    long_window_observations: int | None,
+    short_window_start_utc: object = None,
+    short_window_end_utc: object = None,
+    long_window_start_utc: object = None,
+    long_window_end_utc: object = None,
+) -> dict[str, Any]:
+    """Build the canonical attestation body from *typed* values (W6).
+
+    ``WaldSPRTCanaryGate.evaluate`` rebuilds this exact dict internally before it
+    verifies a producer signature.  The HTTP layer used to have a *second*,
+    independently written builder that read the raw JSON payload — and the two
+    disagreed in three ways:
+
+    * the gate sends ``short_window_observations`` (after falling back to
+      ``short_window_total``); the HTTP side forwarded whichever key the client
+      happened to send, so a body using ``short_window_total`` produced a
+      signature over a different mapping than the one verified;
+    * the gate omits timestamp keys that are ``None``; the HTTP side forwarded
+      ``None`` unless it came from a non-``None`` body value;
+    * the gate coerces timestamps to ``isoformat()`` when they are
+      ``datetime`` objects; the HTTP side only ever saw ``str``.
+
+    Any one of those turns a correctly signed request into a 403, which is the
+    failure mode that makes operators "fix" it by removing the signature check
+    entirely.  Both sides now call this function, so they cannot drift again.
+    """
+    attestation: dict[str, Any] = {
+        "operation_id": operation_id,
+        "canary_observations": canary_observations,
+        "canary_failures": canary_failures,
+        "baseline_latencies_ms": list(baseline_latencies_ms),
+        "canary_latencies_ms": list(canary_latencies_ms),
+        "short_window_failures": short_window_failures,
+        "short_window_observations": short_window_observations,
+        "long_window_failures": long_window_failures,
+        "long_window_observations": long_window_observations,
+    }
+    for key, value in (
+        ("short_window_start_utc", short_window_start_utc),
+        ("short_window_end_utc", short_window_end_utc),
+        ("long_window_start_utc", long_window_start_utc),
+        ("long_window_end_utc", long_window_end_utc),
+    ):
+        if value is None:
+            continue
+        attestation[key] = value.isoformat() if isinstance(value, datetime) else value
+    return attestation
+
+
+def _current_ledger_or_none(request: Request | None = None) -> Any:
+    """Return a ledger if one is reachable, else ``None``.
+
+    ``/canary-evaluate`` deliberately does not *resolve* (and therefore does not
+    *require*) a ledger — it is a pure computation over the submitted windows.
+    Telemetry signing still needs a key, and :func:`resolve_telemetry_secret`
+    prefers the deployment's own ledger when there is one, so this returns:
+
+    1. the ledger already opened by another route on this process (module cache),
+    2. the ledger the application mounted on ``app.state``, or
+    3. ``None`` — and then the secret must come from
+       ``NEXUS_L4_TELEMETRY_HMAC_SECRET`` or the route answers a fixed 503.
+    """
+    with _LEDGER_CACHE_LOCK:
+        for store in _LEDGER_CACHE.values():
+            return store
+    if request is not None:
+        mounted = getattr(request.app.state, "l4_certification_ledger", None)
+        if mounted is not None:
+            return mounted
+    return None
+
+
 def _extract_telemetry_attestation_fields(payload: Mapping[str, object]) -> dict[str, Any]:
-    keys = (
-        "operation_id",
-        "canary_observations",
-        "canary_failures",
-        "baseline_latencies_ms",
-        "canary_latencies_ms",
-        "short_window_failures",
-        "short_window_total",
-        "short_window_observations",
-        "long_window_failures",
-        "long_window_total",
-        "long_window_observations",
-        "short_window_start_utc",
-        "short_window_end_utc",
-        "long_window_start_utc",
-        "long_window_end_utc",
+    """Normalize a raw JSON payload into the canonical attestation body.
+
+    Applies the *same* rules the route applies before verification, so a client
+    can sign the JSON it is about to send and get a signature that verifies:
+
+    * ``short_window_total`` / ``long_window_total`` are folded onto the
+      ``*_observations`` keys the gate signs;
+    * absent-or-``None`` window keys are omitted rather than sent as ``null``;
+    * latency lists are materialized so tuples and lists canonicalize alike.
+    """
+    if not isinstance(payload, Mapping):
+        raise TypeError("telemetry payload must be a mapping")
+    from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate import (
+        fold_window_counts,
     )
-    return {k: payload[k] for k in keys if k in payload and payload[k] is not None}
+
+    eff_sw_fail, eff_sw_obs, eff_lw_fail, eff_lw_obs = fold_window_counts(
+        canary_observations=payload.get("canary_observations"),  # type: ignore[arg-type]
+        canary_failures=payload.get("canary_failures"),  # type: ignore[arg-type]
+        short_window_failures=payload.get("short_window_failures"),  # type: ignore[arg-type]
+        short_window_observations=payload.get("short_window_observations"),  # type: ignore[arg-type]
+        short_window_total=payload.get("short_window_total"),  # type: ignore[arg-type]
+        long_window_failures=payload.get("long_window_failures"),  # type: ignore[arg-type]
+        long_window_observations=payload.get("long_window_observations"),  # type: ignore[arg-type]
+        long_window_total=payload.get("long_window_total"),  # type: ignore[arg-type]
+        strict=False,
+    )
+    return build_telemetry_attestation(
+        operation_id=str(payload.get("operation_id", "")),
+        canary_observations=payload.get("canary_observations"),  # type: ignore[arg-type]
+        canary_failures=payload.get("canary_failures"),  # type: ignore[arg-type]
+        baseline_latencies_ms=payload.get("baseline_latencies_ms") or (),  # type: ignore[arg-type]
+        canary_latencies_ms=payload.get("canary_latencies_ms") or (),  # type: ignore[arg-type]
+        short_window_failures=eff_sw_fail,
+        short_window_observations=eff_sw_obs,
+        long_window_failures=eff_lw_fail,
+        long_window_observations=eff_lw_obs,
+        short_window_start_utc=payload.get("short_window_start_utc"),
+        short_window_end_utc=payload.get("short_window_end_utc"),
+        long_window_start_utc=payload.get("long_window_start_utc"),
+        long_window_end_utc=payload.get("long_window_end_utc"),
+    )
 
 
 def sign_certification_telemetry_payload(
@@ -596,6 +739,8 @@ async def canary_evaluate(
     from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate import (
         WaldSPRTCanaryGate,
         WaldSPRTConfig,
+        fold_window_counts,
+        verify_canary_telemetry_signature,
     )
 
     # Status order (F3): 401 -> 400/422 (malformed / unknown op) -> 403 (unauthorized project)
@@ -643,6 +788,10 @@ async def canary_evaluate(
         if payload.get("max_staleness_seconds") is None
         else _strict_float(payload["max_staleness_seconds"], "max_staleness_seconds")
     )
+    short_start = payload.get("short_window_start_utc")
+    short_end = payload.get("short_window_end_utc")
+    long_start = payload.get("long_window_start_utc")
+    long_end = payload.get("long_window_end_utc")
 
     surface_registry = await asyncio.to_thread(_get_surface_contract_registry)
     if operation_id not in surface_registry.contracts:
@@ -650,57 +799,136 @@ async def canary_evaluate(
 
     enforce_project_allowlist(request, payload)
 
-    def _run_canary() -> dict[str, object]:
-        sprt_cfg = WaldSPRTConfig(p0=p0, p1=p1, alpha=alpha, beta=beta, min_observations=min_obs)
-        gate = WaldSPRTCanaryGate(
-            sprt_config=sprt_cfg,
-            max_relative_w1_shift=max_w1_shift,
+    # W6 / D9: producer-signed telemetry is mandatory on the read-shaped canary
+    # decision too.  ``/certify-operation`` already refused an unsigned or forged
+    # ``telemetry_signature`` with 403, but this route ran the *same* gate with
+    # signing switched off, so ``POST /canary-evaluate`` with no signature at all
+    # — or a literal ``hmac-sha256:000...0`` — answered 200 ``PROMOTE_CANARY``.
+    # A decision endpoint that can be driven by numbers no producer signed is not
+    # a decision endpoint.
+    telemetry_sig = str(
+        request.headers.get("x-nexus-telemetry-signature")
+        or payload.get("telemetry_signature")
+        or ""
+    )
+    try:
+        telemetry_secret = await asyncio.to_thread(
+            resolve_telemetry_secret, _current_ledger_or_none(request)
         )
-        report = gate.evaluate(
-            operation_id=operation_id,
-            canary_observations=observations,
-            canary_failures=failures,
-            baseline_latencies_ms=baseline_lat,
-            canary_latencies_ms=canary_lat,
-            short_window_failures=sw_fail,
-            short_window_observations=sw_obs,
-            long_window_failures=lw_fail,
-            long_window_observations=lw_obs,
-            short_window_start_utc=(
-                str(payload["short_window_start_utc"])
-                if payload.get("short_window_start_utc") is not None
-                else None
-            ),
-            short_window_end_utc=(
-                str(payload["short_window_end_utc"])
-                if payload.get("short_window_end_utc") is not None
-                else None
-            ),
-            long_window_start_utc=(
-                str(payload["long_window_start_utc"])
-                if payload.get("long_window_start_utc") is not None
-                else None
-            ),
-            long_window_end_utc=(
-                str(payload["long_window_end_utc"])
-                if payload.get("long_window_end_utc") is not None
-                else None
-            ),
-            reference_now_utc=(
+    except _L4TelemetryUnconfiguredError:
+        # Fixed body: the deployment is misconfigured, and that is an operator
+        # problem (503), not a caller problem (403) and not a crash (500).
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "L4_TELEMETRY_SIGNING_UNCONFIGURED",
+                "error": "L4_TELEMETRY_SIGNING_UNCONFIGURED",
+            },
+        )
+
+    def _gate_kwargs() -> dict[str, Any]:
+        """Gate arguments, evaluated lazily.
+
+        ``WaldSPRTConfig`` validates ``0 < p0 < p1 < 1`` in its constructor, so
+        building it eagerly *outside* the ``try`` turns a bad ``p0``/``p1`` into
+        an uncaught ``ValueError`` -> 500.  Keeping the construction inside the
+        function the error handler wraps preserves the 400 contract.
+        """
+        return {
+            "operation_id": operation_id,
+            "canary_observations": observations,
+            "canary_failures": failures,
+            "baseline_latencies_ms": baseline_lat,
+            "canary_latencies_ms": canary_lat,
+            "short_window_failures": sw_fail,
+            "short_window_observations": sw_obs,
+            "long_window_failures": lw_fail,
+            "long_window_observations": lw_obs,
+            "short_window_start_utc": short_start,
+            "short_window_end_utc": short_end,
+            "long_window_start_utc": long_start,
+            "long_window_end_utc": long_end,
+            "reference_now_utc": (
                 str(payload["reference_now_utc"])
                 if payload.get("reference_now_utc") is not None
                 else None
             ),
-            max_staleness_seconds=max_stale,
+            "max_staleness_seconds": max_stale,
+        }
+
+    def _build_gate() -> WaldSPRTCanaryGate:
+        sprt_cfg = WaldSPRTConfig(p0=p0, p1=p1, alpha=alpha, beta=beta, min_observations=min_obs)
+        return WaldSPRTCanaryGate(
+            sprt_config=sprt_cfg,
+            max_relative_w1_shift=max_w1_shift,
+        )
+
+    def _evaluate(gate: WaldSPRTCanaryGate) -> dict[str, object]:
+        report = gate.evaluate(
+            **_gate_kwargs(),
+            telemetry_signature=telemetry_sig,
+            telemetry_producer_secret=telemetry_secret,
         )
         response = report.to_dict()
         response["l4_gate_order"] = list(GATE_ORDER)
         return response
 
-    try:
-        return await asyncio.to_thread(_run_canary)
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"canary_config_error:{exc}") from exc
+    def _validate_then_sign() -> dict[str, object]:
+        """Validate first, then require a producer signature (W6).
+
+        Signature-before-validation would answer 403 for a body whose window
+        counts are simply inconsistent, which inverts the precedence the rest of
+        this router documents (401 -> 400/422 -> 403) and tells an unauthenticated
+        producer nothing useful about *why* it was rejected.  The gate's own
+        argument checks are therefore run to completion once, without a
+        signature, and only then is the signature demanded — memoised, so the
+        real evaluation does not pay for it twice.
+        """
+        try:
+            gate = _build_gate()
+            gate.evaluate(**_gate_kwargs(), telemetry_signature=None)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"canary_config_error:{exc}") from exc
+
+        eff_sw_fail, eff_sw_obs, eff_lw_fail, eff_lw_obs = fold_window_counts(
+            canary_observations=observations,
+            canary_failures=failures,
+            short_window_failures=sw_fail,
+            short_window_observations=sw_obs,
+            short_window_total=None,
+            long_window_failures=lw_fail,
+            long_window_observations=lw_obs,
+            long_window_total=None,
+        )
+        if not verify_canary_telemetry_signature(
+            build_telemetry_attestation(
+                operation_id=operation_id,
+                canary_observations=observations,
+                canary_failures=failures,
+                baseline_latencies_ms=baseline_lat,
+                canary_latencies_ms=canary_lat,
+                short_window_failures=eff_sw_fail,
+                short_window_observations=eff_sw_obs,
+                long_window_failures=eff_lw_fail,
+                long_window_observations=eff_lw_obs,
+                short_window_start_utc=short_start,
+                short_window_end_utc=short_end,
+                long_window_start_utc=long_start,
+                long_window_end_utc=long_end,
+            ),
+            telemetry_sig,
+            secret=telemetry_secret,
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="missing_or_forged_telemetry_signature",
+            )
+        try:
+            return _evaluate(gate)
+        except (TypeError, ValueError) as exc:  # pragma: no cover - replay of a passed check
+            raise HTTPException(status_code=400, detail=f"canary_config_error:{exc}") from exc
+
+    return await asyncio.to_thread(_validate_then_sign)
 
 
 def _raise_http_for_cert_error(exc: Exception) -> NoReturn:

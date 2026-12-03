@@ -190,18 +190,38 @@ def test_replay_and_canary_do_not_require_a_ledger(
         },
     )
     assert replay.status_code == 200, replay.text
+    # ``/canary-evaluate`` still needs no ledger, but since W6 it does require a
+    # producer-signed telemetry body, so "no ledger" must be proven with a
+    # signature rather than by accepting anything that parses.
+    from nexus_ai_agent.api.studio_l4_certification_api import (
+        ENV_TELEMETRY_HMAC_SECRET,
+        _L4TelemetryUnconfiguredError,
+        resolve_telemetry_secret,
+        sign_certification_telemetry_payload,
+    )
+
+    # No secret at all must fail closed rather than raise AttributeError into a 500.
+    monkeypatch.delenv(ENV_TELEMETRY_HMAC_SECRET, raising=False)
+    with pytest.raises(_L4TelemetryUnconfiguredError):
+        resolve_telemetry_secret(None)
+    monkeypatch.setenv(ENV_TELEMETRY_HMAC_SECRET, "w4-telemetry-secret")
+
+    body = {
+        "operation_id": "timeline.trim",
+        "canary_observations": 600,
+        "canary_failures": 0,
+        "short_window_observations": 600,
+        "long_window_observations": 3600,
+        "baseline_latencies_ms": [20.0] * 35,
+        "canary_latencies_ms": [20.1] * 35,
+    }
+    body["telemetry_signature"] = sign_certification_telemetry_payload(
+        body, secret=resolve_telemetry_secret(None)
+    )
     canary = client.post(
         f"{_BASE}/canary-evaluate",
         headers={"Authorization": f"Bearer {_TOKEN}"},
-        json={
-            "operation_id": "timeline.trim",
-            "canary_observations": 600,
-            "canary_failures": 0,
-            "short_window_observations": 600,
-            "long_window_observations": 3600,
-            "baseline_latencies_ms": [20.0] * 35,
-            "canary_latencies_ms": [20.1] * 35,
-        },
+        json=body,
     )
     assert canary.status_code == 200, canary.text
 
