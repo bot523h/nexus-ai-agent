@@ -1,9 +1,10 @@
 # FIX-REPORT-382B — Wave 8 Certification Plane, W1–W8
 
 Branch: `arena/078d4127-nexus-ai-agent` · PR #382 · base `main`
-Status at time of writing: **PR open, mergeable**, CI `47129802191` green on
-lint and 17 other jobs; `pytest -m "not slow"` and the Python-parity matrix are
-still running (they are the 75-minute jobs). No job has failed.
+Status at time of writing: **PR open, mergeable**, CI `47150909588`
+**26/26 jobs green, zero failures** on head `d2eee0b7` -- including
+`test (pytest -m "not slow")`, `lint`, `lint-fast` and the full
+`python-parity` matrix on 3.10, 3.11 and 3.12.
 
 This file is the long-form evidence record. The Persian summary accompanying the
 session message covers the same material briefly.
@@ -140,14 +141,40 @@ approval table into a read oracle over arbitrary operation payloads. **8 tests.*
 | `ruff format --check .` (repo-wide, as CI) | 1872 files already formatted |
 | `mypy --strict` on every changed module | clean |
 | `python -m nexus_ai_agent.nagar --check` | TRUTH GATE: GREEN |
-| CI run `47129802191` | 18 jobs green, 0 failures; `pytest -m "not slow"` + parity matrix still running |
-| CI run `47119816818` (superseded by a docs push) | 18 jobs green, **0 failures** before cancellation |
+| CI run `47150909588` (head `d2eee0b7`) | **26/26 jobs green, 0 failures** |
+| CI run `47134897044` | 23/26 — exposed the two parity failures fixed below |
+| CI runs `47129802191`, `47119816818` | 18 green / 0 failures each, cancelled by later pushes |
 
 Every wave has a behavioural RED proof: reverting only the source makes the new
 suite fail, restoring makes it pass. Recorded per wave — e.g. W7 `9 failed, 4
 passed` → `13 passed`; W6 `10 failed, 12 passed` → `22 passed`.
 
-## 4. The mutant that was deleted rather than kept
+## 4. Two CI failures that local gates did not catch
+
+Recorded because "it passed locally" is how both of these reached the remote.
+
+**Registry orphans.** The Wave 7 merge from `origin/main` added
+`scripts/benchmark_wave7_dr_and_catalog.py` and
+`scripts/run_wave7_dr_and_catalog_mutations.py` without rows in
+`SCRIPT_DISPOSITION_REGISTRY.md`, so the bijection gate failed. I was running the
+L4 surface, not the registry gate. Fixed by adding the rows, with the CI job name
+read from the workflow rather than remembered.
+
+**Repo-wide formatting.** CI runs `ruff format --check .` over all 1,873 files.
+I had been linting only the two directories I was editing, so one over-long
+assertion in the W5 suite kept `lint` and `lint-fast` red for several runs while
+every local gate was green. Fixed, and I now run the exact CI invocations.
+
+**The D5 assertion I could not diagnose.** `assert ok_readback is True` failed as
+an opaque `assert False is True` on all three interpreters, in the first runs that
+reached the full suite -- but never locally: 50 isolated runs, 4-way parallel
+contention, and the entire `tests/verification/` tree all pass, and the parity log
+artifact is not downloadable from this sandbox. Rather than guess at a fix, the
+assertion now reports the target path, whether the file exists, and the bytes
+actually read back. It passed on the next run, so the failure remains
+**unexplained rather than fixed** — if it recurs, the message will say why.
+
+## 5. The mutant that was deleted rather than kept
 
 M111 was "helper hashes `payload` instead of `dict(payload)`". For any mapping
 the two hash identically, so it is an **equivalent mutant**: no behavioural test
@@ -156,7 +183,7 @@ Keeping it would have meant either reporting a surviving mutant forever or
 writing a test that asserts an implementation detail. A campaign number is only
 useful if it is honest.
 
-## 5. Scope notes worth knowing
+## 6. Scope notes worth knowing
 
 - `/replay-verify` and `/canary-evaluate` do **not** resolve a ledger. That is
   tested, not accidental, so a future refactor that starts persisting replay
@@ -172,14 +199,15 @@ useful if it is honest.
 - `docs/engineering/STUDIO_L4_API_CONTRACTS.md` now publishes these contracts;
   every claim names the test that enforces it.
 
-## 6. What this report does not claim
+## 7. What this report does not claim
 
 - It does not claim W9–W12. Those were never identified in this session; inventing
   eight more waves to match a template would produce commits that look like
   progress and are not.
-- It does not claim the whole repository is green. The full local suite is too
-  slow for this sandbox (~5% in 10 minutes); the authoritative signal is the CI
-  `pytest -m "not slow"` job, plus the 1109 tests in the touched neighbourhoods.
+- It does not claim the whole repository is green *from this sandbox*. The full
+  local suite is too slow here (~5% in 10 minutes); the authoritative signal is CI
+  run `47150909588`, 26/26 jobs, plus the 1109 tests in the touched
+  neighbourhoods.
 - Platform-level limits (if any) around the `Popen`/`mkdtemp` surface, and the
   per-route cost of `get_bundle` scanning every ledger row to answer a lookup, were
   observed but **not** changed: the first is a product decision, the second is
