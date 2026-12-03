@@ -18,6 +18,16 @@ a slow render never blocks another project's claim.
 
 The signing key is durable, not per-process: an orchestrator restarted on the
 same database must verify every passport the previous process sealed.
+
+**Actor authority.** The ``media_slice_actors`` row is the single authority for
+the actor role.  The request body's ``actor_role`` and the optional
+``X-Studio-Caller-Role`` header are *claims* only: both are compared with the
+durable role inside the same ``BEGIN IMMEDIATE`` that guards the claim, and a
+disagreement is an :class:`ActorRoleMismatchError` (HTTP 403).  The role written
+into the passport and into a revision decision always comes from the row.  The
+``actor_id`` itself is still asserted by the caller; it is authenticated only by
+the shared dashboard credential (``identity_assurance`` =
+``SHARED_CREDENTIAL_ASSERTED_ACTOR``).
 """
 
 from __future__ import annotations
@@ -67,6 +77,7 @@ from nexus_ai_agent.creative.real_media_vertical_slice.portrait_scene_omega_exec
 
 __all__ = [
     "ActorNotAuthorizedError",
+    "ActorRoleMismatchError",
     "ExecutionResult",
     "FullMediaPassportAudit",
     "IdempotencyConflictError",
@@ -110,6 +121,10 @@ class ActorNotAuthorizedError(MediaSliceError):
     """The Law R31 actor is unknown, inactive, or in a disallowed role (HTTP 403)."""
 
 
+class ActorRoleMismatchError(ActorNotAuthorizedError):
+    """A claimed actor role disagrees with the durable actor row (HTTP 403)."""
+
+
 class IdempotencyConflictError(MediaSliceError):
     """An idempotency key was reused for a different request (maps to HTTP 409)."""
 
@@ -129,11 +144,17 @@ class SliceRevisionDecisionError(MediaSliceError):
 
 @dataclass(frozen=True)
 class SliceActor:
-    """The authenticated Law R31 actor bound to an operation."""
+    """The authenticated Law R31 actor bound to an operation.
+
+    ``role`` is the role the caller *claims* and ``caller_header_role`` is the
+    optional ``X-Studio-Caller-Role`` value; both are consistency claims only.
+    The durable ``media_slice_actors`` row decides the effective role.
+    """
 
     actor_id: str
     role: str
     status: str = "ACTIVE"
+    caller_header_role: str | None = None
 
     def __post_init__(self) -> None:
         if not self.actor_id:
@@ -630,8 +651,12 @@ class RealMediaVerticalSliceOrchestrator:
                 (status, actor_id),
             )
 
-    def _require_actor(self, connection: sqlite3.Connection, actor: SliceActor) -> None:
-        """Law R31: ACTIVE status and a permitted role, re-read from the database."""
+    def _require_actor(self, connection: sqlite3.Connection, actor: SliceActor) -> str:
+        """Law R31: the durable row is the authority; return its role.
+
+        The claimed ``role`` and the optional caller-role header must both agree
+        with the row; any disagreement is an :class:`ActorRoleMismatchError`.
+        """
         row = connection.execute(
             "SELECT role, status FROM media_slice_actors WHERE actor_id = ?",
             (actor.actor_id,),
@@ -640,8 +665,14 @@ class RealMediaVerticalSliceOrchestrator:
             raise ActorNotAuthorizedError(f"unknown actor: {actor.actor_id}")
         if str(row["status"]) != "ACTIVE":
             raise ActorNotAuthorizedError(f"actor {actor.actor_id} is not ACTIVE")
-        if str(row["role"]) not in ALLOWED_ROLES:
+        db_role = str(row["role"])
+        if db_role not in ALLOWED_ROLES:
             raise ActorNotAuthorizedError(f"actor {actor.actor_id} has no render role")
+        if actor.role != db_role:
+            raise ActorRoleMismatchError("claimed actor role does not match the durable actor role")
+        if actor.caller_header_role is not None and actor.caller_header_role != db_role:
+            raise ActorRoleMismatchError("caller-role header does not match the durable actor role")
+        return db_role
 
     def _transaction(self) -> _ImmediateTransaction:
         return _ImmediateTransaction(self)
@@ -687,7 +718,7 @@ class RealMediaVerticalSliceOrchestrator:
         self._preflight_actor(actor)
         request_sha = self._compute_request_sha256(request)
 
-        replay = self._claim_phase_one(request, actor, request_sha)
+        replay, captured_role = self._claim_phase_one(request, actor, request_sha)
         if replay is not None:
             return replay
 
@@ -729,7 +760,7 @@ class RealMediaVerticalSliceOrchestrator:
                 raise MediaDecodeError("independent decode of the CAS artifact did not verify")
             self._record_claim_cas(request, cas_path, cas_sha)
             return self._seal_phase_three(
-                request, actor, request_sha, report, stream, outcome, before_seal
+                request, actor, request_sha, report, stream, outcome, before_seal, captured_role
             )
         except Exception:
             self._abandon_claim(request)
@@ -738,9 +769,11 @@ class RealMediaVerticalSliceOrchestrator:
 
     def _claim_phase_one(
         self, request: VerticalSliceRequest, actor: SliceActor, request_sha: str
-    ) -> ExecutionResult | None:
+    ) -> tuple[ExecutionResult | None, str]:
         with self._transaction() as connection:
-            self._require_actor(connection, actor)
+            # The durable row is read first, inside the write lock, so a revoked or
+            # downgraded actor can never reach the replay lookup below.
+            db_role = self._require_actor(connection, actor)
             row = connection.execute(
                 "SELECT request_sha256, status FROM media_slice_claims "
                 "WHERE project_id = ? AND idempotency_key = ?",
@@ -750,10 +783,18 @@ class RealMediaVerticalSliceOrchestrator:
                 if str(row["request_sha256"]) != request_sha:
                     raise IdempotencyConflictError("idempotency_key reused for a different request")
                 if str(row["status"]) == "COMPLETED":
-                    return ExecutionResult(
-                        passport=self._load_passport(connection, request),
-                        report=None,
-                        replayed=True,
+                    passport = self._load_passport(connection, request)
+                    if passport.actor_id != actor.actor_id:
+                        raise IdempotencyConflictError(
+                            "idempotency_key reused by a different actor"
+                        )
+                    if passport.actor_role != db_role:
+                        raise ActorRoleMismatchError(
+                            "the actor role changed after this slice was sealed"
+                        )
+                    return (
+                        ExecutionResult(passport=passport, report=None, replayed=True),
+                        db_role,
                     )
                 raise SliceStateError("a render for this idempotency_key is in progress")
             now = _now()
@@ -763,7 +804,7 @@ class RealMediaVerticalSliceOrchestrator:
                 "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?)",
                 (request.project_id, request.idempotency_key, request_sha, now, now),
             )
-        return None
+        return None, db_role
 
     def _record_claim_cas(
         self, request: VerticalSliceRequest, cas_path: Path, cas_sha: str
@@ -835,11 +876,27 @@ class RealMediaVerticalSliceOrchestrator:
         stream: Any,
         outcome: StackOutcome,
         before_seal: Callable[[], None] | None,
+        captured_role: str,
     ) -> ExecutionResult:
         if before_seal is not None:
             before_seal()
         with self._transaction() as connection:
-            self._require_actor(connection, actor)
+            # Short re-verification inside the seal transaction: no media IO here.
+            # The captured role is the DB role read in Phase 1; a change since then
+            # (or a revocation) aborts the seal and the caller rolls the claim back.
+            seal_row = connection.execute(
+                "SELECT role, status FROM media_slice_actors WHERE actor_id = ?",
+                (actor.actor_id,),
+            ).fetchone()
+            if seal_row is None:
+                raise ActorNotAuthorizedError(f"unknown actor: {actor.actor_id}")
+            if str(seal_row["status"]) != "ACTIVE":
+                raise ActorNotAuthorizedError(f"actor {actor.actor_id} is not ACTIVE")
+            db_role = str(seal_row["role"])
+            if db_role not in ALLOWED_ROLES:
+                raise ActorNotAuthorizedError(f"actor {actor.actor_id} has no render role")
+            if db_role != captured_role:
+                raise ActorRoleMismatchError("actor role changed since the run started")
             previous = connection.execute(
                 "SELECT sequence, passport_sha256 FROM media_slice_passports "
                 "WHERE project_id = ? ORDER BY sequence DESC LIMIT 1",
@@ -864,7 +921,7 @@ class RealMediaVerticalSliceOrchestrator:
                 idempotency_key=request.idempotency_key,
                 request_sha256=request_sha,
                 actor_id=actor.actor_id,
-                actor_role=actor.role,
+                actor_role=db_role,
                 source_file_sha256=stream.source_file_sha256,
                 source_in=_fraction_text(request.source_in),
                 source_out=_fraction_text(request.source_out),

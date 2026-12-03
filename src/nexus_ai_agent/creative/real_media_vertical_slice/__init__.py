@@ -54,6 +54,7 @@ from nexus_ai_agent.creative.real_media_vertical_slice.portrait_scene_omega_exec
 )
 from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
     ActorNotAuthorizedError,
+    ActorRoleMismatchError,
     ExecutionResult,
     FullMediaPassportAudit,
     IdempotencyConflictError,
@@ -76,6 +77,7 @@ __all__ = [
     "PORTRAIT_OPERATIONS",
     "SCENE_OPERATIONS",
     "ActorNotAuthorizedError",
+    "ActorRoleMismatchError",
     "DecodedMediaStream",
     "ExecutionResult",
     "FullMediaPassportAudit",

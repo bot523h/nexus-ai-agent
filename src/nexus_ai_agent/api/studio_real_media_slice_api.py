@@ -9,6 +9,16 @@ The durable engine is imported lazily inside the handlers: a minimal CI job that
 only collects the app must not need PyAV, NumPy or SQLite at import time.  Every
 blocking engine call runs through :func:`asyncio.to_thread`, so a multi-second
 render never stalls the event loop.
+
+**Identity assurance.** These routes authenticate the caller with the shared
+dashboard credential only, so the ``actor_id`` is a client *claim* asserted by
+that credential.  The role is not a claim the caller can choose: the
+``media_slice_actors`` row is the single authority, and a body/header role that
+disagrees with it is refused with ``403`` and the fixed code
+``ACTOR_ROLE_MISMATCH``.  Every response therefore states
+``identity_assurance = SHARED_CREDENTIAL_ASSERTED_ACTOR`` (in the response body
+only, never inside the signed passport).  The ``X-Studio-Caller-Role`` header is
+accepted as a consistency check only; it never selects a role and is optional.
 """
 
 from __future__ import annotations
@@ -28,6 +38,7 @@ from nexus_ai_agent.api.studio_session import require_studio_caller
 
 __all__ = [
     "CALLER_ROLE_HEADER",
+    "IDENTITY_ASSURANCE",
     "reset_cached_orchestrators",
     "router",
 ]
@@ -35,8 +46,9 @@ __all__ = [
 router = APIRouter(prefix="/api/v1/studio/real-media-slice", tags=["studio-real-media-slice"])
 
 CALLER_ROLE_HEADER: Final[str] = "X-Studio-Caller-Role"
+#: The actor_id is asserted by the shared dashboard credential, not proven per user.
+IDENTITY_ASSURANCE: Final[str] = "SHARED_CREDENTIAL_ASSERTED_ACTOR"
 _FRACTION_TEXT = re.compile(r"^-?\d+(/\d+)?$")
-_ALLOWED_CALLER_ROLES: Final[frozenset[str]] = frozenset({"studio_admin", "renderer"})
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -137,14 +149,10 @@ def _require_project(project_id: str) -> None:
         raise HTTPException(status_code=403, detail="project is not allowlisted")
 
 
-def _require_role(request: Request, body_role: str) -> None:
-    caller_role = request.headers.get(CALLER_ROLE_HEADER, "").strip()
-    if caller_role not in _ALLOWED_CALLER_ROLES:
-        raise HTTPException(status_code=403, detail="caller role is not bound to a renderer")
-    if caller_role != body_role:
-        raise HTTPException(
-            status_code=403, detail="requested actor_role exceeds the bound caller role"
-        )
+def _caller_header_role(request: Request) -> str | None:
+    """The optional ``X-Studio-Caller-Role`` claim; it never selects a role."""
+    value = request.headers.get(CALLER_ROLE_HEADER, "").strip()
+    return value or None
 
 
 def _http_exception(exc: Exception) -> HTTPException:
@@ -156,6 +164,7 @@ def _http_exception(exc: Exception) -> HTTPException:
     )
     from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
         ActorNotAuthorizedError,
+        ActorRoleMismatchError,
         IdempotencyConflictError,
         ProjectNotAllowedError,
         SliceRequestValidationError,
@@ -163,6 +172,15 @@ def _http_exception(exc: Exception) -> HTTPException:
         SliceStateError,
     )
 
+    if isinstance(exc, ActorRoleMismatchError):
+        # Fixed code, no durable role echoed back to the caller.
+        return HTTPException(
+            status_code=403,
+            detail={
+                "code": "ACTOR_ROLE_MISMATCH",
+                "message": "actor role does not match the durable record",
+            },
+        )
     if isinstance(exc, (ProjectNotAllowedError, ActorNotAuthorizedError)):
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, (IdempotencyConflictError, SliceStateError, SliceRevisionDecisionError)):
@@ -207,7 +225,6 @@ async def execute(request: Request) -> dict[str, object]:
     require_studio_caller(request, request.headers.get("authorization"))
     body = await _body(request, ExecuteBody)
     _require_project(body.project_id)
-    _require_role(request, body.actor_role)
     from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
         SliceActor,
         VerticalSliceRequest,
@@ -225,7 +242,11 @@ async def execute(request: Request) -> dict[str, object]:
             crossfade_law=body.crossfade_law,
             export_profile=body.export_profile,
         )
-        actor = SliceActor(actor_id=body.actor_id, role=body.actor_role)
+        actor = SliceActor(
+            actor_id=body.actor_id,
+            role=body.actor_role,
+            caller_header_role=_caller_header_role(request),
+        )
         orchestrator = _orchestrator()
         result = await asyncio.to_thread(orchestrator.execute_vertical_slice, slice_request, actor)
     except HTTPException:
@@ -233,6 +254,7 @@ async def execute(request: Request) -> dict[str, object]:
     except Exception as exc:  # noqa: BLE001 - mapped deliberately
         raise _http_exception(exc) from exc
     return {
+        "identity_assurance": IDENTITY_ASSURANCE,
         "passport": result.passport.as_dict(),
         "quality": {
             "psnr_db": result.passport.psnr_db,
@@ -273,13 +295,16 @@ async def decision(request: Request) -> dict[str, object]:
     require_studio_caller(request, request.headers.get("authorization"))
     body = await _body(request, DecisionBody)
     _require_project(body.project_id)
-    _require_role(request, body.actor_role)
     from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
         SliceActor,
     )
 
     orchestrator = _orchestrator()
-    actor = SliceActor(actor_id=body.actor_id, role=body.actor_role)
+    actor = SliceActor(
+        actor_id=body.actor_id,
+        role=body.actor_role,
+        caller_header_role=_caller_header_role(request),
+    )
     try:
         result = await asyncio.to_thread(
             orchestrator.accept_or_reject_revision,
@@ -294,6 +319,7 @@ async def decision(request: Request) -> dict[str, object]:
     except Exception as exc:  # noqa: BLE001 - mapped deliberately
         raise _http_exception(exc) from exc
     return {
+        "identity_assurance": IDENTITY_ASSURANCE,
         "project_id": result.project_id,
         "idempotency_key": result.idempotency_key,
         "decision": result.decision,
