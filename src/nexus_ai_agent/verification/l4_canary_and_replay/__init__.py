@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from nexus_ai_agent.verification.l4_canary_and_replay import independent_l4_verifier
 from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
     STUDENT_T_95_TABLE,
     DeterministicReplayOracle,
@@ -21,6 +22,10 @@ from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracl
     regularized_incomplete_beta,
     student_t_95,
     welford_variance_and_std,
+)
+from nexus_ai_agent.verification.l4_canary_and_replay.independent_l4_verifier import (
+    IndependentVerificationReport,
+    verify_independent_l4_trial_evidence,
 )
 from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
     ALLOWED_APPROVER_ROLES,
@@ -94,6 +99,7 @@ __all__ = [
     "DeterministicReplayVerdict",
     "ENV_KEYRING_PATH",
     "GumUncertaintyResult",
+    "IndependentVerificationReport",
     "InvalidCertificationRequestError",
     "KeyStatus",
     "KeyringColocationError",
@@ -129,6 +135,7 @@ __all__ = [
     "evaluate_wald_sprt",
     "evaluate_wald_sprt_stream",
     "harrell_davis_quantile",
+    "independent_l4_verifier",
     "jcs_sha256_hex",
     "kahan_neumaier_sum",
     "kolmogorov_smirnov_two_sample",
@@ -138,6 +145,7 @@ __all__ = [
     "student_t_95",
     "verify_canary_telemetry_signature",
     "verify_certification_bundle_signatures",
+    "verify_independent_l4_trial_evidence",
     "wasserstein_1_distance",
     "welford_variance_and_std",
 ]

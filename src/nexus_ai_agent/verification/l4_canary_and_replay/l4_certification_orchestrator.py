@@ -81,6 +81,9 @@ from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracl
     compute_gum_uncertainty,
     jcs_sha256_hex,
 )
+from nexus_ai_agent.verification.l4_canary_and_replay.independent_l4_verifier import (
+    verify_independent_l4_trial_evidence,
+)
 from nexus_ai_agent.verification.l4_canary_and_replay.universal_operation_surface_contract import (
     OperationMaturityTier,
     UniversalSurfaceContractRegistry,
@@ -989,6 +992,7 @@ class L4CertificationLedgerStore:
         self._lock = threading.RLock()
         self._clock = clock
         self._closed = False
+        self._rbac_revocation_aborts = 0
         self._secret_entries: dict[str, _KeyringSecretEntry] = {}
         self._actor_binding_secret: bytes = b""
         self._evidence_db_path = self._db_path.with_suffix(".proof_engine.sqlite3")
@@ -1066,6 +1070,10 @@ class L4CertificationLedgerStore:
     @property
     def keyring_colocated(self) -> bool:
         return self._keyring_colocated
+
+    @property
+    def rbac_revocation_aborts(self) -> int:
+        return self._rbac_revocation_aborts
 
     @property
     def authority_bridge(self) -> StudioUnifiedAuthorityBridge:
@@ -2296,6 +2304,8 @@ class L4CertificationLedgerStore:
         stage_disk_verified: bool,
         prev_hash: str,
         tamper_probe_ok: bool,
+        baseline_latencies_ms: Sequence[float] = (),
+        canary_latencies_ms: Sequence[float] = (),
     ) -> tuple[L4OperationProofRecord, dict[str, bool]]:
         """Derive non-circular G1..G10 verdicts strictly from independent runtime evidence."""
         input_digest = replay_report.trials[0].input_canonical_sha256
@@ -2314,8 +2324,43 @@ class L4CertificationLedgerStore:
             threshold=slo_target_p95_ms,
             threshold_direction="MAX",
         )
-        gum_expanded_u_ms = max(1.0e-6, gum_trial.expanded_uncertainty)
+        gum_canary = (
+            compute_gum_uncertainty(
+                canary_latencies_ms,
+                threshold=slo_target_p95_ms,
+                threshold_direction="MAX",
+            )
+            if len(canary_latencies_ms) > 0
+            else gum_trial
+        )
+        # D7: Do NOT clamp zero-jitter expanded uncertainty to 1e-6 when canary GUM is non-PASS.
+        gum_expanded_u_ms = (
+            max(1.0e-6, gum_trial.expanded_uncertainty)
+            if (
+                canary_report.proof_engine_gum_state == "PASS"
+                and gum_canary.expanded_uncertainty > 0.0
+            )
+            else 0.0
+        )
         canary_mean_ms = canary_report.latency_shift.canary_mean_ms
+
+        ind_report = verify_independent_l4_trial_evidence(
+            trials=replay_report.trials,
+            min_required_trials=3,
+            zero_resource_leaks=replay_report.zero_resource_leaks,
+            real_runtime_handler_invoked=replay_report.real_runtime_handler_invoked,
+            authority_bridge_verified=replay_report.authority_bridge_verified,
+            atomic_publish_verified=replay_report.atomic_publish_verified,
+            stage_disk_verified=stage_disk_verified,
+            canary_observations=canary_report.sprt.observations,
+            canary_failures=canary_report.sprt.failures,
+            baseline_latencies_ms=baseline_latencies_ms,
+            canary_latencies_ms=canary_latencies_ms,
+            burn_windows=canary_report.burn_windows,
+            telemetry_stale=bool(canary_report.metadata.get("telemetry_stale", False)),
+            slo_target_p95_ms=slo_target_p95_ms,
+            sprt_config=self._canary_gate.sprt_config,
+        )
 
         g1_ok = bool(
             replay_report.verdict == DeterministicReplayVerdict.PROVEN_DETERMINISTIC
@@ -2341,6 +2386,7 @@ class L4CertificationLedgerStore:
                 w.total > 0 and w.burn_rate < (14.4 if w.label == "short_1h" else 6.0)
                 for w in canary_report.burn_windows
             )
+            and (len(canary_latencies_ms) == 0 or ind_report.verdict == "PASS")
         )
         g7_ok = bool(len(prev_hash) == 64 and bool(canary_report.receipt_jcs_sha256))
         g8_ok = bool(
@@ -2358,10 +2404,15 @@ class L4CertificationLedgerStore:
             and math.isfinite(gum_expanded_u_ms)
             and (canary_mean_ms + gum_expanded_u_ms <= slo_target_p95_ms)
             and (duration_ms + gum_expanded_u_ms <= slo_target_p95_ms)
+            and (len(canary_latencies_ms) == 0 or ind_report.verdict == "PASS")
         )
 
         # Non-circular independent_verifier_verdict & fixed SLO quality_threshold
-        independent_verdict = "PASS" if (g1_ok and g6_ok and g10_ok) else "VIOLATED"
+        independent_verdict = (
+            ind_report.verdict
+            if len(canary_latencies_ms) > 0 and not (g1_ok and g6_ok and g10_ok)
+            else ("PASS" if (g1_ok and g6_ok and g10_ok) else "VIOLATED")
+        )
 
         telemetry = L4ProductionTelemetryRecord(
             input_sha256=input_digest,
@@ -2627,13 +2678,56 @@ class L4CertificationLedgerStore:
             long_window_observations if long_window_observations is not None else long_window_total
         )
 
+        def _strict_nonneg_int(val: Any, name: str) -> int:
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > 10**18:
+                raise InvalidCertificationRequestError(
+                    f"{name} must be a non-bool integer in [0, 10^18]"
+                )
+            return int(val)
+
+        def _strict_nonneg_float(val: Any, name: str) -> float:
+            if isinstance(val, bool) or not isinstance(val, (int, float, Fraction)):
+                raise InvalidCertificationRequestError(f"{name} must be a finite numeric value")
+            try:
+                fval = float(val)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise InvalidCertificationRequestError(f"{name} overflow or invalid float") from exc
+            if not math.isfinite(fval) or fval < 0.0:
+                raise InvalidCertificationRequestError(f"{name} must be finite and >= 0.0")
+            return fval
+
+        _strict_nonneg_int(canary_observations, "canary_observations")
+        _strict_nonneg_int(canary_failures, "canary_failures")
+        if short_window_failures is not None:
+            _strict_nonneg_int(short_window_failures, "short_window_failures")
+        if eff_sw_obs is not None:
+            _strict_nonneg_int(eff_sw_obs, "short_window_observations")
+        if long_window_failures is not None:
+            _strict_nonneg_int(long_window_failures, "long_window_failures")
+        if eff_lw_obs is not None:
+            _strict_nonneg_int(eff_lw_obs, "long_window_observations")
+        if not isinstance(baseline_latencies_ms, Sequence) or isinstance(
+            baseline_latencies_ms, (str, bytes)
+        ):
+            raise InvalidCertificationRequestError("baseline_latencies_ms must be a sequence")
+        if not isinstance(canary_latencies_ms, Sequence) or isinstance(
+            canary_latencies_ms, (str, bytes)
+        ):
+            raise InvalidCertificationRequestError("canary_latencies_ms must be a sequence")
+        clean_baseline_lat = [
+            _strict_nonneg_float(x, "baseline_latencies_ms") for x in baseline_latencies_ms
+        ]
+        clean_canary_lat = [
+            _strict_nonneg_float(x, "canary_latencies_ms") for x in canary_latencies_ms
+        ]
+
         try:
             payload_sha256 = jcs_sha256_hex(dict(payload))
             request_envelope = {
                 "actor_id": actor_id,
-                "baseline_latencies_ms": [float(x) for x in baseline_latencies_ms],
+                "baseline_latencies_ms": clean_baseline_lat,
                 "canary_failures": canary_failures,
-                "canary_latencies_ms": [float(x) for x in canary_latencies_ms],
+                "canary_latencies_ms": clean_canary_lat,
                 "canary_observations": canary_observations,
                 "long_window_failures": long_window_failures,
                 "long_window_observations": eff_lw_obs,
@@ -2816,7 +2910,16 @@ class L4CertificationLedgerStore:
         try:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                verified_actor_id, verified_role = self._verify_actor_rbac_in_tx(conn, actor_id)
+                try:
+                    verified_actor_id, verified_role = self._verify_actor_rbac_in_tx(conn, actor_id)
+                except (
+                    UnauthenticatedCertificationActorError,
+                    UnauthorizedCertificationRoleError,
+                ):
+                    self._rbac_revocation_aborts += 1
+                    conn.rollback()
+                    self._mark_attempt_status(attempt_fencing_token, "RBAC_REVOKED_ABORTED")
+                    raise
 
                 existing_race = conn.execute(
                     "SELECT request_jcs_sha256, bundle_json "
@@ -2896,6 +2999,8 @@ class L4CertificationLedgerStore:
                     stage_disk_verified=stage_disk_verified,
                     prev_hash=prev_hash,
                     tamper_probe_ok=True,
+                    baseline_latencies_ms=clean_baseline_lat,
+                    canary_latencies_ms=clean_canary_lat,
                 )
                 probe_bundle = self._sign_bundle_draft(
                     L4CertificationBundle(
@@ -2944,6 +3049,8 @@ class L4CertificationLedgerStore:
                     stage_disk_verified=stage_disk_verified,
                     prev_hash=prev_hash,
                     tamper_probe_ok=tamper_probe_ok,
+                    baseline_latencies_ms=clean_baseline_lat,
+                    canary_latencies_ms=clean_canary_lat,
                 )
                 proof_ver = verify_l4_claim(proof_record, self._key_ring)
 
@@ -3116,6 +3223,10 @@ class L4CertificationLedgerStore:
             if bundle.certification_id == certification_id:
                 return bundle
         return None
+
+    def list_records(self) -> tuple[L4CertificationBundle, ...]:
+        """Return all verified persisted ``L4CertificationBundle`` records in sequence order."""
+        return self._verify_all_records_and_load()
 
     def list_certified_operations(self) -> tuple[str, ...]:
         """Return sorted distinct operation_ids holding an intact, verified L4 certification."""

@@ -70,7 +70,7 @@ def _strict_int(value: object, field_name: str) -> int:
 
 
 def _strict_float(value: object, field_name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):
         raise HTTPException(status_code=400, detail=f"invalid_{field_name}")
     try:
         out = float(value)

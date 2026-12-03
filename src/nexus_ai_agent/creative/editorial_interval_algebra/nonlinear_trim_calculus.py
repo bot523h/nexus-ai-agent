@@ -59,10 +59,12 @@ __all__ = [
     "EditorialTrimError",
     "JLSplitEditResult",
     "JLSplitKind",
+    "MissingCorrelationError",
     "ThreeFourPointEditSolution",
     "TrimEdge",
     "TrimOperationResult",
     "apply_jl_split_edit",
+    "compute_correlated_mixed_energy",
     "compute_crossfade_mixed_power",
     "estimate_pearson_correlation",
     "ripple_trim",
@@ -75,6 +77,10 @@ __all__ = [
 
 class EditorialTrimError(ValueError):
     """Raised when an editorial trim violates handle bounds, topology, or conservation laws."""
+
+
+class MissingCorrelationError(EditorialTrimError, TypeError):
+    """Raised when J/L crossfade correlation ``rho`` is omitted (Deliverable D12)."""
 
 
 class TrimEdge(str, Enum):
@@ -720,27 +726,78 @@ def _strict_finite_float(value: Any, *, name: str) -> float:
     return out
 
 
+def compute_correlated_mixed_energy(
+    gain_left: float,
+    gain_right: float,
+    power_left: float,
+    power_right: float,
+    rho: float,
+) -> float:
+    """Compute correlated mixed power ``g_L^2 P_L + g_R^2 P_R + 2 g_L g_R rho sqrt(P_L P_R)`` (D12).
+
+    ``rho`` is strictly required (no default ``0.0``).
+    For ``(g_L=1, g_R=1, P_L=4, P_R=9)``:
+    - ``rho = +1.0`` -> ``4 + 9 + 12 = 25.0``
+    - ``rho = -1.0`` -> ``4 + 9 - 12 = 1.0``
+    - ``rho = 0.0``  -> ``4 + 9 + 0  = 13.0``
+    """
+    g_l = _strict_finite_float(gain_left, name="gain_left")
+    g_r = _strict_finite_float(gain_right, name="gain_right")
+    p_l = _strict_finite_float(power_left, name="power_left")
+    p_r = _strict_finite_float(power_right, name="power_right")
+    corr = _strict_finite_float(rho, name="rho")
+    if p_l < 0.0 or p_r < 0.0:
+        raise ValueError("power_left and power_right must be >= 0.0")
+    if not (-1.0 <= corr <= 1.0):
+        raise ValueError("rho must lie in [-1.0, 1.0]")
+    cross_term = 2.0 * g_l * g_r * corr * math.sqrt(p_l * p_r)
+    return max(0.0, kahan_neumaier_sum((g_l * g_l * p_l, g_r * g_r * p_r, cross_term)))
+
+
 def compute_crossfade_mixed_power(
     theta: float,
     left_power: float,
     right_power: float,
-    correlation_coefficient: float = 0.0,
+    correlation_coefficient: float | None = None,
+    *,
+    rho: float | None = None,
 ) -> float:
-    """Compute instantaneous crossfade mixed power with cross-correlation ``rho in [-1, 1]``.
+    """Compute instantaneous crossfade mixed power with explicit correlation ``rho in [-1, 1]``.
 
-    ``P_mix = g_L^2 P_L + g_R^2 P_R + 2 g_L g_R rho sqrt(P_L P_R)``
+    Supports both:
+    - 4-arg angle form: ``compute_crossfade_mixed_power(theta, left_power, right_power, rho)``
+    - explicit gain form: ``compute_crossfade_mixed_power(g_L, g_R, P_L, P_R, rho=...)``
+    Omitting ``correlation_coefficient``/``rho`` raises ``TypeError`` (no silent ``0.0`` default).
     """
+    if rho is not None:
+        if correlation_coefficient is None:
+            raise TypeError(
+                "compute_crossfade_mixed_power(g_L, g_R, P_L, P_R, *, rho=...) "
+                "requires 4 positional arguments"
+            )
+        return compute_correlated_mixed_energy(
+            theta,
+            left_power,
+            right_power,
+            correlation_coefficient,
+            rho,
+        )
+    if correlation_coefficient is None:
+        raise MissingCorrelationError(
+            "compute_crossfade_mixed_power() missing required argument: "
+            "'correlation_coefficient' (or 'rho')"
+        )
     th = _strict_finite_float(theta, name="theta")
     pl = _strict_finite_float(left_power, name="left_power")
     pr = _strict_finite_float(right_power, name="right_power")
-    rho = _strict_finite_float(correlation_coefficient, name="correlation_coefficient")
+    corr = _strict_finite_float(correlation_coefficient, name="correlation_coefficient")
     if pl < 0.0 or pr < 0.0:
         raise ValueError("left_power and right_power must be >= 0.0")
-    if not (-1.0 <= rho <= 1.0):
+    if not (-1.0 <= corr <= 1.0):
         raise ValueError("correlation_coefficient must lie in [-1.0, 1.0]")
     g_l = math.cos(th)
     g_r = math.sin(th)
-    cross_term = 2.0 * g_l * g_r * rho * math.sqrt(pl * pr)
+    cross_term = 2.0 * g_l * g_r * corr * math.sqrt(pl * pr)
     return max(0.0, kahan_neumaier_sum((g_l * g_l * pl, g_r * g_r * pr, cross_term)))
 
 
@@ -787,10 +844,10 @@ class JLSplitEditResult:
     mixed_acoustic_energy: float
     energy_conserved: bool
     receipt_sha256: str
+    correlation_coefficient: float
+    mixed_signal_power: float
     gain_power_normalized: bool = True
     statistical_independence_assumed: bool = True
-    correlation_coefficient: float = 0.0
-    mixed_signal_power: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -877,7 +934,7 @@ def apply_jl_split_edit(
             raise ValueError("correlation_coefficient must lie in [-1.0, 1.0]")
         independence_assumed = rho == 0.0
     else:
-        raise EditorialTrimError(
+        raise MissingCorrelationError(
             "correlation_coefficient (rho in [-1.0, 1.0]) or (left_samples, right_samples) "
             "is required; silent rho=0.0 independence assumption is forbidden"
         )

@@ -2,10 +2,16 @@
 
 Exposes ``/api/v1/studio/l4-certification`` behind the canonical Studio bearer/session
 gate (:func:`~nexus_ai_agent.api.studio_session.require_studio_caller`) plus:
-- Zero default actor seeding (``"studio-default-certifier"`` eliminated);
+- Zero default actor seeding (implicit default certifier fallback eliminated);
 - ``configured_projects()`` (``NEXUS_STUDIO_PROJECT_IDS``) allowlist enforcement (HTTP 403);
 - Zero-trust server-bound actor authorization via authenticated caller principal or
-  server-HMAC ``x-nexus-actor-signature`` over ``f"{caller_id}:{actor_id}:{role}"``;
+  server-HMAC ``x-nexus-actor-signature`` / ``X-Studio-Actor-Signature`` over
+  ``f"{caller_id}:{actor_id}:{role}"`` using dedicated ``NEXUS_L4_ACTOR_BINDING_SECRET``
+  (>= 32 bytes, >= 16 distinct bytes, strictly independent of and never derived from
+  ``NEXUS_DASHBOARD_TOKEN`` / ``api_dashboard_token``; reconciles with PR #383
+  Constitutional Invariant 19 per-session/server-secret actor binding);
+- External ``0o600`` secret keyring (``NEXUS_L4_KEYRING_PATH``) outside SQLite ledger
+  (``NEXUS_L4_CERT_LEDGER_DB_PATH``) with ``GET /readiness`` health verification;
 - HMAC-SHA256 ``telemetry_signature`` verification on canary certification payloads;
 - Persistent cached ``L4CertificationLedgerStore`` with L4 state reconstruction across
   restarts and ``asyncio.to_thread(...)`` non-blocking execution.
@@ -87,16 +93,74 @@ def _extract_verified_caller_id(request: Request) -> str:
     return derive_studio_caller_id(configured or cookie_val)
 
 
-def resolve_actor_binding_secret(store: Any) -> bytes:
-    """Resolve server-private HMAC secret used to sign ``x-nexus-actor-signature``."""
+class _L4LedgerUnconfiguredError(Exception):
+    """Raised when ``NEXUS_L4_CERT_LEDGER_DB_PATH`` is unset (D2 fail-closed 503)."""
+
+
+def _unconfigured_ledger_503_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "l4_certification_ledger_unconfigured",
+            "error": "L4_LEDGER_NOT_CONFIGURED",
+        },
+    )
+
+
+def resolve_actor_binding_secret(store: Any = None) -> bytes:
+    """Resolve server-private HMAC secret used to sign ``x-nexus-actor-signature`` (F7)."""
+    from nexus_ai_agent.config.settings import get_settings
+
     env_raw = os.environ.get(ENV_ACTOR_BINDING_SECRET, "").strip()
     if env_raw:
-        return hashlib.sha256(b"nexus.l4.actor_env.v1:" + env_raw.encode()).digest()
-    return hmac.new(
-        store.active_hmac_secret_bytes(),
-        b"nexus.l4.actor_binding.v1",
-        hashlib.sha256,
-    ).digest()
+        raw_bytes = env_raw.encode("utf-8")
+        if len(raw_bytes) < 32:
+            raise ValueError(
+                f"{ENV_ACTOR_BINDING_SECRET} must be at least 32 bytes (got {len(raw_bytes)})"
+            )
+        bearer_candidates = {
+            os.environ.get("NEXUS_DASHBOARD_TOKEN", "").strip(),
+            (get_settings().api_dashboard_token or "").strip(),
+        }
+        for tok in bearer_candidates:
+            if not tok:
+                continue
+            tok_bytes = tok.encode("utf-8")
+            tok_sha_hex = hashlib.sha256(tok_bytes).hexdigest()
+            tok_sha_raw = hashlib.sha256(tok_bytes).digest()
+            tok_pref_hex = hashlib.sha256(
+                b"nexus.studio.actor_binding.key.v1:" + tok_bytes
+            ).hexdigest()
+            tok_pref_raw = hashlib.sha256(
+                b"nexus.studio.actor_binding.key.v1:" + tok_bytes
+            ).digest()
+            if env_raw in (tok, tok_sha_hex, tok_pref_hex) or raw_bytes in (
+                tok_bytes,
+                tok_sha_raw,
+                tok_pref_raw,
+            ):
+                raise ValueError(
+                    f"{ENV_ACTOR_BINDING_SECRET} must be independent of Studio bearer token"
+                )
+        if len(set(raw_bytes)) < 16:
+            raise ValueError(
+                f"{ENV_ACTOR_BINDING_SECRET} must contain at least 16 distinct byte values"
+            )
+        return hashlib.sha256(b"nexus.l4.actor_env.v1:" + raw_bytes).digest()
+
+    if store is not None:
+        if hasattr(store, "actor_binding_secret_bytes"):
+            return bytes(store.actor_binding_secret_bytes())
+        return hmac.new(
+            store.active_hmac_secret_bytes(),
+            b"nexus.l4.actor_binding.v1",
+            hashlib.sha256,
+        ).digest()
+
+    raise ValueError(
+        f"{ENV_ACTOR_BINDING_SECRET} is not configured and no L4CertificationLedgerStore "
+        "was supplied"
+    )
 
 
 def resolve_telemetry_secret(store: Any) -> bytes:
@@ -196,10 +260,7 @@ def _resolve_ledger(request: Request) -> Any:
     elif env_path:
         db_path = Path(env_path).resolve()
     else:
-        raise HTTPException(
-            status_code=503,
-            detail="l4_certification_ledger_unconfigured",
-        )
+        raise _L4LedgerUnconfiguredError("l4_certification_ledger_unconfigured")
 
     override_kr = getattr(request.app.state, "l4_certification_keyring_path", None)
     env_kr = os.environ.get(ENV_KEYRING_PATH, "").strip()
@@ -266,9 +327,18 @@ def _verify_bound_actor(
 
     if actor_id != caller_id:
         sig = str(
-            request.headers.get("x-nexus-actor-signature") or payload.get("actor_signature") or ""
+            request.headers.get("x-nexus-actor-signature")
+            or request.headers.get("x-studio-actor-signature")
+            or payload.get("actor_signature")
+            or ""
         )
-        secret = resolve_actor_binding_secret(store)
+        try:
+            secret = resolve_actor_binding_secret(store)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"invalid_actor_binding_secret_configuration:{exc}",
+            ) from exc
         if not verify_actor_binding_signature(
             caller_id,
             actor_id,
@@ -493,11 +563,15 @@ def _raise_http_for_cert_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/approve-operation", dependencies=[Depends(require_studio_caller)])
+@router.post(
+    "/approve-operation",
+    dependencies=[Depends(require_studio_caller)],
+    response_model=None,
+)
 async def approve_operation(
     request: Request,
     payload: dict[str, object] = _JSON_BODY,
-) -> dict[str, object]:
+) -> dict[str, object] | JSONResponse:
     """Record dual-control approval from a server-bound APPROVER/CERTIFIER/OWNER."""
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
         ALLOWED_APPROVER_ROLES,
@@ -505,7 +579,10 @@ async def approve_operation(
     )
 
     enforce_project_allowlist(request, payload)
-    store = await asyncio.to_thread(_resolve_ledger, request)
+    try:
+        store = await asyncio.to_thread(_resolve_ledger, request)
+    except _L4LedgerUnconfiguredError:
+        return _unconfigured_ledger_503_response()
     approver_id, approver_role = await asyncio.to_thread(
         lambda: _verify_bound_actor(request, store, payload, actor_field="approver_id")
     )
@@ -535,11 +612,15 @@ async def approve_operation(
     return dict(rec.to_dict())
 
 
-@router.post("/certify-operation", dependencies=[Depends(require_studio_caller)])
+@router.post(
+    "/certify-operation",
+    dependencies=[Depends(require_studio_caller)],
+    response_model=None,
+)
 async def certify_operation(
     request: Request,
     payload: dict[str, object] = _JSON_BODY,
-) -> dict[str, object]:
+) -> dict[str, object] | JSONResponse:
     """Execute 3-phase L4 certification with server-bound RBAC and signed telemetry."""
     from nexus_ai_agent.nagar.l4_golden_certification import CERTIFIED_OPERATIONS
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
@@ -551,7 +632,10 @@ async def certify_operation(
     )
 
     enforce_project_allowlist(request, payload)
-    store = await asyncio.to_thread(_resolve_ledger, request)
+    try:
+        store = await asyncio.to_thread(_resolve_ledger, request)
+    except _L4LedgerUnconfiguredError:
+        return _unconfigured_ledger_503_response()
     actor_id, actor_role = await asyncio.to_thread(
         lambda: _verify_bound_actor(request, store, payload, actor_field="actor_id")
     )
@@ -695,15 +779,18 @@ async def certify_operation(
         _raise_http_for_cert_error(exc)
 
 
-@router.get("/readiness", dependencies=[Depends(require_studio_caller)])
-async def l4_certification_readiness(request: Request) -> dict[str, object]:
+@router.get("/readiness", dependencies=[Depends(require_studio_caller)], response_model=None)
+async def l4_certification_readiness(request: Request) -> dict[str, object] | JSONResponse:
     """Return L4 certification ledger & keyring readiness status (F1c)."""
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
         L4CertificationError,
     )
 
     enforce_project_allowlist(request)
-    store = await asyncio.to_thread(_resolve_ledger, request)
+    try:
+        store = await asyncio.to_thread(_resolve_ledger, request)
+    except _L4LedgerUnconfiguredError:
+        return _unconfigured_ledger_503_response()
 
     def _probe() -> dict[str, object]:
         chain_ok, chain_errors = store.verify_hash_chain()
@@ -722,15 +809,22 @@ async def l4_certification_readiness(request: Request) -> dict[str, object]:
         raise HTTPException(status_code=503, detail=f"ledger_integrity_error:{exc}") from exc
 
 
-@router.get("/surface-contracts", dependencies=[Depends(require_studio_caller)])
-async def list_surface_contracts(request: Request) -> dict[str, object]:
+@router.get(
+    "/surface-contracts",
+    dependencies=[Depends(require_studio_caller)],
+    response_model=None,
+)
+async def list_surface_contracts(request: Request) -> dict[str, object] | JSONResponse:
     """List ``UniversalSurfaceContractRegistry`` bindings reconstructed from ledger."""
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
         L4CertificationError,
     )
 
     enforce_project_allowlist(request)
-    store = await asyncio.to_thread(_resolve_ledger, request)
+    try:
+        store = await asyncio.to_thread(_resolve_ledger, request)
+    except _L4LedgerUnconfiguredError:
+        return _unconfigured_ledger_503_response()
 
     def _load_contracts() -> dict[str, object]:
         certified_ops = store.list_certified_operations()
@@ -752,18 +846,25 @@ async def list_surface_contracts(request: Request) -> dict[str, object]:
         raise HTTPException(status_code=500, detail=f"ledger_integrity_error:{exc}") from exc
 
 
-@router.get("/bundles/{certification_id}", dependencies=[Depends(require_studio_caller)])
+@router.get(
+    "/bundles/{certification_id}",
+    dependencies=[Depends(require_studio_caller)],
+    response_model=None,
+)
 async def get_certification_bundle(
     certification_id: str,
     request: Request,
-) -> dict[str, object]:
+) -> dict[str, object] | JSONResponse:
     """Retrieve a persisted certification bundle and verify its keyring & hash chain."""
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
         L4CertificationError,
     )
 
     enforce_project_allowlist(request)
-    store = await asyncio.to_thread(_resolve_ledger, request)
+    try:
+        store = await asyncio.to_thread(_resolve_ledger, request)
+    except _L4LedgerUnconfiguredError:
+        return _unconfigured_ledger_503_response()
 
     def _fetch() -> dict[str, object] | None:
         bundle = store.get_bundle(certification_id)

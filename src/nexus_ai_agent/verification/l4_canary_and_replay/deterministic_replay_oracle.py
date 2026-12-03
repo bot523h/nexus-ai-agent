@@ -392,22 +392,26 @@ def compute_gum_uncertainty(
     expanded_u = k_factor * u_c
 
     if thr_val is None:
-        verdict = "PASS"
+        verdict = "UNOBSERVED" if expanded_u <= 0.0 else "PASS"
     else:
         lo = estimate - expanded_u
         hi = estimate + expanded_u
         if threshold_direction == "MAX":
-            if hi <= thr_val:
-                verdict = "PASS"
-            elif lo > thr_val:
+            if lo > thr_val:
                 verdict = "VIOLATED"
+            elif expanded_u <= 0.0:
+                verdict = "UNOBSERVED"
+            elif hi <= thr_val:
+                verdict = "PASS"
             else:
                 verdict = "UNOBSERVED"
         else:
-            if lo >= thr_val:
-                verdict = "PASS"
-            elif hi < thr_val:
+            if hi < thr_val:
                 verdict = "VIOLATED"
+            elif expanded_u <= 0.0:
+                verdict = "UNOBSERVED"
+            elif lo >= thr_val:
+                verdict = "PASS"
             else:
                 verdict = "UNOBSERVED"
 
@@ -582,6 +586,7 @@ class DeterministicReplayVerdict(str, Enum):
     PROVEN_DETERMINISTIC = "PROVEN_DETERMINISTIC"
     PASS_DETERMINISTIC = "PROVEN_DETERMINISTIC"
     NONDETERMINISTIC_ARTIFACT_DRIFT = "NONDETERMINISTIC_ARTIFACT_DRIFT"
+    NON_DETERMINISTIC_DRIFT = "NONDETERMINISTIC_ARTIFACT_DRIFT"
     FAIL_NON_DETERMINISTIC = "NONDETERMINISTIC_ARTIFACT_DRIFT"
     NONDETERMINISTIC_RECEIPT_DRIFT = "NONDETERMINISTIC_RECEIPT_DRIFT"
     EXECUTION_FAILURE = "EXECUTION_FAILURE"

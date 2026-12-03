@@ -689,7 +689,7 @@ def test_orchestrator_and_api_full_branch_closure(
     # 2. Studio API cookie auth, env secrets, override db_path, and error handlers
     reset_ledger_cache()
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "cookie-token-secret")
-    monkeypatch.setenv(ENV_ACTOR_BINDING_SECRET, "env-actor-sec-01")
+    monkeypatch.setenv(ENV_ACTOR_BINDING_SECRET, "env-actor-sec-01-high-entropy-key-xyz987654321")
     monkeypatch.setenv(ENV_TELEMETRY_HMAC_SECRET, "env-telem-sec-01")
     get_settings.cache_clear()
 

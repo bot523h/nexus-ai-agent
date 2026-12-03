@@ -681,9 +681,9 @@ def evaluate_multi_window_burn_rate(
         threshold=slo_lat,
         threshold_direction="MAX",
     )
-    if gum_res.sample_count < 3:
-        return (slo_report.state.value, window_summaries, "UNOBSERVED")
-    sem_expanded = max(1.0e-6, gum_res.expanded_uncertainty)
+    if gum_res.sample_count < 3 or gum_res.expanded_uncertainty <= 0.0:
+        return (slo_report.state.value, window_summaries, gum_res.epistemic_state)
+    sem_expanded = gum_res.expanded_uncertainty
     total_obs = max(1, long_window_total)
     obs_fail_rate = min(1.0, max(0.0, float(long_window_failures) / float(total_obs)))
 
@@ -976,6 +976,10 @@ class WaldSPRTCanaryGate:
         elif slo_state == SLOState.WARNING_BURN.value:
             hold = True
             reasons.append("SLO_BURN_WARNING")
+
+        if any(w.total <= 0 for w in burn_windows):
+            hold = True
+            reasons.append("BURN_WINDOW_ZERO_OBSERVATIONS")
 
         if gum_state == "VIOLATED":
             abort = True
