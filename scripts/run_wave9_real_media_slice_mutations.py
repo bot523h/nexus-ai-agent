@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""70-mutant AST campaign for the Wave 9 real-media vertical slice.
+"""77-mutant AST campaign for the Wave 9 real-media vertical slice.
 
 Each mutant is produced by parsing the real module with :mod:`ast`, locating one
 node by *function name + literal value* (not by line number), applying one
@@ -48,6 +48,7 @@ MODULES: Final[dict[str, str]] = {
 TESTS: Final[tuple[str, ...]] = (
     "tests/unit/creative/real_media_vertical_slice",
     "tests/unit/api/test_studio_real_media_slice_api.py",
+    "tests/unit/api/test_studio_real_media_slice_actor_authority.py",
 )
 
 
@@ -107,6 +108,50 @@ def _first(candidates: list[Any], index: int, what: str) -> Any:
     if index >= len(candidates):
         raise LookupError(f"{what}: index {index} out of range ({len(candidates)} candidates)")
     return candidates[index]
+
+
+def _set_kwarg_expression(node: ast.AST, name: str, expression: str, index: int) -> None:
+    matches = [
+        keyword
+        for call in ast.walk(node)
+        if isinstance(call, ast.Call)
+        for keyword in call.keywords
+        if keyword.arg == name
+    ]
+    if index >= len(matches):
+        raise LookupError(f"keyword {name!r}: index {index} out of range ({len(matches)})")
+    matches[index].value = ast.parse(expression, mode="eval").body
+
+
+def _statement_blocks(node: ast.AST) -> list[list[ast.stmt]]:
+    blocks: list[list[ast.stmt]] = []
+    for parent in ast.walk(node):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(parent, field, None)
+            if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
+                blocks.append(block)
+    return blocks
+
+
+def _drop_if(node: ast.AST, match: str, index: int) -> None:
+    matches: list[tuple[list[ast.stmt], ast.If]] = []
+    for block in _statement_blocks(node):
+        for statement in block:
+            if isinstance(statement, ast.If) and match in ast.unparse(statement.test):
+                matches.append((block, statement))
+    if index >= len(matches):
+        raise LookupError(f"If containing {match!r}: index {index} out of range ({len(matches)})")
+    block, statement = matches[index]
+    block.remove(statement)
+
+
+def _replace_stmt(node: ast.AST, match: str, replacement: str) -> None:
+    for block in _statement_blocks(node):
+        for position, statement in enumerate(block):
+            if match in ast.unparse(statement):
+                block[position : position + 1] = ast.parse(replacement).body
+                return
+    raise LookupError(f"statement containing {match!r} not found")
 
 
 def _dict_by_key(node: ast.AST, key: str) -> ast.Dict:
@@ -190,6 +235,12 @@ def _mutate(tree: ast.Module, mutation: Mutation) -> None:
         nodes = [child for child in ast.walk(scope[0]) if isinstance(child, ast.Return)]
         node = _first(nodes, mutation.index, "Return")
         node.value = ast.Constant(None)
+    elif kind == "kwarg_expr":
+        _set_kwarg_expression(scope[0], str(mutation.match), str(mutation.arg), mutation.index)
+    elif kind == "drop_if":
+        _drop_if(scope[0], str(mutation.match), mutation.index)
+    elif kind == "replace_stmt":
+        _replace_stmt(scope[0], str(mutation.match), str(mutation.arg))
     else:  # pragma: no cover - guarded by the campaign list
         raise ValueError(f"unknown mutation kind: {kind}")
     ast.fix_missing_locations(tree)
@@ -815,11 +866,12 @@ MUTATIONS: Final[tuple[Mutation, ...]] = (
     ),
     Mutation(
         "M68",
-        "api",
-        "_require_role",
+        "orchestrator",
+        "_claim_phase_one",
         "cmp_swap",
         match="NotEq",
-        description="ignore the role binding",
+        index=1,
+        description="ignore replay actor ownership",
     ),
     Mutation(
         "M69",
@@ -839,6 +891,67 @@ MUTATIONS: Final[tuple[Mutation, ...]] = (
         arg=-2,
         description="map forbidden to 401",
     ),
+    # --- Wave 9 actor-identity hardening (round 381C): X1..X7 ---------------
+    Mutation(
+        "M71",
+        "orchestrator",
+        "_require_actor",
+        "drop_if",
+        match="actor.role",
+        description="X1: accept a claimed role that disagrees with the DB role",
+    ),
+    Mutation(
+        "M72",
+        "orchestrator",
+        "_seal_phase_three",
+        "kwarg_expr",
+        match="actor_role",
+        arg="actor.role",
+        description="X2: seal the passport with the claimed role, not the DB role",
+    ),
+    Mutation(
+        "M73",
+        "orchestrator",
+        "_seal_phase_three",
+        "drop_if",
+        match="ACTIVE",
+        description="X3: skip the seal status re-verification",
+    ),
+    Mutation(
+        "M74",
+        "orchestrator",
+        "accept_or_reject_revision",
+        "replace_stmt",
+        match="self._require_actor(connection, actor)",
+        arg="pass",
+        description="X4: record a decision without re-checking the actor role",
+    ),
+    Mutation(
+        "M75",
+        "api",
+        "execute",
+        "kwarg_expr",
+        match="role",
+        arg="_caller_header_role(request) or body.actor_role",
+        description="X5: take the actor role from the caller header again",
+    ),
+    Mutation(
+        "M76",
+        "orchestrator",
+        "_claim_phase_one",
+        "replace_stmt",
+        match="db_role = self._require_actor(connection, actor)",
+        arg="db_role = actor.role",
+        description="X6: replay before the in-transaction actor re-check",
+    ),
+    Mutation(
+        "M77",
+        "orchestrator",
+        "_seal_phase_three",
+        "drop_if",
+        match="captured_role",
+        description="X7: seal re-check compares status only (role equality dropped)",
+    ),
 )
 
 
@@ -849,8 +962,8 @@ def main() -> int:
     args = parser.parse_args()
 
     selected = [m for m in MUTATIONS if not args.only or m.id in set(args.only)]
-    if len(MUTATIONS) != 70:
-        print(f"campaign definition error: expected 70 mutants, found {len(MUTATIONS)}")
+    if len(MUTATIONS) != 77:
+        print(f"campaign definition error: expected 77 mutants, found {len(MUTATIONS)}")
         return 2
     _preflight()
     originals: dict[Path, bytes] = {}

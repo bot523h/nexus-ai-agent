@@ -137,11 +137,13 @@ def test_project_allowlist_is_403(client: TestClient, media: Path) -> None:
 
 
 def test_role_escalation_is_403(client: TestClient, media: Path) -> None:
+    # A header that disagrees with the durable role is refused.
     viewer = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": "viewer"}
     response = client.post(f"{BASE}/execute", json=_body(media), headers=viewer)
     assert response.status_code == 403
+    # The header is optional: a correct body with no header is still accepted.
     unbound = {"Authorization": f"Bearer {TOKEN}"}
-    assert client.post(f"{BASE}/execute", json=_body(media), headers=unbound).status_code == 403
+    assert client.post(f"{BASE}/execute", json=_body(media), headers=unbound).status_code == 200
     mismatch = {
         "Authorization": f"Bearer {TOKEN}",
         "X-Studio-Caller-Role": "renderer",

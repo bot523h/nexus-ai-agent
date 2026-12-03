@@ -41,6 +41,7 @@ placeholder text.
 | [W5 storage and local backup contract](architecture/W5_STORAGE_AND_BACKUP_CONTRACT.md) | W5 blob publication, local encrypted SQLite drill, threat boundaries, guarantees, and outstanding recovery gates. |
 | [architecture/DATA_AND_STORAGE.md](architecture/DATA_AND_STORAGE.md) | Every store, application-owned identity, Alembic chain, retention, portability, and what never enters a store. |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | Trust boundaries, STRIDE threat → control → evidence table, P0 audit follow-through, review checklist. |
+| [architecture/SECURITY.md § 4c](architecture/SECURITY.md#4c-real-media-slice-actor-identity-beforeafter) | Real-media slice actor identity, before/after: the durable `media_slice_actors` row becomes the single authority for the actor role, and the body role plus `X-Studio-Caller-Role` become claims (`identity_assurance = SHARED_CREDENTIAL_ASSERTED_ACTOR`). |
 | [architecture/OBSERVABILITY.md](architecture/OBSERVABILITY.md) | Structured events, metric policy, health semantics, inspection commands, the short alert list. |
 | [architecture/TRACING.md](architecture/TRACING.md) | Opt-in LangSmith tracing: the switch, the fail-closed bootstrap, the connectivity smoke, honest limits. |
 | [architecture/TESTING.md](architecture/TESTING.md) | Test taxonomy, the four gates, determinism rules, baseline numbers, honest gaps. |

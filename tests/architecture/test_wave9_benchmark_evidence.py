@@ -33,10 +33,18 @@ import yaml  # type: ignore[import-untyped]
 ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 SCRIPT: Final[Path] = ROOT / "scripts" / "benchmark_wave9_real_media_slice.py"
 ARTIFACTS: Final[Path] = ROOT / "docs" / "audits" / "benchmarks"
+#: Paths a later commit may touch without invalidating an artifact that names an
+#: earlier code revision.  The benchmark pair and the regenerated truth projection
+#: are themselves evidence, so rebinding them must not look like a code change.
 EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
     "docs/audits/benchmarks/",
     "docs/README.md",
     "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
+    "OPERATION_TRUTH.json",
+    "OPERATION_CONTRACT_MATRIX.md",
+    "L0_L4_MATURITY.md",
+    "RECONCILIATION.md",
+    "OPERATION_WAVE_PLAN.md",
 )
 REVISION: Final[str] = "0123456789abcdef0123456789abcdef01234567"
 

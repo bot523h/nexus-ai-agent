@@ -691,9 +691,9 @@ jobs:
   # as key, unsafe join, encoded traversal unchecked) must each turn the
   # dedicated tests red (scripts/security_mutation_support.py restores bytes).
   wave9-real-media-mutations:
-    name: wave9-real-media-mutations (real-media slice 70)
+    name: wave9-real-media-mutations (real-media slice 77)
     runs-on: ubuntu-latest
-    # The Wave 9 campaign is 70 AST mutants of the real-media slice modules and
+    # The Wave 9 campaign is 77 AST mutants of the real-media slice modules and
     # costs about six minutes on top of the six campaigns in
     # `execution-core-mutations`, whose pinned <= 30 minute budget that job already
     # spends (23m44s on main b347714b, measured).  Giving it a dedicated 25 minute
@@ -711,7 +711,7 @@ jobs:
       - run: bash scripts/ci_install.sh ".[dev]"
       - name: isolated worktree for the campaign
         run: git worktree add --detach "$RUNNER_TEMP/mutation-worktree" HEAD
-      - name: Wave 9 real-media slice mutations (70/70 must be killed)
+      - name: Wave 9 real-media slice mutations (77/77 must be killed)
         # Mutates the four Wave 9 modules with AST-level changes, purges bytecode
         # in three layers, restores every file and re-verifies its SHA-256.
         working-directory: ${{ runner.temp }}/mutation-worktree
