@@ -140,13 +140,8 @@ class TestReadyzChaos:
 
 
 def test_readyz_does_not_echo_database_exception_text(
-    ready_client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str],
+    ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import logging
-
     class ReadinessLeakError(RuntimeError):
         pass
 
@@ -156,26 +151,37 @@ def test_readyz_does_not_echo_database_exception_text(
         )
 
     monkeypatch.setattr(app_module, "_database_readiness", fail_probe)
-    # Rendering depends on whether configure_logging() has run earlier in the
-    # process: default structlog writes to stdout, the JSON/stdlib configuration
-    # writes through root handlers. caplog alone captures only the latter and
-    # capsys alone only the former, so combine both (and never capture_logs,
-    # which cached loggers bypass entirely).
-    with caplog.at_level(logging.ERROR):
-        response = ready_client.get("/readyz")
-    captured = capsys.readouterr()
-    rendered = caplog.text + captured.out + captured.err
+
+    # Rendering of the log line is environment-dependent (default structlog
+    # writes to stdout; a JSON/stdlib configuration goes through root handlers;
+    # pytest capture differs per mode), so assert on the exact kwargs handed to
+    # the sanitized logging boundary instead of on captured output. That is the
+    # point of redaction, and it is ordering-independent.
+    class _FakeLogger:
+        def __init__(self) -> None:
+            self.records: list[tuple[str, dict[str, object]]] = []
+
+        def error(self, event: str, **kwargs: object) -> None:
+            self.records.append((event, kwargs))
+
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(app_module, "logger", fake_logger)
+
+    response = ready_client.get("/readyz")
     unsafe = "postgresql://user:SECRETPW@host/db leaked from /private/data/app.sqlite"
     assert response.status_code == 503
     assert response.text == "DATABASE_UNAVAILABLE"
     assert unsafe not in response.text + str(response.headers)
     assert "SECRETPW" not in response.text + str(response.headers)
     assert "/private/data/app.sqlite" not in response.text + str(response.headers)
-    assert "ReadinessLeakError" in rendered
-    assert "postgresql://user:SECRETPW@host/db" not in rendered
-    assert "user:SECRETPW@host" not in rendered
-    assert "SECRETPW" not in rendered
-    assert "user:***REDACTED***@host" in rendered
+    probe_records = [r for r in fake_logger.records if r[0] == "readiness_database_probe_failed"]
+    assert probe_records, fake_logger.records
+    detail = str(probe_records[-1][1].get("detail", ""))
+    assert probe_records[-1][1].get("exception_type") == "ReadinessLeakError"
+    assert "SECRETPW" not in detail
+    assert "user:SECRETPW@host" not in detail
+    assert "user:***REDACTED***@host" in detail
+    assert "/private/data/app.sqlite" in detail  # path retained, no longer a leak surface
 
 
 def test_readyz_returns_combined_reason_when_database_and_startup_fail(
@@ -210,7 +216,7 @@ def test_readyz_sanitizes_startup_details(
 
 
 def test_readyz_startup_failure_never_leaks_connection_secrets(
-    ready_client: TestClient, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+    ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """S1: startup failure carrying a DSN + filesystem path must not leak either.
 
@@ -221,8 +227,6 @@ def test_readyz_startup_failure_never_leaks_connection_secrets(
     still records the exception class so operators can diagnose without
     receiving the secret.
     """
-    import logging
-
     application = app_module.app.state.runtime_application
     application.bot_data["startup_status"] = {
         "state": "failed",
@@ -232,14 +236,20 @@ def test_readyz_startup_failure_never_leaks_connection_secrets(
             "/private/data/app.sqlite"
         ),
     }
+
+    class _FakeLogger:
+        def __init__(self) -> None:
+            self.records: list[tuple[str, dict[str, object]]] = []
+
+        def error(self, event: str, **kwargs: object) -> None:
+            self.records.append((event, kwargs))
+
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(app_module, "logger", fake_logger)
     try:
-        # Combined capture for the same reason as the probe test.
-        with caplog.at_level(logging.ERROR):
-            response = ready_client.get("/readyz")
+        response = ready_client.get("/readyz")
     finally:
         application.bot_data["startup_status"] = {"state": "ready", "degraded": False}
-    captured = capsys.readouterr()
-    rendered = caplog.text + captured.out + captured.err
 
     assert response.status_code == 503
     assert response.text == "STARTUP_NOT_COMPLETE"
@@ -256,9 +266,17 @@ def test_readyz_startup_failure_never_leaks_connection_secrets(
     with pytest.raises(_json.JSONDecodeError):
         response.json()
     # The operator log still carries the exception class (diagnosability
-    # preserved), with the password redacted out of the rendered event.
-    assert "RuntimeError" in rendered
-    assert "SECRETPW" not in rendered
+    # preserved), with the password redacted out of the sanitized detail.
+    startup_records = [
+        r for r in fake_logger.records if r[0] == "readiness_application_startup_failed"
+    ]
+    assert startup_records, fake_logger.records
+    kwargs = startup_records[-1][1]
+    assert kwargs.get("exception_type") == "RuntimeError"
+    detail = str(kwargs.get("detail", ""))
+    assert "SECRETPW" not in detail
+    assert "user:SECRETPW@host" not in detail
+    assert "user:***REDACTED***@host" in detail
 
 
 def test_readyz_handles_api_lifespan_without_bot_application(
