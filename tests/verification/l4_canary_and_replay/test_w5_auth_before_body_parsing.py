@@ -126,9 +126,7 @@ def test_authenticated_malformed_body_is_never_401(
             "Authorization": f"Bearer {_TOKEN}",
         },
     )
-    assert response.status_code != 401, (
-        f"{route} rejected a valid bearer for body {case!r}"
-    )
+    assert response.status_code != 401, f"{route} rejected a valid bearer for body {case!r}"
     assert 400 <= response.status_code < 500, response.text
 
 
