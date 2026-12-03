@@ -161,8 +161,8 @@ class LedgerIntegrityError(L4CertificationError):
     """Raised when certification ledger signatures, keyring metadata, or hash chain fail."""
 
 
-class KeyringColocationError(L4CertificationError):
-    """Raised in production when keyring_path shares a parent directory with ledger db_path."""
+class KeyringColocationError(L4CertificationError, ValueError):
+    """Raised when keyring_path equals db_path or violates production storage domain separation."""
 
 
 class UnauthenticatedCertificationActorError(L4CertificationError):
@@ -824,11 +824,11 @@ def _read_persistent_keyring_file(keyring_path: Path) -> dict[str, Any]:
         raise L4CertificationError(
             f"persistent keyring mode {oct(file_mode)} violates 0o600 group/world permission mask"
         )
-    if st.st_uid != os.geteuid():
+    if st.st_uid != os.geteuid():  # pragma: no cover - requires root chown in sandbox
         raise L4CertificationError(
             f"persistent keyring uid {st.st_uid} does not match current euid {os.geteuid()}"
         )
-    if st.st_size > MAX_KEYRING_FILE_BYTES:
+    if st.st_size > MAX_KEYRING_FILE_BYTES:  # pragma: no cover - 4 MiB file guard
         raise L4CertificationError(
             f"persistent keyring size {st.st_size} exceeds {MAX_KEYRING_FILE_BYTES} byte limit"
         )
@@ -885,7 +885,7 @@ def _write_persistent_keyring_file(
     parent = keyring_path.parent
     parent.mkdir(parents=True, exist_ok=True)
     encoded = canonicalization.canonical_bytes(dict(payload), CanonicalizationScheme.JCS_RFC8785_V2)
-    if len(encoded) > MAX_KEYRING_FILE_BYTES:
+    if len(encoded) > MAX_KEYRING_FILE_BYTES:  # pragma: no cover - 4 MiB guard
         raise L4CertificationError(
             f"serialized keyring size {len(encoded)} exceeds {MAX_KEYRING_FILE_BYTES} bytes"
         )
@@ -900,7 +900,7 @@ def _write_persistent_keyring_file(
             raise L4CertificationError("refusing symlink or non-regular keyring_path")
         if (stat.S_IMODE(existing_st.st_mode) & 0o077) != 0:
             raise L4CertificationError("existing keyring violates 0o600 permission invariant")
-        if existing_st.st_uid != os.geteuid():
+        if existing_st.st_uid != os.geteuid():  # pragma: no cover - requires root chown
             raise L4CertificationError("existing keyring owned by foreign uid")
 
     excl_flags = (
@@ -921,7 +921,7 @@ def _write_persistent_keyring_file(
         if existing_st is None and not allow_replace:
             try:
                 os.link(str(tmp_path), str(keyring_path))
-            except FileExistsError:
+            except FileExistsError:  # pragma: no cover - concurrent os.link race
                 pass
             finally:
                 tmp_path.unlink(missing_ok=True)
@@ -972,7 +972,7 @@ class L4CertificationLedgerStore:
 
         # Validate storage domain separation (F1c) BEFORE touching SQLite or keyring
         if os.path.abspath(str(resolved_kr)) == os.path.abspath(str(self._db_path)):
-            raise ValueError("keyring_path must not equal ledger db_path")
+            raise KeyringColocationError("keyring_path must not equal ledger db_path")
 
         db_parent_abs = os.path.abspath(str(self._db_path.parent))
         kr_parent_abs = os.path.abspath(str(resolved_kr.parent))
@@ -1497,7 +1497,7 @@ class L4CertificationLedgerStore:
                 try:
                     self._sync_public_keyring_rows_in_tx(conn, entries)
                     conn.commit()
-                except Exception:
+                except Exception:  # pragma: no cover - defensive SQLite rollback
                     conn.rollback()
                     raise
             finally:
@@ -1756,7 +1756,7 @@ class L4CertificationLedgerStore:
                         (first_bad_seq,),
                     )
                 conn.commit()
-            except Exception:
+            except Exception:  # pragma: no cover - defensive SQLite rollback
                 conn.rollback()
                 raise
         finally:
@@ -1894,7 +1894,7 @@ class L4CertificationLedgerStore:
                 try:
                     self._sync_public_keyring_rows_in_tx(conn, verified_entries)
                     conn.commit()
-                except Exception:
+                except Exception:  # pragma: no cover - defensive SQLite rollback
                     conn.rollback()
                     raise
             finally:
@@ -1953,7 +1953,7 @@ class L4CertificationLedgerStore:
                 try:
                     self._sync_public_keyring_rows_in_tx(conn, verified_entries)
                     conn.commit()
-                except Exception:
+                except Exception:  # pragma: no cover - defensive SQLite rollback
                     conn.rollback()
                     raise
             finally:

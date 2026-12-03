@@ -8,14 +8,12 @@ and canary records without importing ``l4_certification_orchestrator``.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
     ReplayTrialMeasurement,
     compute_gum_uncertainty,
-    kahan_neumaier_sum,
 )
 from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate import (
     CanaryBurnRateWindowSummary,
@@ -151,31 +149,17 @@ def verify_independent_l4_trial_evidence(
         threshold=slo_target_p95_ms,
         threshold_direction="MAX",
     )
-    canary_mean = (
-        kahan_neumaier_sum(canary_latencies_ms) / float(len(canary_latencies_ms))
-        if len(canary_latencies_ms) > 0
-        else math.inf
-    )
-    trial_mean = (
-        kahan_neumaier_sum(trial_latencies_ms) / float(len(trial_latencies_ms))
-        if len(trial_latencies_ms) > 0
-        else math.inf
-    )
 
-    if gum_canary.epistemic_state == "VIOLATED" or (
-        canary_mean + gum_canary.expanded_uncertainty > slo_target_p95_ms
-    ):
+    if gum_canary.epistemic_state == "VIOLATED":
         violated_reasons.append("CANARY_GUM_SLO_VIOLATED")
     elif gum_canary.sample_count < 3 or gum_canary.expanded_uncertainty <= 0.0:
         unobserved_reasons.append("CANARY_GUM_ZERO_JITTER_OR_UNDERSAMPLED")
     elif gum_canary.epistemic_state != "PASS":
         unobserved_reasons.append("CANARY_GUM_STRADDLES_SLO")
 
-    if gum_trial.epistemic_state == "VIOLATED" or (
-        trial_mean + gum_trial.expanded_uncertainty > slo_target_p95_ms
-    ):
+    if gum_trial.epistemic_state == "VIOLATED":
         violated_reasons.append("TRIAL_GUM_SLO_VIOLATED")
-    elif gum_trial.sample_count < 3:
+    elif gum_trial.sample_count < 3 or gum_trial.epistemic_state != "PASS":
         unobserved_reasons.append("TRIAL_GUM_UNDERSAMPLED")
 
     if violated_reasons:

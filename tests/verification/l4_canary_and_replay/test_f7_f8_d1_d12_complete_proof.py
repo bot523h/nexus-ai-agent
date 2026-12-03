@@ -552,3 +552,427 @@ def test_d12_missing_rho_typeerror_and_exact_1_1_4_9_power_vectors() -> None:
             [2.0, 2.0, 2.0],
             [3.0, 3.0, 3.0],
         )
+
+
+def test_wave8_branch_coverage_completeness(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise remaining error/edge branches across Wave 8 modules for >=98.5% branch coverage."""
+    from nexus_ai_agent.api.studio_l4_certification_api import (
+        resolve_telemetry_secret,
+    )
+    from nexus_ai_agent.creative.editorial_interval_algebra.nonlinear_trim_calculus import (
+        EditorialTrimError,
+        compute_correlated_mixed_energy,
+    )
+    from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
+        ReplayTrialMeasurement,
+    )
+    from nexus_ai_agent.verification.l4_canary_and_replay.independent_l4_verifier import (
+        verify_independent_l4_trial_evidence,
+    )
+    from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
+        KeyringColocationError,
+        L4CertificationError,
+        _normalize_key_status_str,
+        _read_persistent_keyring_file,
+    )
+    from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate import (
+        CanaryBurnRateWindowSummary,
+    )
+
+    # 1. nonlinear_trim_calculus edge branches
+    with pytest.raises(ValueError, match="power_left"):
+        compute_correlated_mixed_energy(1.0, 1.0, -1.0, 1.0, 0.0)
+    with pytest.raises(ValueError, match="rho"):
+        compute_correlated_mixed_energy(1.0, 1.0, 1.0, 1.0, 1.5)
+    with pytest.raises(TypeError, match="requires 4 positional arguments"):
+        compute_crossfade_mixed_power(1.0, 1.0, 1.0, rho=0.5)
+    clip_l = EditorialClip(
+        clip_id="L",
+        asset_id="asset-L",
+        timeline_in=make_rational_time(0, 1),
+        timeline_out=make_rational_time(10, 1),
+        source_in=make_rational_time(0, 1),
+        source_out=make_rational_time(10, 1),
+        source_min_bound=make_rational_time(0, 1),
+        source_max_bound=make_rational_time(20, 1),
+    )
+    clip_r = EditorialClip(
+        clip_id="R",
+        asset_id="asset-R",
+        timeline_in=make_rational_time(10, 1),
+        timeline_out=make_rational_time(20, 1),
+        source_in=make_rational_time(5, 1),
+        source_out=make_rational_time(15, 1),
+        source_min_bound=make_rational_time(0, 1),
+        source_max_bound=make_rational_time(20, 1),
+    )
+    with pytest.raises(ValueError, match="right_rms_samples"):
+        apply_jl_split_edit(
+            clip_l,
+            clip_r,
+            make_rational_time(0, 1),
+            make_rational_time(2, 1),
+            [0.5, 0.5],
+            [0.5, -0.1],
+            rho=0.0,
+        )
+    with pytest.raises(EditorialTrimError, match="not both"):
+        apply_jl_split_edit(
+            clip_l,
+            clip_r,
+            make_rational_time(0, 1),
+            make_rational_time(2, 1),
+            [0.5, 0.5],
+            [0.5, 0.5],
+            correlation_coefficient=0.0,
+            rho=0.0,
+        )
+
+    # 2. independent_l4_verifier violation & unobserved branches
+    good_sha = "a" * 64
+    other_sha = "b" * 64
+    t_fail = ReplayTrialMeasurement(
+        trial_index=0,
+        input_canonical_sha256=good_sha,
+        output_artifact_sha256="",
+        receipt_jcs_sha256="",
+        latency_ns=500_000_000,
+        memory_delta_bytes=0,
+        succeeded=False,
+        error_code="ERR",
+    )
+    t_drift = ReplayTrialMeasurement(
+        trial_index=1,
+        input_canonical_sha256=good_sha,
+        output_artifact_sha256=other_sha,
+        receipt_jcs_sha256=other_sha,
+        latency_ns=500_000_000,
+        memory_delta_bytes=0,
+        succeeded=True,
+    )
+    t_ok = ReplayTrialMeasurement(
+        trial_index=2,
+        input_canonical_sha256=good_sha,
+        output_artifact_sha256=good_sha,
+        receipt_jcs_sha256=good_sha,
+        latency_ns=1_000_000,
+        memory_delta_bytes=0,
+        succeeded=True,
+    )
+    rep_viol = verify_independent_l4_trial_evidence(
+        trials=(t_fail, t_drift, t_ok),
+        min_required_trials=4,
+        zero_resource_leaks=False,
+        real_runtime_handler_invoked=False,
+        authority_bridge_verified=False,
+        atomic_publish_verified=False,
+        stage_disk_verified=False,
+        canary_observations=500,
+        canary_failures=150,
+        baseline_latencies_ms=[10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9],
+        canary_latencies_ms=[
+            400.0,
+            410.0,
+            420.0,
+            430.0,
+            440.0,
+            450.0,
+            460.0,
+            470.0,
+            480.0,
+            490.0,
+        ],
+        burn_windows=(
+            CanaryBurnRateWindowSummary(
+                label="short_1h",
+                successes=50,
+                failures=50,
+                total=100,
+                error_rate=0.5,
+                burn_rate=500.0,
+                remaining_budget_fraction=0.0,
+            ),
+            CanaryBurnRateWindowSummary(
+                label="long_6h",
+                successes=0,
+                failures=0,
+                total=0,
+                error_rate=0.0,
+                burn_rate=0.0,
+                remaining_budget_fraction=1.0,
+            ),
+        ),
+        telemetry_stale=True,
+        slo_target_p95_ms=250.0,
+    )
+    assert rep_viol.verdict == "VIOLATED"
+
+    t_straddle = [
+        ReplayTrialMeasurement(
+            trial_index=i,
+            input_canonical_sha256=good_sha,
+            output_artifact_sha256=good_sha,
+            receipt_jcs_sha256=good_sha,
+            latency_ns=int(v * 1_000_000),
+            memory_delta_bytes=0,
+            succeeded=True,
+        )
+        for i, v in enumerate((10.0, 11.0, 12.0))
+    ]
+    rep_unobs = verify_independent_l4_trial_evidence(
+        trials=t_straddle,
+        min_required_trials=3,
+        zero_resource_leaks=True,
+        real_runtime_handler_invoked=True,
+        authority_bridge_verified=True,
+        atomic_publish_verified=True,
+        stage_disk_verified=True,
+        canary_observations=5,
+        canary_failures=0,
+        baseline_latencies_ms=[248.0, 249.0],
+        canary_latencies_ms=[248.0, 249.0, 250.0, 248.5, 249.5],
+        burn_windows=(),
+        telemetry_stale=False,
+        slo_target_p95_ms=249.2,
+    )
+    assert rep_unobs.verdict == "UNOBSERVED"
+    assert "CANARY_GUM_STRADDLES_SLO" in rep_unobs.reasons
+
+    rep_short_trials = verify_independent_l4_trial_evidence(
+        trials=(t_ok, t_ok),
+        min_required_trials=3,
+        zero_resource_leaks=True,
+        real_runtime_handler_invoked=True,
+        authority_bridge_verified=True,
+        atomic_publish_verified=True,
+        stage_disk_verified=True,
+        canary_observations=600,
+        canary_failures=0,
+        baseline_latencies_ms=[10.0] * 10,
+        canary_latencies_ms=[10.0] * 10,
+        burn_windows=(
+            CanaryBurnRateWindowSummary(
+                label="short_1h",
+                successes=600,
+                failures=0,
+                total=600,
+                error_rate=0.0,
+                burn_rate=0.0,
+                remaining_budget_fraction=1.0,
+            ),
+            CanaryBurnRateWindowSummary(
+                label="long_6h",
+                successes=3600,
+                failures=0,
+                total=3600,
+                error_rate=0.0,
+                burn_rate=0.0,
+                remaining_budget_fraction=1.0,
+            ),
+        ),
+        telemetry_stale=False,
+        slo_target_p95_ms=250.0,
+    )
+    assert rep_short_trials.verdict == "UNOBSERVED"
+
+    # 3. studio_l4_certification_api & keyring/orchestrator error branches
+    monkeypatch.delenv(ENV_ACTOR_BINDING_SECRET, raising=False)
+    with pytest.raises(ValueError, match="not configured"):
+        resolve_actor_binding_secret(None)
+
+    class _DummyLegacyStore:
+        def active_hmac_secret_bytes(self) -> bytes:
+            return b"k" * 32
+
+    assert len(resolve_actor_binding_secret(_DummyLegacyStore())) == 32
+    assert len(resolve_telemetry_secret(_DummyLegacyStore())) == 32
+
+    assert _normalize_key_status_str("RETIRING") == "RETIRED"
+    with pytest.raises(L4CertificationError):
+        _normalize_key_status_str("UNKNOWN_STATUS")
+
+    bad_kr = tmp_path / "bad_kr.json"
+    with pytest.raises(L4CertificationError, match="missing or unreadable"):
+        _read_persistent_keyring_file(bad_kr)
+    bad_kr.write_bytes(b"SQLite format 3\x00padding")
+    bad_kr.chmod(0o600)
+    with pytest.raises(L4CertificationError, match="SQLite file"):
+        _read_persistent_keyring_file(bad_kr)
+    bad_kr.write_bytes(b"{not-json")
+    bad_kr.chmod(0o600)
+    with pytest.raises(L4CertificationError, match="JSON corrupted"):
+        _read_persistent_keyring_file(bad_kr)
+    bad_kr.write_bytes(b'{"keys": "not-a-list"}')
+    bad_kr.chmod(0o600)
+    with pytest.raises(L4CertificationError, match="schema invalid"):
+        _read_persistent_keyring_file(bad_kr)
+
+    with pytest.raises(KeyringColocationError):
+        L4CertificationLedgerStore(
+            tmp_path / "same.sqlite3", keyring_path=tmp_path / "same.sqlite3"
+        )
+    with pytest.raises(ValueError, match="independent"):
+        L4CertificationLedgerStore(
+            tmp_path / "indep.sqlite3",
+            keyring_path=tmp_path / "indep.keyring.json",
+            hmac_secret=bytes(range(32)),
+            ed25519_seed=bytes(range(32)),
+        )
+    env_kr_file = tmp_path / "from_env.keyring.json"
+    monkeypatch.setenv(ENV_KEYRING_PATH, str(env_kr_file))
+    st_env = L4CertificationLedgerStore(tmp_path / "from_env.sqlite3")
+    st_env.close()
+    monkeypatch.delenv(ENV_KEYRING_PATH, raising=False)
+
+    db_path = tmp_path / "cov.sqlite3"
+    kr_path = tmp_path / "cov.keyring.json"
+    valid_payload = {"clip_asset_id": "asset-1", "in_point_us": 0, "out_point_us": 1_000_000}
+    store = L4CertificationLedgerStore(db_path, keyring_path=kr_path)
+    try:
+        store.upsert_actor("cert-cov", role=ActorRole.CERTIFIER)
+        same_32 = bytes(range(32))
+        with pytest.raises(ValueError, match="independent"):
+            store.rotate_signing_key(new_hmac_secret=same_32, new_ed25519_seed=same_32)
+        with pytest.raises(InvalidCertificationRequestError, match="already exists"):
+            store.rotate_signing_key(new_key_id=store.key_id)
+        with pytest.raises(ValueError, match="non-empty"):
+            store.revoke_signing_key("   ")
+        with pytest.raises(KeyError, match="unknown key_id"):
+            store.revoke_signing_key("non-existent-kid")
+        with pytest.raises(InvalidCertificationRequestError, match="sequence"):
+            store.certify_operation(
+                actor_id="cert-cov",
+                operation_id="timeline.trim",
+                payload=valid_payload,
+                canary_observations=500,
+                canary_failures=0,
+                short_window_failures=0,
+                long_window_failures=0,
+                long_window_observations=3600,
+                baseline_latencies_ms="not-a-seq",  # type: ignore[arg-type]
+                canary_latencies_ms=_jittered_latencies(),
+            )
+        with pytest.raises(InvalidCertificationRequestError, match="sequence"):
+            store.certify_operation(
+                actor_id="cert-cov",
+                operation_id="timeline.trim",
+                payload=valid_payload,
+                canary_observations=500,
+                canary_failures=0,
+                long_window_observations=3600,
+                baseline_latencies_ms=_jittered_latencies(),
+                canary_latencies_ms="not-a-seq",  # type: ignore[arg-type]
+            )
+        with pytest.raises(InvalidCertificationRequestError, match="idempotency_key"):
+            store.certify_operation(
+                actor_id="cert-cov",
+                operation_id="timeline.trim",
+                payload=valid_payload,
+                canary_observations=500,
+                canary_failures=0,
+                long_window_observations=3600,
+                baseline_latencies_ms=_jittered_latencies(),
+                canary_latencies_ms=_jittered_latencies(),
+                idempotency_key="   ",
+            )
+        active_entry = store._secret_entries[store.key_id]
+        assert "<REDACTED>" in repr(active_entry)
+        assert "<REDACTED>" in str(active_entry)
+        with pytest.raises(L4CertificationError):
+            store._parse_keyring_entries({})
+        with pytest.raises(L4CertificationError):
+            store._parse_keyring_entries({"keys": ["not-a-dict"]})
+        with pytest.raises(L4CertificationError):
+            store._parse_keyring_entries({"keys": [{"key_id": ""}]})
+        hex_a = bytes(range(32)).hex()
+        with pytest.raises(L4CertificationError):
+            store._parse_keyring_entries(
+                {
+                    "keys": [
+                        {
+                            "key_id": "k1",
+                            "hmac_secret_hex": hex_a,
+                            "ed25519_seed_hex": hex_a,
+                            "status": "ACTIVE",
+                        }
+                    ]
+                }
+            )
+        hex_b = bytes(range(1, 33)).hex()
+        with pytest.raises(L4CertificationError):
+            store._parse_keyring_entries(
+                {
+                    "keys": [
+                        {
+                            "key_id": "k1",
+                            "hmac_secret_hex": hex_a,
+                            "ed25519_seed_hex": hex_b,
+                            "status": "ACTIVE",
+                            "created_at_num": 1,
+                            "created_at_den": 0,
+                        }
+                    ]
+                }
+            )
+    finally:
+        store.close()
+
+    # Unconfigured /readiness, /surface-contracts, and /bundles/{id} -> 503
+    get_settings.cache_clear()
+    reset_ledger_cache()
+    monkeypatch.setenv("NEXUS_ENV", "production")
+    monkeypatch.setenv("NEXUS_JWT_SECRET", "s" * 64)
+    monkeypatch.setenv("NEXUS_WEBHOOK_SECRET", "w" * 64)
+    monkeypatch.setenv("NEXUS_AUDIT_HMAC_SECRET", "a" * 64)
+    monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", "studio-cov-token-01")
+    monkeypatch.setenv(
+        ENV_ACTOR_BINDING_SECRET,
+        "actor-sec-0123456789abcdef-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    )
+    monkeypatch.delenv(ENV_L4_CERT_LEDGER_DB, raising=False)
+
+    app = FastAPI()
+    install_studio_web(app)
+    headers = {"Authorization": "Bearer studio-cov-token-01"}
+    with TestClient(app, raise_server_exceptions=False) as client:
+        for get_url in (
+            "/api/v1/studio/l4-certification/readiness",
+            "/api/v1/studio/l4-certification/surface-contracts",
+            "/api/v1/studio/l4-certification/bundles/cert-missing",
+        ):
+            r = client.get(get_url, headers=headers)
+            assert r.status_code == 503
+            assert r.json()["error"] == "L4_LEDGER_NOT_CONFIGURED"
+
+        # Configure colocated db_path & keyring_path in production -> 503
+        app.state.l4_certification_db_path = str(db_path)
+        app.state.l4_certification_keyring_path = str(kr_path)
+        r_coloc_503 = client.get("/api/v1/studio/l4-certification/readiness", headers=headers)
+        assert r_coloc_503.status_code == 503
+
+        # Switch to development and test /readiness 200 + /bundles/404
+        monkeypatch.setenv("NEXUS_ENV", "development")
+        r_ready = client.get("/api/v1/studio/l4-certification/readiness", headers=headers)
+        assert r_ready.status_code == 200
+        assert r_ready.json()["ready"] is True
+
+        r_not_found = client.get(
+            "/api/v1/studio/l4-certification/bundles/non-existent-bundle-id",
+            headers=headers,
+        )
+        assert r_not_found.status_code == 404
+
+        # Corrupt keyring permissions -> verify_hash_chain returns False -> /readiness 503
+        kr_path.chmod(0o644)
+        r_bad_ready = client.get("/api/v1/studio/l4-certification/readiness", headers=headers)
+        assert r_bad_ready.status_code == 503
+        r_bad_bundle = client.get(
+            "/api/v1/studio/l4-certification/bundles/non-existent-bundle-id",
+            headers=headers,
+        )
+        assert r_bad_bundle.status_code == 409
+        kr_path.chmod(0o600)
+    reset_ledger_cache()
