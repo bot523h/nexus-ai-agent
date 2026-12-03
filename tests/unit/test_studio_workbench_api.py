@@ -11,10 +11,17 @@ from __future__ import annotations
 import ast
 import hashlib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+if TYPE_CHECKING:
+    # starlette's TestClient is typed against httpx2 (it only falls back to
+    # httpx at runtime), so name the response type mypy actually sees — and
+    # never import it at runtime: minimal extras jobs may not carry httpx2.
+    import httpx2
 
 TOKEN = "workbench-test-token"
 DIGEST = hashlib.sha256(b"clip").hexdigest()
@@ -131,8 +138,8 @@ class TestWorkbenchApi:
         assert body["decision"] == "accept"
         assert body["is_valid"] is True
 
-    def _execute(self, client: TestClient, **overrides) -> object:  # type: ignore[no-untyped-def]
-        payload = {
+    def _execute(self, client: TestClient, **overrides: object) -> httpx2.Response:
+        payload: dict[str, object] = {
             "project_id": "proj-1",
             "idempotency_key": "key-1",
             "plan": {"steps": 3},
@@ -251,7 +258,7 @@ class TestWorkbenchApi:
 class TestAuditRemediationApi:
     """The P0/P1 audit's API-surface findings (Task 5.3)."""
 
-    def _execute(self, client: TestClient, **overrides: object) -> object:
+    def _execute(self, client: TestClient, **overrides: object) -> httpx2.Response:
         body: dict[str, object] = {
             "project_id": "proj-1",
             "idempotency_key": "key-1",
@@ -401,7 +408,7 @@ class TestProjectScopeFallback:
 
 
 class TestExecutionErrorMapping:
-    def _post(self, client: TestClient, key: str = "key-map") -> object:
+    def _post(self, client: TestClient, key: str = "key-map") -> httpx2.Response:
         return client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers={"Authorization": f"Bearer {TOKEN}"},
@@ -463,7 +470,7 @@ class TestServerBoundRoleAuthority:
         headers: dict[str, str] | None = None,
         key: str = "key-role",
         body_extras: dict[str, object] | None = None,
-    ) -> object:
+    ) -> httpx2.Response:
         """POST the slice.  The body never names an actor or a role.
 
         Identity is server configuration (``NEXUS_STUDIO_CALLER_ACTOR_ID``) or a
@@ -695,7 +702,7 @@ class TestServerBoundRoleAuthority:
 class TestFailClosedProjectAllowlist:
     """P0-2: an unconfigured allowlist must not mean "expose everything"."""
 
-    def _post(self, client: TestClient, project_id: str = "proj-1") -> object:
+    def _post(self, client: TestClient, project_id: str = "proj-1") -> httpx2.Response:
         return client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers={"Authorization": f"Bearer {TOKEN}"},
@@ -1112,7 +1119,7 @@ class TestAuthFirstOrdering:
         post_routes = [
             route
             for route in api.router.routes
-            if isinstance(route, APIRoute) and "POST" in route.methods
+            if isinstance(route, APIRoute) and "POST" in route.methods  # type: ignore[operator]
         ]
         assert len(post_routes) == 3, [route.path for route in post_routes]
         for route in post_routes:
