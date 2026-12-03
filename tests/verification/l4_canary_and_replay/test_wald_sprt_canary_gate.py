@@ -59,13 +59,13 @@ def test_wald_sprt_config_and_input_validation_errors() -> None:
     with pytest.raises(ValueError):
         WaldSPRTConfig(min_observations=0)
     with pytest.raises(TypeError):
-        WaldSPRTConfig(p0=True)  # type: ignore[arg-type]
+        WaldSPRTConfig(p0=True)
 
     cfg = WaldSPRTConfig()
     with pytest.raises(ValueError):
         evaluate_wald_sprt(observations=5, failures=6, config=cfg)
     with pytest.raises(TypeError):
-        evaluate_wald_sprt(observations=True, failures=0, config=cfg)  # type: ignore[arg-type]
+        evaluate_wald_sprt(observations=True, failures=0, config=cfg)
     with pytest.raises(TypeError):
         evaluate_wald_sprt(observations=5, failures=0, config="bad")  # type: ignore[arg-type]
 
@@ -151,7 +151,7 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         short_window_failures=0,
         short_window_total=1000,
         long_window_failures=0,
-        long_window_total=1000,
+        long_window_total=6000,
         canary_latencies_ms=canary_good,
     )
     assert slo_clean == "HEALTHY"
@@ -161,8 +161,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
     slo_crit, windows_crit, _ = evaluate_multi_window_burn_rate(
         short_window_failures=25,
         short_window_total=200,
-        long_window_failures=25,
-        long_window_total=200,
+        long_window_failures=60,
+        long_window_total=1200,
         canary_latencies_ms=canary_bad,
     )
     assert slo_crit in {"CRITICAL_PAGE_BURN", "BUDGET_EXHAUSTED_FREEZE"}
@@ -181,6 +181,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=canary_good,
+        short_window_observations=300,
+        long_window_observations=1800,
     )
     assert rep_promote.overall_decision == CanaryDecision.PROMOTE_CANARY
     assert rep_promote.to_dict()["overall_decision"] == "PROMOTE_CANARY"
@@ -192,6 +194,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=canary_bad,
+        short_window_observations=300,
+        long_window_observations=1800,
     )
     assert rep_lat_abort.overall_decision == CanaryDecision.ABORT_REGRESSION
     assert "LATENCY_DISTRIBUTION_REGRESSION" in rep_lat_abort.reasons
@@ -203,6 +207,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=baseline[:5],
         canary_latencies_ms=canary_good[:5],
+        short_window_observations=10,
+        long_window_observations=60,
     )
     assert rep_continue.overall_decision == CanaryDecision.CONTINUE_SAMPLING_INSUFFICIENT_EVIDENCE
 
@@ -219,6 +225,9 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=2,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=canary_good,
+        short_window_observations=50,
+        long_window_failures=8,
+        long_window_observations=300,
     )
     assert rep_burn_abort.overall_decision == CanaryDecision.ABORT_REGRESSION
 
@@ -233,6 +242,8 @@ def test_latency_shift_burn_rate_and_integrated_canary_gate() -> None:
         canary_failures=0,
         baseline_latencies_ms=[18.0, 18.5, 19.0],
         canary_latencies_ms=[18.1, 18.4, 19.1],
+        short_window_observations=500,
+        long_window_observations=3000,
     )
     assert rep_lat_hold.overall_decision == CanaryDecision.CONTINUE_SAMPLING_INSUFFICIENT_EVIDENCE
     assert "LATENCY_INSUFFICIENT_SAMPLES" in rep_lat_hold.reasons
@@ -257,6 +268,8 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         canary_failures=10,
         baseline_latencies_ms=baseline,
         canary_latencies_ms=baseline,
+        short_window_observations=40,
+        long_window_observations=240,
     )
     assert rep_sprt_abort.overall_decision == CanaryDecision.ABORT_REGRESSION
     assert "SPRT_UPPER_BOUNDARY_EXCEEDED" in rep_sprt_abort.reasons
@@ -282,6 +295,8 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         canary_failures=0,
         baseline_latencies_ms=[500.0 + i for i in range(25)],
         canary_latencies_ms=[500.0 + i for i in range(25)],
+        short_window_observations=1000,
+        long_window_observations=6000,
     )
     assert rep_gum_viol.proof_engine_gum_state == "VIOLATED"
     assert "PROOF_ENGINE_GUM_VIOLATED" in rep_gum_viol.reasons
@@ -293,6 +308,8 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         canary_failures=0,
         baseline_latencies_ms=[240.0 + i for i in range(20)],
         canary_latencies_ms=[240.0 + i for i in range(20)],
+        short_window_observations=1000,
+        long_window_observations=6000,
     )
     assert rep_gum_indet.proof_engine_gum_state == "UNOBSERVED"
     assert "PROOF_ENGINE_GUM_UNOBSERVED" in rep_gum_indet.reasons
@@ -351,7 +368,7 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
             short_window_failures=0,
             short_window_total=10,
             long_window_failures=0,
-            long_window_total=10,
+            long_window_total=60,
             latency_slo_p95_ms=0.0,
         )
     with pytest.raises(TypeError):
@@ -395,7 +412,7 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
         {"m_canary": 0},
         {"rejected_null": "no"},
     ):
-        kw_ks = {
+        kw_ks: dict[str, object] = {
             "statistic_d": 0.1,
             "critical_value": 0.3,
             "asymptotic_p_value": 0.5,
@@ -475,3 +492,119 @@ def test_canary_gate_defensive_validators_and_edge_branches() -> None:
             insufficient_samples="no",  # type: ignore[arg-type]
             regression_detected=False,
         )
+
+
+def test_wave4_multi_window_bounds_staleness_and_telemetry_hmac() -> None:
+    from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate import (
+        CanaryDecision,
+        WaldSPRTCanaryGate,
+        evaluate_multi_window_burn_rate,
+        sign_canary_telemetry,
+        verify_canary_telemetry_signature,
+    )
+
+    # 1. long < short observation/failure invariants rejected fail-closed
+    with pytest.raises(ValueError, match="long_window_total"):
+        evaluate_multi_window_burn_rate(
+            short_window_failures=0,
+            short_window_total=500,
+            long_window_failures=0,
+            long_window_total=200,
+        )
+    with pytest.raises(ValueError, match="long_window_failures"):
+        evaluate_multi_window_burn_rate(
+            short_window_failures=5,
+            short_window_total=500,
+            long_window_failures=2,
+            long_window_total=1000,
+        )
+
+    # 2. Invalid UTC window bounds & short_duration > long_duration rejected
+    with pytest.raises(ValueError, match="strictly after"):
+        evaluate_multi_window_burn_rate(
+            short_window_failures=0,
+            short_window_total=100,
+            long_window_failures=0,
+            long_window_total=600,
+            short_window_start_utc="2026-11-30T10:00:00Z",
+            short_window_end_utc="2026-11-30T09:00:00Z",
+            long_window_start_utc="2026-11-30T04:00:00Z",
+            long_window_end_utc="2026-11-30T10:00:00Z",
+        )
+    with pytest.raises(ValueError):
+        evaluate_multi_window_burn_rate(
+            short_window_failures=0,
+            short_window_total=100,
+            long_window_failures=0,
+            long_window_total=600,
+            short_window_start_utc="2026-11-30T01:00:00Z",
+            short_window_end_utc="2026-11-30T10:00:00Z",
+            long_window_start_utc="2026-11-30T08:00:00Z",
+            long_window_end_utc="2026-11-30T10:00:00Z",
+        )
+
+    # 3. Stale window > max_staleness_seconds triggers ABORT_REGRESSION + TELEMETRY_WINDOW_STALE
+    gate = WaldSPRTCanaryGate()
+    baseline = [18.0 + (i % 5) * 0.2 for i in range(30)]
+    stale_rep = gate.evaluate(
+        operation_id="color.adjust_exposure",
+        canary_observations=600,
+        canary_failures=0,
+        baseline_latencies_ms=baseline,
+        canary_latencies_ms=baseline,
+        short_window_failures=0,
+        short_window_observations=600,
+        long_window_failures=0,
+        long_window_observations=3600,
+        short_window_start_utc="2026-11-30T01:00:00Z",
+        short_window_end_utc="2026-11-30T02:00:00Z",
+        long_window_start_utc="2026-11-29T20:00:00Z",
+        long_window_end_utc="2026-11-30T02:00:00Z",
+        reference_now_utc="2026-11-30T05:00:00Z",
+        max_staleness_seconds=3600.0,
+    )
+    assert stale_rep.overall_decision == CanaryDecision.ABORT_REGRESSION
+    assert "TELEMETRY_WINDOW_STALE" in stale_rep.reasons
+    assert stale_rep.metadata["telemetry_stale"] is True
+
+    # Fresh window within max_staleness_seconds promotes cleanly
+    fresh_rep = gate.evaluate(
+        operation_id="color.adjust_exposure",
+        canary_observations=600,
+        canary_failures=0,
+        baseline_latencies_ms=baseline,
+        canary_latencies_ms=baseline,
+        short_window_failures=0,
+        short_window_observations=600,
+        long_window_failures=0,
+        long_window_observations=3600,
+        short_window_start_utc="2026-11-30T04:00:00Z",
+        short_window_end_utc="2026-11-30T05:00:00Z",
+        long_window_start_utc="2026-11-29T23:00:00Z",
+        long_window_end_utc="2026-11-30T05:00:00Z",
+        reference_now_utc="2026-11-30T05:10:00Z",
+        max_staleness_seconds=3600.0,
+    )
+    assert fresh_rep.overall_decision == CanaryDecision.PROMOTE_CANARY
+    assert fresh_rep.metadata["telemetry_stale"] is False
+
+    # 4. HMAC-SHA256 telemetry attestation signature verification
+    secret = b"T" * 32
+    payload = {"operation_id": "media.play", "canary_observations": 600, "canary_failures": 0}
+    sig = sign_canary_telemetry(payload, secret=secret)
+    assert verify_canary_telemetry_signature(payload, sig, secret=secret) is True
+    assert (
+        verify_canary_telemetry_signature(payload, sig.removeprefix("hmac-sha256:"), secret=secret)
+        is True
+    )
+    assert verify_canary_telemetry_signature(payload, "", secret=secret) is False
+    assert (
+        verify_canary_telemetry_signature(
+            {"operation_id": "media.play", "canary_observations": 601, "canary_failures": 0},
+            sig,
+            secret=secret,
+        )
+        is False
+    )
+    with pytest.raises(ValueError, match="16 bytes"):
+        sign_canary_telemetry(payload, secret=b"short")
