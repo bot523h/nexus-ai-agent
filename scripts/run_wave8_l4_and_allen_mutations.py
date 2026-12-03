@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M105).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M108).
 
-One hundred five surgical, AST-validated source mutations across all nine Wave 8 & Studio
+One hundred eight surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -21,6 +21,7 @@ M98       (1)           unified ``422 UNKNOWN_OPERATION`` across all three L4 wr
 M99       (1)           ``/readiness`` & ledger-path hardening (fixed 503, no path leak)
 M100..M101 (2)         ``401`` before body parsing + NUL-free identifiers
 M102..M105 (4)         producer-signed canary telemetry + one folding rule
+M106..M108 (3)         case-insensitive actor identity / dual-control integrity
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -134,6 +135,7 @@ W3_T = "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_ro
 W4_T = "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_path.py::"
 W5_T = "tests/verification/l4_canary_and_replay/test_w5_auth_before_body_parsing.py::"
 W6_T = "tests/verification/l4_canary_and_replay/test_w6_signed_canary_telemetry.py::"
+W7_T = "tests/verification/l4_canary_and_replay/test_w7_actor_identity_casefold.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -159,6 +161,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_w4_readiness_and_ledger_path",
     "test_w5_auth_before_body_parsing",
     "test_w6_signed_canary_telemetry",
+    "test_w7_actor_identity_casefold",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -1129,7 +1132,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "M103",
         L4_API,
         "    if store is None:\n        raise _L4TelemetryUnconfiguredError(",
-        "    if store is None:\n        return b\"0\" * 32  # type: ignore[return-value]\n        raise _L4TelemetryUnconfiguredError(",
+        '    if store is None:\n        return b"0" * 32  # type: ignore[return-value]\n        raise _L4TelemetryUnconfiguredError(',
         (f"{W6_T}test_no_secret_anywhere_is_a_fixed_503",),
         "W6: missing telemetry secret silently becomes a usable all-zero key",
     ),
@@ -1152,7 +1155,33 @@ MUTANTS: tuple[Mutant, ...] = (
         ),
         "W6: gate stops folding the global counters into the short window again",
     ),
-
+    # ----------------------------------------------------------------------- #
+    # M106..M108: case-insensitive actor identity / dual-control integrity
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M106",
+        ORCH,
+        "        existing_variant = self._case_variant_of_existing_actor(actor_id)",
+        "        existing_variant = None",
+        (f"{W7_T}test_case_variant_registration_is_rejected",),
+        "W7: upsert_actor accepts a case twin again, minting a second identity per human",
+    ),
+    Mutant(
+        "M107",
+        ORCH,
+        "            if app_id.casefold() == certifier_actor_id.casefold():",
+        "            if app_id == certifier_actor_id:",
+        (f"{W7_T}test_dual_control_cannot_be_satisfied_by_a_case_twin",),
+        "W7: dual control satisfied by an approval from a case-variant of the certifier",
+    ),
+    Mutant(
+        "M108",
+        ORCH,
+        "            conn.execute(_SCHEMA_ACTORS_CASEFOLD_INDEX)",
+        "            pass",
+        (f"{W7_T}test_database_refuses_the_duplicate_too",),
+        "W7: database no longer enforces case-insensitive actor uniqueness",
+    ),
 )
 
 

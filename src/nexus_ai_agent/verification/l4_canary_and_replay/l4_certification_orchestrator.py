@@ -655,6 +655,14 @@ CREATE TABLE IF NOT EXISTS l4_certification_actors (
 );
 """
 
+# Separate statement because ``_init_schema`` runs each block through a single
+# ``execute`` (which accepts one statement).  Enforced in the database as well as
+# in ``upsert_actor`` so a direct SQL client cannot reintroduce the duplicate.
+_SCHEMA_ACTORS_CASEFOLD_INDEX = """
+CREATE UNIQUE INDEX IF NOT EXISTS idx_l4_actors_casefold_unique
+    ON l4_certification_actors (lower(actor_id));
+"""
+
 _SCHEMA_APPROVALS = """
 CREATE TABLE IF NOT EXISTS l4_certification_approvals (
     approval_id TEXT PRIMARY KEY,
@@ -1160,6 +1168,7 @@ class L4CertificationLedgerStore:
 
                 conn.execute(_SCHEMA_KEYRING)
                 conn.execute(_SCHEMA_ACTORS)
+                conn.execute(_SCHEMA_ACTORS_CASEFOLD_INDEX)
                 conn.execute(_SCHEMA_APPROVALS)
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_l4_approvals_lookup "
@@ -2077,6 +2086,18 @@ class L4CertificationLedgerStore:
                 return False
         return True
 
+    def _case_variant_of_existing_actor(self, actor_id: str) -> str | None:
+        """Return a differently-cased existing id equal to ``actor_id``, if any."""
+        conn = self._open_connection()
+        row = conn.execute(
+            "SELECT actor_id FROM l4_certification_actors WHERE lower(actor_id) = lower(?)",
+            (actor_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        existing = str(row["actor_id"])
+        return None if existing == actor_id else existing
+
     def upsert_actor(
         self,
         actor_id: str,
@@ -2084,7 +2105,25 @@ class L4CertificationLedgerStore:
         role: ActorRole,
         status: ActorStatus = ActorStatus.ACTIVE,
     ) -> CertificationActor:
-        """Register or update an actor atomically inside ``BEGIN IMMEDIATE``."""
+        """Register or update an actor atomically inside ``BEGIN IMMEDIATE``.
+
+        Actor ids are case-insensitively unique (W7).  SQLite's default
+        ``TEXT`` comparison is byte-exact, so ``app-Drake`` and ``APP-DRAKE``
+        were two independent rows — two *identity strings* for one human, which
+        is all dual control takes to fall apart.  Registering a case variant of
+        an existing id now raises instead of silently minting a second identity
+        with a different role; previously one person could hold ``APPROVER``
+        under one spelling and ``CERTIFIER`` under another, approve their own
+        operation and then pass the ``approver_id != certifier_actor_id`` check.
+        """
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            raise InvalidCertificationRequestError("actor_id must be a non-empty string")
+        existing_variant = self._case_variant_of_existing_actor(actor_id)
+        if existing_variant is not None:
+            raise InvalidCertificationRequestError(
+                f"actor_id {actor_id!r} collides case-insensitively with existing actor "
+                f"{existing_variant!r}; actor identities are case-insensitive"
+            )
         actor = CertificationActor(
             actor_id=actor_id,
             role=role,
@@ -2163,7 +2202,10 @@ class L4CertificationLedgerStore:
             raise InvalidCertificationRequestError("operation_id must be a non-empty string")
         if not isinstance(approver_id, str) or not approver_id.strip():
             raise UnauthenticatedCertificationActorError("approver_id is required")
-        if certifier_actor_id is not None and approver_id == certifier_actor_id:
+        if (
+            certifier_actor_id is not None
+            and approver_id.casefold() == certifier_actor_id.casefold()
+        ):
             raise InvalidCertificationRequestError(
                 "Dual-control self-approval rejected: approver_id cannot equal certifier_actor_id"
             )
@@ -2273,7 +2315,9 @@ class L4CertificationLedgerStore:
             app_id = str(r["approver_id"])
             app_role = str(r["role"])
             app_status = str(r["status"])
-            if app_id == certifier_actor_id:
+            # Compared case-insensitively on purpose: the check is about *who*
+            # the approver is, and two spellings of one id are one person.
+            if app_id.casefold() == certifier_actor_id.casefold():
                 saw_self = True
                 continue
             if app_status == ActorStatus.ACTIVE.value and app_role in ALLOWED_APPROVER_ROLES:
