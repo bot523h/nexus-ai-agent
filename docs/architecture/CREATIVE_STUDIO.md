@@ -235,11 +235,11 @@ key trust model, blast radius and the revoke-then-rotate procedure live in
 
 ```bash
 # 130 gateway tests (real SQLite, real HMAC, a real contended write lock) + the
-# 46-test Workbench API suite
-pytest -q tests/unit/test_studio_role_gateway.py tests/unit/test_studio_workbench_api.py   # 176 passed
+# 79-test Workbench API suite
+pytest -q tests/unit/test_studio_role_gateway.py tests/unit/test_studio_workbench_api.py   # 209 passed
 # both modules are held at 100% line+branch by the Stage 5 floor step in CI
-# the A-family mutants (A01-A23) in the campaign below must all report VALID_KILL
-python scripts/run_stage5_workbench_memory_mutations.py   # expect 98/98
+# the A-family mutants (A01-A26) in the campaign below must all report VALID_KILL
+python scripts/run_stage5_workbench_memory_mutations.py   # expect 101/101
 ```
 
 If a number here disagrees with the output, the document is wrong — fix it in the same PR that changed the code (rule in [`../README.md`](../README.md)).

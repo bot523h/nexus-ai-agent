@@ -6,13 +6,16 @@ the *shipped* Wave 1-5 modules — ``creative/studio_workbench/`` and the Stage 
 ``memory/`` suite — and rewrites one guard, one sign and one conservation law
 at a time, then demands that the real unit suites notice.
 
-98 mutants with 98 unique ids: 40 across ``creative/studio_workbench/**``
-(``W01``-``W40``), 35 across ``memory/**`` (``M01``-``M38``) and 14 across the
-Studio role-elevation gateway (``A01``-``A23``: ``api/studio_role_gateway.py``
+101 mutants with 101 unique ids: 40 across ``creative/studio_workbench/**``
+(``W01``-``W40``), 35 across ``memory/**`` (``M01``-``M38``) and 26 across the
+Studio role-elevation gateway (``A01``-``A26``: ``api/studio_role_gateway.py``
 and the resolver in ``api/studio_workbench_api.py``).  The ``A`` family exists
 because the PR #378 elevation secret defaulted to the shared Studio token —
 every probe there removes one decision that stands between a token holder and
-``studio_admin``.  Eight of the workbench probes guard the PR #378 audit fixes — the canonical clip
+``studio_admin``.  The A24-A26 probes extend the family to the auth-first
+ordering: each removes a decision that stands between an unauthenticated
+caller and the 401 that must precede the body parse.  Eight of the workbench
+probes guard the PR #378 audit fixes — the canonical clip
 fingerprint (``W40``), the passport HMAC (``W02``), the render quality gate
 (``W03``), CAS content addressing (``W19``), RFC 6962 domain separation
 (``W28``), the request digest's render options (``W37``) and the revision
@@ -40,27 +43,27 @@ and every pytest subprocess runs with ``PYTHONDONTWRITEBYTECODE=1``.
 The import-shadowing lesson (GOV-1) is baked in: CI runs this campaign in a
 detached worktree while the package is installed editable, so ``PYTHONPATH`` is
 pinned to *this* tree.  Without that pin every mutant would be scored against
-the installed copy, i.e. 0/98 killed while the source rewriting was perfect.
+the installed copy, i.e. 0/101 killed while the source rewriting was perfect.
 
 The campaign mutates the working tree in place, so exactly one campaign may run
 against a checkout at a time.
 
 Usage::
 
-    python scripts/run_stage5_workbench_memory_mutations.py             # 98/98
+    python scripts/run_stage5_workbench_memory_mutations.py             # 101/101
     python scripts/run_stage5_workbench_memory_mutations.py --list
     python scripts/run_stage5_workbench_memory_mutations.py --verify    # anchors only
     python scripts/run_stage5_workbench_memory_mutations.py --anchors   # file:line of each
 
 Ids are stable labels, not ordinals: the workbench and role-gateway sequences
-are complete (``W01``-``W40``, ``A01``-``A23``) while the memory sequence has
+are complete (``W01``-``W40``, ``A01``-``A26``) while the memory sequence has
 three retired gaps (``M10``, ``M12``, ``M13`` were dropped as equivalent mutants
 before this campaign shipped).  The printed ordinal column is the authoritative
-1..98 enumeration, and :func:`audit_mutant_ids` refuses to run unless the
-campaign is 98 probes with 98 unique, well-formed, in-family ids and 98 distinct
-anchors.
+1..101 enumeration, and :func:`audit_mutant_ids` refuses to run unless the
+campaign is 101 probes with 101 unique, well-formed, in-family ids and 101
+distinct anchors.
 
-Exit code 0 means "98/98 mutants killed".
+Exit code 0 means "101/101 mutants killed".
 """
 
 from __future__ import annotations
@@ -130,7 +133,7 @@ def _api(*nodes: str) -> tuple[str, ...]:
     return tuple(f"{GATEWAY_TESTS}::{node}" for node in nodes)
 
 
-#: 98 mutants.  Each attacks a different invariant: exact rational arithmetic,
+#: 101 mutants.  Each attacks a different invariant: exact rational arithmetic,
 #: conservation, colourimetry, diff correctness, idempotency, d-separation,
 #: counterfactual identification, PSD guarantees, anytime-validity.
 MUTATIONS: tuple[Mutation, ...] = (
@@ -856,7 +859,7 @@ MUTATIONS: tuple[Mutation, ...] = (
         _mem("test_evaluation_harness.py", "TestEvaluationHarness"),
     ),
     # ---------------------------------------------------------------- #
-    # A01-A23 — the Studio role-elevation gateway (api/studio_role_gateway.py
+    # A01-A26 — the Studio role-elevation gateway (api/studio_role_gateway.py
     # and the resolver in api/studio_workbench_api.py).  Each probe removes one
     # decision that stands between a Studio token holder and `studio_admin`.
     # ---------------------------------------------------------------- #
@@ -1099,6 +1102,59 @@ MUTATIONS: tuple[Mutation, ...] = (
         "the event loop that stalls every other request this process is serving",
         _api("TestEventLoopResponsiveness::test_the_route_resolves_identity_off_the_event_loop"),
     ),
+    # ---------------------------------------------------------------- #
+    # A24-A26 — the 383-C auth-first round on PR #383.  FastAPI parses the
+    # request body before it solves dependencies, so the shared-credential
+    # check has to run ahead of it: every probe here removes one decision
+    # that stands between an unauthenticated caller and the 401 that must
+    # come first.
+    # ---------------------------------------------------------------- #
+    Mutation(
+        "A24_auth_pre_check_removed_from_the_wrapper",
+        WORKBENCH_API,
+        "        async def _auth_first(request: Request) -> Response:\n"
+        '            require_studio_caller(request, request.headers.get("authorization"))\n'
+        "            return await original(request)\n",
+        "        async def _auth_first(request: Request) -> Response:\n"
+        "            return await original(request)\n",
+        "the wrapper's pre-check is the only decision that runs the credential "
+        "test before FastAPI reads or parses the body; without it an "
+        "unauthenticated caller's invalid JSON is answered 422 json_invalid "
+        "and the 401 never happens",
+        (
+            f"{WB_API_TESTS}::TestAuthFirstOrdering::test_invalid_json_without_credentials_is_401",
+            f"{WB_API_TESTS}::TestAuthFirstOrdering::test_invalid_json_with_wrong_bearer_is_401",
+            f"{WB_API_TESTS}::TestAuthFirstOrdering::"
+            "test_forbidden_extra_field_without_credentials_is_401",
+        ),
+    ),
+    Mutation(
+        "A25_pre_check_resolves_the_caller_identity",
+        WORKBENCH_API,
+        '            require_studio_caller(request, request.headers.get("authorization"))\n',
+        "            resolve_caller_identity(\n"
+        '                header_role=request.headers.get("X-Studio-Caller-Role"),\n'
+        '                role_signature=request.headers.get("X-Studio-Role-Signature"),\n'
+        "            )\n",
+        "the pre-check authenticates the shared credential only; resolving the "
+        "caller identity spends the gateway nonce before the body has even "
+        "been validated, so a request that dies at 401 or 422 burns a "
+        "single-use assertion",
+        (f"{WB_API_TESTS}::TestAuthFirstOrdering::test_no_side_effect_before_body_validation",),
+    ),
+    Mutation(
+        "A26_one_body_route_left_outside_the_auth_first_set",
+        WORKBENCH_API,
+        '        "/api/studio/v2/workbench/execute-vertical-slice",\n',
+        "",
+        "the auth-first wiring is path-driven: a body-bearing POST route missing "
+        "from _AUTH_FIRST_PATHS silently reverts to auth-after-body-parsing",
+        (
+            f"{WB_API_TESTS}::TestAuthFirstOrdering::"
+            "test_every_body_bearing_post_route_is_wired_auth_first",
+            f"{WB_API_TESTS}::TestAuthFirstOrdering::test_invalid_json_without_credentials_is_401",
+        ),
+    ),
 )
 
 WORKBENCH_MUTANTS = tuple(m for m in MUTATIONS if m.path.parent == WORKBENCH)
@@ -1106,16 +1162,16 @@ MEMORY_MUTANTS = tuple(m for m in MUTATIONS if m.path.parent == MEMORY)
 API_MUTANTS = tuple(m for m in MUTATIONS if m.path.parent == API)
 
 #: The campaign contract: 40 workbench probes (W01-W40), 35 memory probes
-#: (M01-M38) and 23 Studio role-gateway probes (A01-A23): ninety-eight distinct,
-#: uniquely identified mutation sites.
+#: (M01-M38) and 26 Studio role-gateway probes (A01-A26): one hundred and one
+#: distinct, uniquely identified mutation sites.
 WORKBENCH_ID_COUNT = 40
 MEMORY_ID_COUNT = 35
-API_ID_COUNT = 23
+API_ID_COUNT = 26
 _ID_PATTERN = re.compile(r"([WMA])(\d{2})_([a-z0-9_]+)")
 
 
 def mutant_id(mutation: Mutation) -> str:
-    """The stable short id of one probe (``W01``, ``M01`` ... ``A23``)."""
+    """The stable short id of one probe (``W01``, ``M01`` ... ``A26``)."""
     return mutation.name.split("_", 1)[0]
 
 
@@ -1145,7 +1201,7 @@ def audit_mutant_ids() -> list[str]:
     if len(MEMORY_MUTANTS) != MEMORY_ID_COUNT:
         problems.append(f"memory probes: {len(MEMORY_MUTANTS)} (expected 35)")
     if len(API_MUTANTS) != API_ID_COUNT:
-        problems.append(f"role-gateway probes: {len(API_MUTANTS)} (expected 23)")
+        problems.append(f"role-gateway probes: {len(API_MUTANTS)} (expected 26)")
     duplicated_ids = sorted({name for name in identifiers if identifiers.count(name) > 1})
     if duplicated_ids:
         problems.append(f"duplicated mutant ids: {duplicated_ids}")

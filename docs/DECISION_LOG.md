@@ -3133,3 +3133,44 @@ contended write lock and a clock that proves it is sampled under that lock),
 `tests/unit/test_studio_workbench_api.py` (46), mutants `A15`-`A23` added for exactly
 these fixes (campaign 98/98), boundary law **R32** in
 `docs/architecture/MODULE_MAP.md` §3, and `docs/architecture/SECURITY.md` §5a.
+
+## 2026-12-03 — The Workbench answers 401 before it reads the body (PR #383 fix round 383-C)
+
+**Decision.** On the Studio Workbench surface the response *order* is contractual:
+a caller without valid credentials is answered `401` no matter how malformed the
+body is; body validation (`400`/`422`) comes next; authorization (`403`) after
+that; and a misconfiguration `503` also lands after the `401`. FastAPI parses the
+request body before it solves dependencies, so `Depends(require_studio_caller)`
+alone cannot guarantee this — an unauthenticated caller could provoke
+`422 json_invalid` and learn the schema ahead of any credential check. The router
+therefore builds its routes with `route_class=_AuthFirstRoute`, which runs the
+*existing* `require_studio_caller` credential check ahead of any body read or
+parse on every body-bearing POST route. No new identity mechanism, token, key,
+header or principal store is introduced: this round changes the **order** of
+checks, not **who the caller is**. The pre-check is side-effect free (it never
+resolves the caller identity and never opens the gateway nonce store), the
+dependency check stays as defence in depth, and the OpenAPI schema is
+byte-identical (sha256 of the canonical JSON unchanged before/after).
+
+**Why.** The hand mutant "move auth after body parsing" survived the entire
+272-test studio suite, which proved the ordering was undocumented and unpinned;
+and the owner's mandated order is 401 first, then 400/422, then 403.
+
+**What the round changed.** `tests/unit/test_studio_workbench_api.py` gains the
+`TestAuthFirstOrdering` class (33 tests, T1–T12: every route × credential
+combination, byte-identical 422 bodies, the no-side-effect rule, the GET
+regression, the OpenAPI advertisement and the route-enumeration pin); the
+campaign script gains mutants `A24` (pre-check removed), `A25` (pre-check
+resolves the identity instead of authenticating) and `A26` (one route left
+outside the auth-first set), moving the Stage 5 Workbench + Memory campaign
+from 98 to 101 probes; `docs/architecture/SECURITY.md` §5a gains the "Auth
+first, then the body" law and `CREATIVE_STUDIO.md`/`MODULE_MAP.md` are synced
+to the new counts (176 → 209 studio tests, 98/98 → 101/101).
+
+**Evidence.** `tests/unit/test_studio_workbench_api.py::TestAuthFirstOrdering`
+(suite now 79 tests; the two studio suites together 209 passed), mutants
+`A24`-`A26` in `scripts/run_stage5_workbench_memory_mutations.py` (CI requires
+101/101 `VALID_KILL`), the W1 reproduction (12/12 route × credential
+combinations answered `422 json_invalid` on the unfixed head, `401/401/422/422`
+in the mandated order after the fix), and
+`docs/architecture/SECURITY.md` §5a.

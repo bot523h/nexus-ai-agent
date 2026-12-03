@@ -185,8 +185,23 @@ and the deployment together, and restart. Removing the variable entirely is alwa
 safe state — the surface falls back to operator-only. Key material is never logged:
 `GatewayRoleKey` renders a truncated fingerprint and `'[redacted]'`.
 
-Mutation evidence: `A01`-`A23` in `scripts/run_stage5_workbench_memory_mutations.py`
-(CI runs the whole campaign and requires 98/98 `VALID_KILL`).
+**Auth first, then the body.** FastAPI parses the request body *before* it solves
+dependencies, so a router that relies on `Depends(require_studio_caller)` alone
+answers an unauthenticated caller's syntactically invalid JSON with
+`422 json_invalid` — schema information leaked ahead of any credential check.
+The Studio workbench router therefore pins the required response order with a
+route class (`_AuthFirstRoute` in `src/nexus_ai_agent/api/studio_workbench_api.py`):
+on every body-bearing POST route the shared Studio credential is verified *before*
+the body is read or parsed, so the answers come in the order `401` first, then
+`400`/`422`, then `403` — a misconfiguration `503` also lands after the `401`.
+The pre-check is side-effect free (it never resolves the caller identity, never
+opens the gateway nonce store) and the dependency check stays in place as defence
+in depth; the OpenAPI schema is byte-identical. The ordering is pinned by
+`tests/unit/test_studio_workbench_api.py::TestAuthFirstOrdering` and attacked by
+mutants `A24`-`A26`.
+
+Mutation evidence: `A01`-`A26` in `scripts/run_stage5_workbench_memory_mutations.py`
+(CI runs the whole campaign and requires 101/101 `VALID_KILL`).
 
 ## 6. Review checklist for a boundary-touching PR
 
