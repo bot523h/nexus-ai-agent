@@ -1,8 +1,9 @@
 # FIX-REPORT-382B — Wave 8 Certification Plane, W1–W8
 
 Branch: `arena/078d4127-nexus-ai-agent` · PR #382 · base `main`
-Status at time of writing: **PR open, mergeable**, CI `47119816818` green on
-lint + 18 other jobs, `pytest -m "not slow"` still running (last mile).
+Status at time of writing: **PR open, mergeable**, CI `47129802191` green on
+lint and 17 other jobs; `pytest -m "not slow"` and the Python-parity matrix are
+still running (they are the 75-minute jobs). No job has failed.
 
 This file is the long-form evidence record. The Persian summary accompanying the
 session message covers the same material briefly.
@@ -139,7 +140,8 @@ approval table into a read oracle over arbitrary operation payloads. **8 tests.*
 | `ruff format --check .` (repo-wide, as CI) | 1872 files already formatted |
 | `mypy --strict` on every changed module | clean |
 | `python -m nexus_ai_agent.nagar --check` | TRUTH GATE: GREEN |
-| CI run `47119816818` | 18 jobs green, 0 failures; `pytest -m "not slow"` still running |
+| CI run `47129802191` | 18 jobs green, 0 failures; `pytest -m "not slow"` + parity matrix still running |
+| CI run `47119816818` (superseded by a docs push) | 18 jobs green, **0 failures** before cancellation |
 
 Every wave has a behavioural RED proof: reverting only the source makes the new
 suite fail, restoring makes it pass. Recorded per wave — e.g. W7 `9 failed, 4
