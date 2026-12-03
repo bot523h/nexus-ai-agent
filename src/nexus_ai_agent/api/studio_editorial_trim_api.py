@@ -58,8 +58,20 @@ def enforce_project_allowlist(
 
 
 def _non_empty_str(value: object, field_name: str) -> str:
+    """Non-empty identifier, <= 256 chars, and free of NUL bytes (W5).
+
+    A NUL is not a cosmetic problem here: this value is written into the
+    approval and record tables and used as a dictionary key.  ``json`` accepts
+    ``"a\\u0000b"``, so without this guard a caller can persist an identifier
+    that ``os.open``, ``sqlite3`` and ``POSIXLY_CORRECT``-style tooling all
+    truncate at different points — the same string then means different things
+    in different layers.  Found because the W5 auth matrix asserts an
+    authenticated malformed body is never accepted, and this one was.
+    """
     if not isinstance(value, str) or not value.strip() or len(value) > 256:
         raise HTTPException(status_code=400, detail=f"invalid_{field_name}")
+    if "\x00" in value:
+        raise HTTPException(status_code=400, detail=f"nul_byte_in_{field_name}")
     return value.strip()
 
 

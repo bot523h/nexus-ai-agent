@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M99).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M101).
 
-Ninety-nine surgical, AST-validated source mutations across all nine Wave 8 & Studio
+One hundred one surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -19,6 +19,7 @@ M94..M95  (2)           TRUTH030 fail-closed keyring ``created_at_num``/``create
 M96..M97  (2)           ``_strict_float`` overflow/bool discipline + D6 AST isolation
 M98       (1)           unified ``422 UNKNOWN_OPERATION`` across all three L4 write routes
 M99       (1)           ``/readiness`` & ledger-path hardening (fixed 503, no path leak)
+M100..M101 (2)         ``401`` before body parsing + NUL-free identifiers
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -130,6 +131,7 @@ W1_T = "tests/verification/l4_canary_and_replay/test_w1_truth030_fail_closed.py:
 W2_T = "tests/verification/l4_canary_and_replay/test_w2_strict_float_and_verifier_isolation.py::"
 W3_T = "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_routes.py::"
 W4_T = "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_path.py::"
+W5_T = "tests/verification/l4_canary_and_replay/test_w5_auth_before_body_parsing.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -153,6 +155,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_w2_strict_float_and_verifier_isolation",
     "test_w3_unknown_operation_all_routes",
     "test_w4_readiness_and_ledger_path",
+    "test_w5_auth_before_body_parsing",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -1085,6 +1088,28 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{W4_T}test_rejection_reasons",
         ),
         "W4: URL-shaped NEXUS_L4_CERT_LEDGER_DB_PATH accepted and silently resolved to a relative directory",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M100..M101: 401 before body parsing + NUL-free identifiers
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M100",
+        L4_API,
+        '            if request.method in ("POST", "PUT", "PATCH"):\n                from nexus_ai_agent.api.studio_session import authenticate_studio_caller\n\n                authenticate_studio_caller(request, request.headers.get("authorization"))\n',
+        '            if False:\n                from nexus_ai_agent.api.studio_session import authenticate_studio_caller\n\n                authenticate_studio_caller(request, request.headers.get("authorization"))\n',
+        (
+            f"{W5_T}test_unauthenticated_malformed_body_is_always_401",
+            f"{W5_T}test_wrong_and_missing_tokens_both_401_before_body",
+        ),
+        "W5: body decoding races ahead of authentication again, so a malformed body answers 422 unauthenticated",
+    ),
+    Mutant(
+        "M101",
+        TRIM_API,
+        '    if "\\x00" in value:\n        raise HTTPException(status_code=400, detail=f"nul_byte_in_{field_name}")\n',
+        '    if False:\n        raise HTTPException(status_code=400, detail=f"nul_byte_in_{field_name}")\n',
+        (f"{W5_T}test_authenticated_malformed_body_is_never_401",),
+        "W5: NUL byte accepted inside an identifier, persisted into the approval/record tables",
     ),
 )
 

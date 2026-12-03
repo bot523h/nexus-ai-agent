@@ -31,12 +31,14 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, NoReturn
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from starlette.responses import Response
 
 from nexus_ai_agent.api.studio_editorial_trim_api import (
     _float_sequence,
@@ -49,9 +51,44 @@ from nexus_ai_agent.api.studio_editorial_trim_api import (
 )
 from nexus_ai_agent.api.studio_session import SESSION_COOKIE, require_studio_caller
 
+
+class L4AuthenticatedAPIRoute(APIRoute):
+    """Authenticate ``POST`` bodies *before* FastAPI decodes them (W5).
+
+    FastAPI parses the request body during dependency solving, and a body that
+    fails to decode raises ``RequestValidationError`` immediately — before any
+    ``dependencies=[Depends(require_studio_caller)]`` runs.  The result was that
+
+        POST /certify-operation   body: ``{not json``     -> 422 json_invalid
+        POST /certify-operation   body: ``{not json``, no Authorization -> 422
+
+    so an unauthenticated caller could distinguish "my JSON is malformed" from
+    "I am not allowed", and every 401 on these routes was only reachable with a
+    *well-formed* body.  Authentication is settled first or it is not settled:
+    the token is cheap to check and needs nothing from the body.
+
+    ``scope`` carries the raw ASGI ``headers``, which is exactly what
+    ``authenticate_studio_caller`` already accepts, so the check here is the
+    same code path the dependency uses — not a second, weaker copy.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        original = super().get_route_handler()
+
+        async def _authenticated_first(request: Request) -> Response:
+            if request.method in ("POST", "PUT", "PATCH"):
+                from nexus_ai_agent.api.studio_session import authenticate_studio_caller
+
+                authenticate_studio_caller(request, request.headers.get("authorization"))
+            return await original(request)
+
+        return _authenticated_first
+
+
 router = APIRouter(
     prefix="/api/v1/studio/l4-certification",
     tags=["studio-l4-certification"],
+    route_class=L4AuthenticatedAPIRoute,
 )
 
 _LOGGER = logging.getLogger(__name__)
