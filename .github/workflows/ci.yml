@@ -727,6 +727,40 @@ jobs:
   # a provider object key and then a cache path.  Three mutations (raw filename
   # as key, unsafe join, encoded traversal unchecked) must each turn the
   # dedicated tests red (scripts/security_mutation_support.py restores bytes).
+  wave9-real-media-mutations:
+    name: wave9-real-media-mutations (real-media slice 77)
+    runs-on: ubuntu-latest
+    # The Wave 9 campaign is 77 AST mutants of the real-media slice modules and
+    # costs about six minutes on top of the six campaigns in
+    # `execution-core-mutations`, whose pinned <= 30 minute budget that job already
+    # spends (23m44s on main b347714b, measured).  Giving it a dedicated 25 minute
+    # job keeps the execution-core guard honest instead of silently spending it.
+    timeout-minutes: 25
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: bash scripts/ci_install.sh ".[dev]"
+      - name: isolated worktree for the campaign
+        run: git worktree add --detach "$RUNNER_TEMP/mutation-worktree" HEAD
+      - name: Wave 9 real-media slice mutations (77/77 must be killed)
+        # Mutates the four Wave 9 modules with AST-level changes, purges bytecode
+        # in three layers, restores every file and re-verifies its SHA-256.
+        working-directory: ${{ runner.temp }}/mutation-worktree
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/run_wave9_real_media_slice_mutations.py
+      - name: the worktree and the checkout must be unchanged after mutation testing
+        run: |
+          git -C "$RUNNER_TEMP/mutation-worktree" diff --exit-code
+          git diff --exit-code
+          git worktree remove --force "$RUNNER_TEMP/mutation-worktree"
+
   remote-key-mutations:
     name: remote-key-mutations (ingress + cache containment)
     runs-on: ubuntu-latest
