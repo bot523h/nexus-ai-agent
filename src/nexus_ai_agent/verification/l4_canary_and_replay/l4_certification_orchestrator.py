@@ -1198,8 +1198,10 @@ class L4CertificationLedgerStore:
             if hmac.compare_digest(hmac_sec, ed_seed):
                 raise L4CertificationError("hmac_secret and ed25519_seed must be independent")
             status_norm = KeyStatus(_normalize_key_status_str(str(item.get("status", ""))))
-            c_num = int(item.get("created_at_num", 1))
-            c_den = int(item.get("created_at_den", 1))
+            raw_c_num = item.get("created_at_num")
+            raw_c_den = item.get("created_at_den")
+            c_num = 1 if raw_c_num is None else int(raw_c_num)
+            c_den = 1 if raw_c_den is None else int(raw_c_den)
             if c_den <= 0:
                 raise L4CertificationError("created_at_den must be > 0")
             c_frac = Fraction(c_num, c_den)
