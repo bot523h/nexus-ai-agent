@@ -43,12 +43,12 @@ from fastapi.testclient import TestClient
 from nexus_ai_agent.api import studio_l4_certification_api as cert_api
 from nexus_ai_agent.api.studio_web import install_studio_web
 from nexus_ai_agent.config.settings import get_settings
+from nexus_ai_agent.verification.l4_canary_and_replay import wald_sprt_canary_gate
 from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
     ActorRole,
     ActorStatus,
     L4CertificationLedgerStore,
 )
-from nexus_ai_agent.verification.l4_canary_and_replay import wald_sprt_canary_gate
 
 # Imported through the module (not ``from ... import``) so this file still
 # collects on a tree where the symbol does not exist yet — otherwise "revert the

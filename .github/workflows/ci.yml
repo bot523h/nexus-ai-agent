@@ -674,7 +674,7 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/run_w0_w3_l4_closure_mutations.py
-      - name: Wave 8 L4 canary/replay and Allen interval algebra mutation campaign (108/108 must be killed)
+      - name: Wave 8 L4 canary/replay and Allen interval algebra mutation campaign (110/110 must be killed)
         working-directory: ${{ runner.temp }}/mutation-worktree
         env:
           PYTHONPATH: ${{ runner.temp }}/mutation-worktree/src:${{ runner.temp }}/mutation-worktree

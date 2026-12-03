@@ -303,6 +303,16 @@ class CertificationActor:
 ActorRecord = CertificationActor
 
 
+def payload_digest_hex(payload: Mapping[str, Any]) -> str:
+    """Return the exact digest a caller must echo to approve ``payload``.
+
+    Public so a client never has to reimplement JCS hashing — and *only* the
+    digest, so the helper cannot be used to widen what the approval route
+    exposes.
+    """
+    return jcs_sha256_hex(dict(payload))
+
+
 @dataclass(frozen=True)
 class ApprovalRecord:
     """Immutable dual-control approval record stored in ``l4_certification_approvals``."""
@@ -313,9 +323,13 @@ class ApprovalRecord:
     approver_id: str
     approver_role: str
     approved_at: str
+    # W8: the reviewed payload itself, when the caller supplied one (rather than
+    # only a digest).  Without it a second person is asked to authorise a
+    # 64-character hex string, which is not a review.
+    reviewed_payload: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "approval_id": self.approval_id,
             "operation_id": self.operation_id,
             "payload_sha256": self.payload_sha256,
@@ -323,6 +337,12 @@ class ApprovalRecord:
             "approver_role": self.approver_role,
             "approved_at": self.approved_at,
         }
+        if self.reviewed_payload is not None:
+            out["reviewed_payload"] = self.reviewed_payload
+            out["payload_bytes"] = len(
+                json.dumps(self.reviewed_payload, sort_keys=True, separators=(",", ":"))
+            )
+        return out
 
 
 @dataclass(frozen=True)
@@ -2210,8 +2230,10 @@ class L4CertificationLedgerStore:
                 "Dual-control self-approval rejected: approver_id cannot equal certifier_actor_id"
             )
 
+        reviewed_payload: dict[str, Any] | None = None
         if isinstance(payload_or_sha256, Mapping):
-            payload_sha256 = jcs_sha256_hex(dict(payload_or_sha256))
+            reviewed_payload = dict(payload_or_sha256)
+            payload_sha256 = jcs_sha256_hex(reviewed_payload)
         elif isinstance(payload_or_sha256, str):
             norm = (
                 payload_or_sha256[len("sha256:") :]
@@ -2259,6 +2281,7 @@ class L4CertificationLedgerStore:
             approver_id=approver_id,
             approver_role=approver_role,
             approved_at=now_iso,
+            reviewed_payload=reviewed_payload,
         )
 
     @staticmethod

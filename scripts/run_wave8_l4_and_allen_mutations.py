@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M108).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M110).
 
-One hundred eight surgical, AST-validated source mutations across all nine Wave 8 & Studio
+One hundred ten surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -22,6 +22,7 @@ M99       (1)           ``/readiness`` & ledger-path hardening (fixed 503, no pa
 M100..M101 (2)         ``401`` before body parsing + NUL-free identifiers
 M102..M105 (4)         producer-signed canary telemetry + one folding rule
 M106..M108 (3)         case-insensitive actor identity / dual-control integrity
+M109..M110 (2)         reviewable dual-control approvals (payload echo, not a digest)
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -136,6 +137,7 @@ W4_T = "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_pat
 W5_T = "tests/verification/l4_canary_and_replay/test_w5_auth_before_body_parsing.py::"
 W6_T = "tests/verification/l4_canary_and_replay/test_w6_signed_canary_telemetry.py::"
 W7_T = "tests/verification/l4_canary_and_replay/test_w7_actor_identity_casefold.py::"
+W8_T = "tests/verification/l4_canary_and_replay/test_w8_approval_review_visibility.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -162,6 +164,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_w5_auth_before_body_parsing",
     "test_w6_signed_canary_telemetry",
     "test_w7_actor_identity_casefold",
+    "test_w8_approval_review_visibility",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -1181,6 +1184,25 @@ MUTANTS: tuple[Mutant, ...] = (
         "            pass",
         (f"{W7_T}test_database_refuses_the_duplicate_too",),
         "W7: database no longer enforces case-insensitive actor uniqueness",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M109..M111: reviewable dual-control approvals
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M109",
+        ORCH,
+        "            reviewed_payload = dict(payload_or_sha256)",
+        "            reviewed_payload = None",
+        (f"{W8_T}test_approval_response_shows_the_reviewed_payload",),
+        "W8: approver is shown only a digest again, with no payload to review",
+    ),
+    Mutant(
+        "M110",
+        ORCH,
+        '        if self.reviewed_payload is not None:\n            out["reviewed_payload"] = self.reviewed_payload',
+        '        if True:\n            out["reviewed_payload"] = self.reviewed_payload',
+        (f"{W8_T}test_digest_only_approval_has_nothing_to_echo",),
+        "W8: a digest-only approval echoes reviewed_payload=null, reading as 'payload is empty'",
     ),
 )
 
