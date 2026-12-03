@@ -1,0 +1,18 @@
+{
+  "previewPort": 3000,
+  "healthPath": "/",
+  "startCommand": "docker compose -f docker-compose.base44.yml up -d",
+  "secrets": [
+    {
+      "name": "TELEGRAM_BOT_TOKEN",
+      "description": "Telegram Bot API token from @BotFather (https://t.me/BotFather). Required to run the Telegram bot; the dashboard runs without it.",
+      "requiredAtBoot": false,
+      "generatedForDevelopment": true
+    },
+    {
+      "name": "GEMINI_API_KEY",
+      "description": "Google Gemini API key from https://aistudio.google.com/apikey. Powers AI chat, vision, code generation, and summarization features.",
+      "requiredAtBoot": false
+    }
+  ]
+}
