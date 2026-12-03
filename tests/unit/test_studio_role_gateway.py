@@ -335,6 +335,11 @@ class TestGatewayKeyPolicy:
 
     def test_the_key_never_renders_itself(self) -> None:
         key = gateway.GatewayRoleKey(GATEWAY_KEY.encode("utf-8"))
+        # The ``.format()`` call is deliberate, not an f-string candidate: the
+        # test proves the redacted rendering survives *every* rendering path a
+        # log line or error message could take — ``repr``, ``str``, the f-string
+        # protocol and the format protocol — so UP032's suggestion would delete
+        # one of the four paths under test.
         for rendered in (repr(key), str(key), f"{key}", "{}".format(key)):  # noqa: UP032
             assert GATEWAY_KEY not in rendered
             assert "[redacted]" in rendered
