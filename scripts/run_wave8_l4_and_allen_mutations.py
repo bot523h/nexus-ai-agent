@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M98).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M99).
 
-Ninety-eight surgical, AST-validated source mutations across all nine Wave 8 & Studio
+Ninety-nine surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -18,6 +18,7 @@ M86..M93  (8)           F1..F4, F7, F8 (external keyring, keyed HMAC chain, 422,
 M94..M95  (2)           TRUTH030 fail-closed keyring ``created_at_num``/``created_at_den`` parsing
 M96..M97  (2)           ``_strict_float`` overflow/bool discipline + D6 AST isolation
 M98       (1)           unified ``422 UNKNOWN_OPERATION`` across all three L4 write routes
+M99       (1)           ``/readiness`` & ledger-path hardening (fixed 503, no path leak)
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -128,6 +129,7 @@ F7_F8_T = "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_pr
 W1_T = "tests/verification/l4_canary_and_replay/test_w1_truth030_fail_closed.py::"
 W2_T = "tests/verification/l4_canary_and_replay/test_w2_strict_float_and_verifier_isolation.py::"
 W3_T = "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_routes.py::"
+W4_T = "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_path.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -150,6 +152,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_w1_truth030_fail_closed",
     "test_w2_strict_float_and_verifier_isolation",
     "test_w3_unknown_operation_all_routes",
+    "test_w4_readiness_and_ledger_path",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -958,8 +961,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "M88",
         L4_API,
-        "        status_code=UNKNOWN_OPERATION_STATUS,\n        content={\n            \"detail\": UNKNOWN_OPERATION_CODE,\n",
-        "        status_code=400,\n        content={\n            \"detail\": UNKNOWN_OPERATION_CODE,\n",
+        '        status_code=UNKNOWN_OPERATION_STATUS,\n        content={\n            "detail": UNKNOWN_OPERATION_CODE,\n',
+        '        status_code=400,\n        content={\n            "detail": UNKNOWN_OPERATION_CODE,\n',
         (
             f"{F3_T}test_f3_unknown_operation_returns_422_with_zero_ledger_rows_and_preserves_precedence",
         ),
@@ -1068,6 +1071,20 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{W3_T}test_certify_operation_no_longer_answers_a_bare_400",
         ),
         "W3: /certify-operation regresses to 400 unknown_operation_id while the other two routes answer 422",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M99: /readiness & ledger-path hardening (fixed 503, no path disclosure)
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M99",
+        L4_API,
+        '    if "://" in raw:\n        return "url_scheme"\n',
+        '    if False:\n        return "url_scheme"\n',
+        (
+            f"{W4_T}test_url_shaped_ledger_path_is_a_fixed_503",
+            f"{W4_T}test_rejection_reasons",
+        ),
+        "W4: URL-shaped NEXUS_L4_CERT_LEDGER_DB_PATH accepted and silently resolved to a relative directory",
     ),
 )
 

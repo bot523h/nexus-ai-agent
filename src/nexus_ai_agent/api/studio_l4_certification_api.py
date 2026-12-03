@@ -27,7 +27,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
+import sqlite3
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -51,6 +53,8 @@ router = APIRouter(
     prefix="/api/v1/studio/l4-certification",
     tags=["studio-l4-certification"],
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 ENV_L4_CERT_LEDGER_DB = "NEXUS_L4_CERT_LEDGER_DB_PATH"
 ENV_ACTOR_BINDING_SECRET = "NEXUS_L4_ACTOR_BINDING_SECRET"
@@ -97,6 +101,18 @@ class _L4LedgerUnconfiguredError(Exception):
     """Raised when ``NEXUS_L4_CERT_LEDGER_DB_PATH`` is unset (D2 fail-closed 503)."""
 
 
+class _L4LedgerUnavailableError(Exception):
+    """Raised when the configured ledger path is present but unusable (W4, 503).
+
+    Distinct from ``_L4LedgerUnconfiguredError``: nothing was configured at all
+    versus something unusable was configured.  Both answer 503, but only the
+    second is an operator error worth a log line.
+    """
+
+
+L4_LEDGER_UNAVAILABLE_ERROR = "L4_LEDGER_UNAVAILABLE"
+
+
 def _unconfigured_ledger_503_response() -> JSONResponse:
     return JSONResponse(
         status_code=503,
@@ -104,6 +120,63 @@ def _unconfigured_ledger_503_response() -> JSONResponse:
             "detail": "l4_certification_ledger_unconfigured",
             "error": "L4_LEDGER_NOT_CONFIGURED",
         },
+    )
+
+
+def _ledger_unavailable_503_response() -> JSONResponse:
+    """Fixed 503 body for an unusable ledger path (W4).
+
+    Deliberately a *constant* body.  The reason a ledger cannot be opened is
+    operator diagnostics, not client information: an absolute path, an errno
+    string or a SQLite message leaks the server's filesystem layout to any
+    caller that can reach the route.  The reason is logged instead, with the
+    directory reduced to its basename and a SHA-256 prefix so two deployments
+    can be told apart without either being named.
+    """
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": L4_LEDGER_UNAVAILABLE_ERROR,
+            "error": L4_LEDGER_UNAVAILABLE_ERROR,
+        },
+    )
+
+
+def _ledger_path_rejection_reason(raw: str) -> str | None:
+    """Return why ``raw`` is not an acceptable ledger path, or ``None`` if fine.
+
+    A ledger path arrives from configuration (``NEXUS_L4_CERT_LEDGER_DB_PATH``)
+    or, in tests, from ``app.state``.  Empty, NUL-bearing and URL-shaped values
+    are rejected *before* touching the filesystem: a NUL byte raises
+    ``ValueError`` deep inside ``sqlite3``/``open`` rather than a typed error,
+    and a URL such as ``postgresql://...`` silently becomes a *relative*
+    directory named ``postgresql:`` on POSIX — a ledger nobody will ever look
+    at.  Both must be a hard 503, not a surprise empty ledger.
+    """
+    if raw is None:
+        return "empty"
+    if not isinstance(raw, str):
+        return "not_a_string"
+    if not raw.strip():
+        return "empty"
+    if "\x00" in raw:
+        return "nul_byte"
+    if "://" in raw:
+        return "url_scheme"
+    return None
+
+
+def _log_ledger_path_failure(reason: str, raw_path: object, exc: object | None = None) -> None:
+    """Log a path/opening failure without disclosing the absolute path."""
+    text = raw_path if isinstance(raw_path, str) else repr(raw_path)
+    basename = os.path.basename(text.rstrip("/")) or "<none>"
+    digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+    _LOGGER.error(
+        "L4 ledger unavailable (reason=%s, basename=%s, sha256_prefix=%s, exc_type=%s)",
+        reason,
+        basename,
+        digest,
+        type(exc).__name__ if exc is not None else "None",
     )
 
 
@@ -256,11 +329,23 @@ def _resolve_ledger(request: Request) -> Any:
     override_path = getattr(request.app.state, "l4_certification_db_path", None)
     env_path = os.environ.get(ENV_L4_CERT_LEDGER_DB, "").strip()
     if override_path is not None and str(override_path).strip():
-        db_path = Path(str(override_path)).resolve()
+        raw_db = str(override_path)
     elif env_path:
-        db_path = Path(env_path).resolve()
+        raw_db = env_path
     else:
         raise _L4LedgerUnconfiguredError("l4_certification_ledger_unconfigured")
+
+    # W4: validate the configured path BEFORE resolving or touching disk.  A
+    # URL-shaped or NUL-bearing value must never become a relative directory.
+    rejection = _ledger_path_rejection_reason(raw_db)
+    if rejection is not None:
+        _log_ledger_path_failure(rejection, raw_db)
+        raise _L4LedgerUnavailableError(rejection)
+    try:
+        db_path = Path(raw_db).resolve()
+    except (OSError, ValueError) as exc:
+        _log_ledger_path_failure("unresolvable", raw_db, exc)
+        raise _L4LedgerUnavailableError("unresolvable") from exc
 
     override_kr = getattr(request.app.state, "l4_certification_keyring_path", None)
     env_kr = os.environ.get(ENV_KEYRING_PATH, "").strip()
@@ -286,11 +371,14 @@ def _resolve_ledger(request: Request) -> Any:
                     "message": str(exc),
                 },
             ) from exc
-        except (L4CertificationError, RuntimeError, ValueError) as exc:
-            raise HTTPException(
-                status_code=503,
-                detail=f"l4_certification_ledger_unavailable:{exc}",
-            ) from exc
+        except (L4CertificationError, RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
+            # W4: `OSError` covers a full disk, a permission denial and a
+            # read-only mount; `sqlite3.Error` covers the case where the path is
+            # a directory (`unable to open database file`) — it is *not* an
+            # OSError subclass, which is why the previous tuple let it through
+            # as a 500.  Either way the body is now the fixed 503.
+            _log_ledger_path_failure("open_failed", str(db_path), exc)
+            raise _L4LedgerUnavailableError("open_failed") from exc
         _LEDGER_CACHE[cache_key] = store
         return store
 
@@ -615,6 +703,8 @@ async def approve_operation(
         store = await asyncio.to_thread(_resolve_ledger, request)
     except _L4LedgerUnconfiguredError:
         return _unconfigured_ledger_503_response()
+    except _L4LedgerUnavailableError:
+        return _ledger_unavailable_503_response()
     approver_id, approver_role = await asyncio.to_thread(
         lambda: _verify_bound_actor(request, store, payload, actor_field="approver_id")
     )
@@ -667,6 +757,8 @@ async def certify_operation(
         store = await asyncio.to_thread(_resolve_ledger, request)
     except _L4LedgerUnconfiguredError:
         return _unconfigured_ledger_503_response()
+    except _L4LedgerUnavailableError:
+        return _ledger_unavailable_503_response()
     actor_id, actor_role = await asyncio.to_thread(
         lambda: _verify_bound_actor(request, store, payload, actor_field="actor_id")
     )
@@ -823,6 +915,8 @@ async def l4_certification_readiness(request: Request) -> dict[str, object] | JS
         store = await asyncio.to_thread(_resolve_ledger, request)
     except _L4LedgerUnconfiguredError:
         return _unconfigured_ledger_503_response()
+    except _L4LedgerUnavailableError:
+        return _ledger_unavailable_503_response()
 
     def _probe() -> dict[str, object]:
         chain_ok, chain_errors = store.verify_hash_chain()
@@ -839,6 +933,21 @@ async def l4_certification_readiness(request: Request) -> dict[str, object] | JS
         return await asyncio.to_thread(_probe)
     except L4CertificationError as exc:
         raise HTTPException(status_code=503, detail=f"ledger_integrity_error:{exc}") from exc
+    except (OSError, sqlite3.Error) as exc:
+        # W4: a keyring or ledger on a vanished/unreadable volume raises
+        # OSError (or sqlite3.Error) from the read path.  That is "not ready",
+        # not "server broke":
+        # a readiness probe answering 500 cannot be told apart from a crash,
+        # and an orchestrator would restartloop on it instead of holding.
+        _log_ledger_path_failure("readiness_probe_oserror", str(store.keyring_path), exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": L4_LEDGER_UNAVAILABLE_ERROR,
+                "error": L4_LEDGER_UNAVAILABLE_ERROR,
+                "ready": False,
+            },
+        )
 
 
 @router.get(
@@ -857,6 +966,8 @@ async def list_surface_contracts(request: Request) -> dict[str, object] | JSONRe
         store = await asyncio.to_thread(_resolve_ledger, request)
     except _L4LedgerUnconfiguredError:
         return _unconfigured_ledger_503_response()
+    except _L4LedgerUnavailableError:
+        return _ledger_unavailable_503_response()
 
     def _load_contracts() -> dict[str, object]:
         certified_ops = store.list_certified_operations()
@@ -897,6 +1008,8 @@ async def get_certification_bundle(
         store = await asyncio.to_thread(_resolve_ledger, request)
     except _L4LedgerUnconfiguredError:
         return _unconfigured_ledger_503_response()
+    except _L4LedgerUnavailableError:
+        return _ledger_unavailable_503_response()
 
     def _fetch() -> dict[str, object] | None:
         bundle = store.get_bundle(certification_id)
