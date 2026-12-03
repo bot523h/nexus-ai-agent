@@ -378,15 +378,47 @@ def _get_surface_contract_registry() -> Any:
         return _SURFACE_REGISTRY_SINGLETON
 
 
+UNKNOWN_OPERATION_CODE = "UNKNOWN_OPERATION"
+UNKNOWN_OPERATION_STATUS = 422
+
+
 def _unknown_operation_response(operation_id: str) -> JSONResponse:
+    """Single 422 ``UNKNOWN_OPERATION`` body shared by every L4 route.
+
+    ``UNKNOWN_OPERATION`` is a *contract* answer, not a generic validation
+    failure: the caller named an operation the runtime registry does not carry,
+    so the request can never succeed no matter how it is retried.  That is why
+    it is 422 rather than 400, and why the body carries the offending
+    ``operation_id`` — an operator pasting a typo'd id needs to see it echoed
+    back rather than infer it from a log line.
+
+    Every route funnels through this one helper so the three surfaces cannot
+    drift apart (``certify-operation`` previously answered a bare 400
+    ``unknown_operation_id`` while ``replay-verify``/``canary-evaluate``
+    answered 422).  ``detail`` is the FastAPI convention, ``error`` is the
+    stable machine code clients branch on; both are present.
+    """
     return JSONResponse(
-        status_code=422,
+        status_code=UNKNOWN_OPERATION_STATUS,
         content={
-            "detail": "UNKNOWN_OPERATION",
-            "error": "UNKNOWN_OPERATION",
+            "detail": UNKNOWN_OPERATION_CODE,
+            "error": UNKNOWN_OPERATION_CODE,
             "operation_id": operation_id,
         },
     )
+
+
+def _is_known_operation(operation_id: str, store: Any) -> bool:
+    """Return True iff ``operation_id`` is registered on any runtime surface."""
+    from nexus_ai_agent.nagar.l4_golden_certification import CERTIFIED_OPERATIONS
+
+    if operation_id in CERTIFIED_OPERATIONS:
+        return True
+    contracts = getattr(store, "contract_registry", None)
+    if contracts is not None:
+        return operation_id in contracts.contracts
+    registry = _get_surface_contract_registry()
+    return operation_id in registry.contracts
 
 
 @router.post("/replay-verify", dependencies=[Depends(require_studio_caller)], response_model=None)
@@ -622,7 +654,6 @@ async def certify_operation(
     payload: dict[str, object] = _JSON_BODY,
 ) -> dict[str, object] | JSONResponse:
     """Execute 3-phase L4 certification with server-bound RBAC and signed telemetry."""
-    from nexus_ai_agent.nagar.l4_golden_certification import CERTIFIED_OPERATIONS
     from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
         ALLOWED_CERTIFIER_ROLES,
         L4CertificationError,
@@ -661,11 +692,12 @@ async def certify_operation(
     if idem_raw is not None and (not isinstance(idem_raw, str) or not idem_raw.strip()):
         raise HTTPException(status_code=400, detail="invalid_idempotency_key")
 
-    if (
-        operation_id not in store.contract_registry.contracts
-        and operation_id not in CERTIFIED_OPERATIONS
-    ):
-        raise HTTPException(status_code=400, detail="unknown_operation_id")
+    # 422 (not 400) and the same body as /replay-verify & /canary-evaluate:
+    # an unknown operation is a contract answer, not a malformed request.
+    # Placed after the 401 (bound actor) and 400 (shape) checks and before the
+    # 403 RBAC check, preserving the 401 -> 400/422 -> 403 precedence order.
+    if not _is_known_operation(operation_id, store):
+        return _unknown_operation_response(operation_id)
 
     if actor_role not in ALLOWED_CERTIFIER_ROLES:
         raise HTTPException(status_code=403, detail="unauthorized_certifier_role")

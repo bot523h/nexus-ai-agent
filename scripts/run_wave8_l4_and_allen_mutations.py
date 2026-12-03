@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M97).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M98).
 
-Ninety-seven surgical, AST-validated source mutations across all nine Wave 8 & Studio
+Ninety-eight surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -17,6 +17,7 @@ M73..M85  (13)          D0..D12 forensic hardening across the 6 core modules + S
 M86..M93  (8)           F1..F4, F7, F8 (external keyring, keyed HMAC chain, 422, D6/D7/D12)
 M94..M95  (2)           TRUTH030 fail-closed keyring ``created_at_num``/``created_at_den`` parsing
 M96..M97  (2)           ``_strict_float`` overflow/bool discipline + D6 AST isolation
+M98       (1)           unified ``422 UNKNOWN_OPERATION`` across all three L4 write routes
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -126,6 +127,7 @@ F3_T = "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_pr
 F7_F8_T = "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py::"
 W1_T = "tests/verification/l4_canary_and_replay/test_w1_truth030_fail_closed.py::"
 W2_T = "tests/verification/l4_canary_and_replay/test_w2_strict_float_and_verifier_isolation.py::"
+W3_T = "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_routes.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -147,6 +149,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_f7_f8_d1_d12_complete_proof",
     "test_w1_truth030_fail_closed",
     "test_w2_strict_float_and_verifier_isolation",
+    "test_w3_unknown_operation_all_routes",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -955,8 +958,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "M88",
         L4_API,
-        "def _unknown_operation_response(operation_id: str) -> JSONResponse:\n    return JSONResponse(\n        status_code=422,\n",
-        "def _unknown_operation_response(operation_id: str) -> JSONResponse:\n    return JSONResponse(\n        status_code=400,\n",
+        "        status_code=UNKNOWN_OPERATION_STATUS,\n        content={\n            \"detail\": UNKNOWN_OPERATION_CODE,\n",
+        "        status_code=400,\n        content={\n            \"detail\": UNKNOWN_OPERATION_CODE,\n",
         (
             f"{F3_T}test_f3_unknown_operation_returns_422_with_zero_ledger_rows_and_preserves_precedence",
         ),
@@ -1051,6 +1054,20 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{W2_T}test_independent_verifier_imports_nothing_from_the_claim_producer",
         ),
         "W2/D6: independent_l4_verifier lazily imports the claim producer inside the function body",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M98: unified 422 UNKNOWN_OPERATION across all three L4 write routes
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M98",
+        L4_API,
+        "    if not _is_known_operation(operation_id, store):\n        return _unknown_operation_response(operation_id)\n",
+        '    if not _is_known_operation(operation_id, store):\n        raise HTTPException(status_code=400, detail="unknown_operation_id")\n',
+        (
+            f"{W3_T}test_unknown_operation_is_422_with_the_shared_body",
+            f"{W3_T}test_certify_operation_no_longer_answers_a_bare_400",
+        ),
+        "W3: /certify-operation regresses to 400 unknown_operation_id while the other two routes answer 422",
     ),
 )
 

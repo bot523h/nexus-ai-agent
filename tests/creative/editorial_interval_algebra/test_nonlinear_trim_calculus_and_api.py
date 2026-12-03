@@ -444,8 +444,11 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         )
         assert r_unsigned_alice.status_code == 403
 
-        # 4. 400 semantic validation checked BEFORE 403 role check when actor is bound!
-        r_400_before_403 = client.post(
+        # 4. Semantic validation (422 UNKNOWN_OPERATION) checked BEFORE the 403 role
+        # check when the actor is bound. An unregistered operation can never
+        # succeed, so it outranks the RBAC verdict; the point of this case is the
+        # ordering, not the specific 4xx code.
+        r_422_before_403 = client.post(
             "/api/v1/studio/l4-certification/certify-operation",
             headers={**headers, "x-nexus-actor-signature": sig_bob},
             json={
@@ -457,7 +460,9 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
                 "canary_latencies_ms": [20.1] * 30,
             },
         )
-        assert r_400_before_403.status_code == 400
+        assert r_422_before_403.status_code == 422
+        assert r_422_before_403.json()["error"] == "UNKNOWN_OPERATION"
+        assert r_422_before_403.json()["operation_id"] == "unknown.DoesNotExist"
 
         # 5. 401 on REVOKED actor when bound via server HMAC signature
         r_revoked = client.post(
