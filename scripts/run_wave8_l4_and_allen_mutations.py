@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay & Allen Interval Algebra Mutation Campaign (M01..M72).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M110).
 
-Seventy-two surgical, AST-validated source mutations across all six Wave 1 & Wave 2
-core modules:
+One hundred ten surgical, AST-validated source mutations across all nine Wave 8 & Studio
+certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
+outside the repository worktree (R5):
 
 ======================  ====================================================================
 M01..M12  (12)          ``verification/l4_canary_and_replay/deterministic_replay_oracle.py``
@@ -12,6 +13,16 @@ M25..M36  (12)          ``verification/l4_canary_and_replay/universal_operation_
 M37..M48  (12)          ``verification/l4_canary_and_replay/l4_certification_orchestrator.py``
 M49..M60  (12)          ``creative/editorial_interval_algebra/allen_interval_algebra.py``
 M61..M72  (12)          ``creative/editorial_interval_algebra/nonlinear_trim_calculus.py``
+M73..M85  (13)          D0..D12 forensic hardening across the 6 core modules + Studio APIs
+M86..M93  (8)           F1..F4, F7, F8 (external keyring, keyed HMAC chain, 422, D6/D7/D12)
+M94..M95  (2)           TRUTH030 fail-closed keyring ``created_at_num``/``created_at_den`` parsing
+M96..M97  (2)           ``_strict_float`` overflow/bool discipline + D6 AST isolation
+M98       (1)           unified ``422 UNKNOWN_OPERATION`` across all three L4 write routes
+M99       (1)           ``/readiness`` & ledger-path hardening (fixed 503, no path leak)
+M100..M101 (2)         ``401`` before body parsing + NUL-free identifiers
+M102..M105 (4)         producer-signed canary telemetry + one folding rule
+M106..M108 (3)         case-insensitive actor identity / dual-control integrity
+M109..M110 (2)         reviewable dual-control approvals (payload echo, not a digest)
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -46,8 +57,10 @@ import importlib
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,7 +72,7 @@ REPO = Path(__file__).resolve().parents[1]
 _REPO_SRC = str(REPO / "src")
 _REPO_STR = str(REPO)
 # Strip any competing editable-install checkout src paths so detached CI worktrees
-# always import the mutated bytes under REPO/src rather than the main checkout.
+# always import the staged mutated bytes rather than the main checkout.
 sys.path[:] = [
     entry
     for entry in sys.path
@@ -87,10 +100,23 @@ CONTRACT = (
 ORCH = (
     REPO / "src/nexus_ai_agent/verification/l4_canary_and_replay/l4_certification_orchestrator.py"
 )
+VERIFIER = REPO / "src/nexus_ai_agent/verification/l4_canary_and_replay/independent_l4_verifier.py"
 ALLEN = REPO / "src/nexus_ai_agent/creative/editorial_interval_algebra/allen_interval_algebra.py"
 TRIM = REPO / "src/nexus_ai_agent/creative/editorial_interval_algebra/nonlinear_trim_calculus.py"
+L4_API = REPO / "src/nexus_ai_agent/api/studio_l4_certification_api.py"
+TRIM_API = REPO / "src/nexus_ai_agent/api/studio_editorial_trim_api.py"
 
-ALL_TARGET_MODULES: tuple[Path, ...] = (ORACLE, CANARY, CONTRACT, ORCH, ALLEN, TRIM)
+ALL_TARGET_MODULES: tuple[Path, ...] = (
+    ORACLE,
+    CANARY,
+    CONTRACT,
+    ORCH,
+    VERIFIER,
+    ALLEN,
+    TRIM,
+    L4_API,
+    TRIM_API,
+)
 
 ORACLE_T = "tests/verification/l4_canary_and_replay/test_deterministic_replay_oracle.py::"
 CANARY_T = "tests/verification/l4_canary_and_replay/test_wald_sprt_canary_gate.py::"
@@ -98,6 +124,20 @@ CONTRACT_T = (
     "tests/verification/l4_canary_and_replay/test_universal_operation_surface_contract.py::"
 )
 ORCH_T = "tests/verification/l4_canary_and_replay/test_l4_certification_orchestrator.py::"
+HARDENING_T = (
+    "tests/verification/l4_canary_and_replay/test_certification_plane_d0_d12_hardening.py::"
+)
+F1_F2_T = "tests/verification/l4_canary_and_replay/test_f1_f2_keyring_and_keyed_chain.py::"
+F3_T = "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_precedence.py::"
+F7_F8_T = "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py::"
+W1_T = "tests/verification/l4_canary_and_replay/test_w1_truth030_fail_closed.py::"
+W2_T = "tests/verification/l4_canary_and_replay/test_w2_strict_float_and_verifier_isolation.py::"
+W3_T = "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_routes.py::"
+W4_T = "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_path.py::"
+W5_T = "tests/verification/l4_canary_and_replay/test_w5_auth_before_body_parsing.py::"
+W6_T = "tests/verification/l4_canary_and_replay/test_w6_signed_canary_telemetry.py::"
+W7_T = "tests/verification/l4_canary_and_replay/test_w7_actor_identity_casefold.py::"
+W8_T = "tests/verification/l4_canary_and_replay/test_w8_approval_review_visibility.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -105,12 +145,27 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "nexus_ai_agent.verification.l4_canary_and_replay",
     "nexus_ai_agent.creative.editorial_interval_algebra",
     "nexus_ai_agent.api.studio_l4_certification_api",
+    "nexus_ai_agent.api.studio_editorial_trim_api",
+    "nexus_ai_agent.api.studio_web",
     "tests.verification.l4_canary_and_replay",
     "tests.creative.editorial_interval_algebra",
     "test_deterministic_replay_oracle",
     "test_wald_sprt_canary_gate",
     "test_universal_operation_surface_contract",
     "test_l4_certification_orchestrator",
+    "test_certification_plane_d0_d12_hardening",
+    "test_f1_f2_keyring_and_keyed_chain",
+    "test_f3_unknown_operation_and_precedence",
+    "test_f7_f8_d1_d12_complete_proof",
+    "test_w1_truth030_fail_closed",
+    "test_w2_strict_float_and_verifier_isolation",
+    "test_w3_unknown_operation_all_routes",
+    "test_w4_readiness_and_ledger_path",
+    "test_w5_auth_before_body_parsing",
+    "test_w6_signed_canary_telemetry",
+    "test_w7_actor_identity_casefold",
+    "test_w8_approval_review_visibility",
+    "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
 )
@@ -544,13 +599,13 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "M47",
         ORCH,
-        '            conn.execute("BEGIN IMMEDIATE")\n            try:\n                verified_actor_id, verified_role = self._verify_actor_rbac_in_tx(conn, actor_id)\n',
-        '            conn.execute("BEGIN IMMEDIATE")\n            try:\n                verified_actor_id, verified_role = (actor_id, "CERTIFIER")\n',
+        '            conn.execute("BEGIN IMMEDIATE")\n            try:\n                try:\n                    verified_actor_id, verified_role = self._verify_actor_rbac_in_tx(conn, actor_id)\n',
+        '            conn.execute("BEGIN IMMEDIATE")\n            try:\n                try:\n                    verified_actor_id, verified_role = (actor_id, "CERTIFIER")\n',
         (
-            f"{TRIM_T}test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes",
             f"{ORCH_T}test_law_r31_rbac_enforcement_inside_begin_immediate_and_revocation_race",
+            f"{F7_F8_T}test_d3_d4_strict_numeric_bounds_and_midflight_rbac_revocation_aborts",
         ),
-        "Law R31 RBAC verification inside BEGIN IMMEDIATE bypassed",
+        "Law R31 RBAC verification inside Phase 3 BEGIN IMMEDIATE bypassed",
     ),
     Mutant(
         "M48",
@@ -764,7 +819,395 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{TRIM_T}test_jl_split_edit_constant_power_crossfade_and_energy_conservation",),
         "constant-power sin/cos crossfade degraded to linear fade with -3 dB midpoint dip",
     ),
+    # ----------------------------------------------------------------------- #
+    # M73..M85: Forensic D0..D12 Certification-Plane & Studio API Hardening
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M73",
+        ORACLE,
+        "                parent_descriptor = os.open(str(parent), os.O_RDONLY)\n                try:\n                    os.fsync(parent_descriptor)\n                finally:\n                    os.close(parent_descriptor)\n",
+        "                dir_fd = os.open(str(parent), os.O_RDONLY)\n                try:\n                    os.fsync(dir_fd)\n                finally:\n                    os.close(dir_fd)\n",
+        (f"{HARDENING_T}test_d0_no_mkdtemp_and_no_dir_fd_shadowing_on_certification_plane",),
+        "D0: dir_fd local assignment shadowing reintroduced in atomic_write_and_readback",
+    ),
+    Mutant(
+        "M74",
+        L4_API,
+        '    bound_principal = getattr(request.state, "studio_principal_id", None)\n    if isinstance(bound_principal, str) and bound_principal.strip():\n        return bound_principal.strip()\n',
+        "    bound_principal = None\n    if isinstance(bound_principal, str) and bound_principal.strip():\n        return bound_principal.strip()\n",
+        (f"{HARDENING_T}test_d1_studio_principal_id_precedence_and_forged_actor_rejection",),
+        "D1: request.state.studio_principal_id SSO binding ignored in caller resolution",
+    ),
+    Mutant(
+        "M75",
+        L4_API,
+        "def _unconfigured_ledger_503_response() -> JSONResponse:\n    return JSONResponse(\n        status_code=503,\n",
+        "def _unconfigured_ledger_503_response() -> JSONResponse:\n    return JSONResponse(\n        status_code=200,\n",
+        (
+            f"{HARDENING_T}test_d2_unconfigured_certification_ledger_fails_closed_with_http_503",
+            f"{F7_F8_T}test_d1_d2_zero_default_certifier_in_src_and_503_l4_ledger_not_configured",
+        ),
+        "D2: unconfigured L4 certification ledger fails open instead of HTTP 503",
+    ),
+    Mutant(
+        "M76",
+        TRIM_API,
+        '@router.post("/editorial/trim", dependencies=[Depends(require_studio_caller)])\n',
+        '@router.post("/editorial/trim")\n',
+        (f"{HARDENING_T}test_d3_editorial_trim_and_allen_closure_require_studio_caller_auth",),
+        "D3: /editorial/trim route drops require_studio_caller RBAC dependency",
+    ),
+    Mutant(
+        "M77",
+        ORCH,
+        "    fd = os.open(str(tmp_path), excl_flags, 0o600)\n    try:\n        os.fchmod(fd, 0o600)\n",
+        "    fd = os.open(str(tmp_path), excl_flags, 0o644)\n    try:\n        os.fchmod(fd, 0o644)\n",
+        (
+            f"{HARDENING_T}test_d4_persistent_keyring_file_created_0600_no_world_readable_or_symlink",
+            f"{F1_F2_T}test_f1_legacy_schema_refusal_symlink_perms_size_colocation_and_cross_keyring",
+        ),
+        "D4: persistent Ed25519/HMAC keyring file created with world-readable 0o644 permissions",
+    ),
+    Mutant(
+        "M78",
+        CONTRACT,
+        "        pydantic_checked = False\n        if strict_pydantic and operation_id in self._input_models:\n            model_cls = self._input_models[operation_id]\n            try:\n                model_cls.model_validate(dict(payload), strict=True)\n",
+        "        pydantic_checked = False\n        if strict_pydantic and operation_id in self._input_models:\n            model_cls = self._input_models[operation_id]\n            try:\n                model_cls.model_validate(dict(payload), strict=False)\n",
+        (
+            f"{HARDENING_T}test_d5_strict_pydantic_operation_contract_rejects_type_coercion_and_unknown_fields",
+        ),
+        "D5: strict Pydantic model_validate(strict=True) weakened to coercive strict=False",
+    ),
+    Mutant(
+        "M79",
+        ORCH,
+        "        g3_ok = bool(dual_control_ok and approver_id is not None and bool(approver_id.strip()))\n",
+        "        g3_ok = True\n",
+        (
+            f"{HARDENING_T}test_d6_non_circular_gate_proof_record_forbids_synthetic_and_hardcoded_true_gates",
+        ),
+        "D6: G3 dual-control gate hardcoded to True when approver_id is missing",
+    ),
+    Mutant(
+        "M80",
+        ORACLE,
+        "    if n < 3:\n        est_short = kahan_neumaier_sum(xs) / float(n) if n > 0 else 0.0\n",
+        "    if n < 2:\n        est_short = kahan_neumaier_sum(xs) / float(n) if n > 0 else 0.0\n",
+        (
+            f"{HARDENING_T}test_d7_gum_uncertainty_student_t_requires_n_ge_3_and_rejects_constant_multiplier",
+        ),
+        "D7: GUM Student-t abstention threshold weakened from n < 3 to n < 2",
+    ),
+    Mutant(
+        "M81",
+        ORACLE,
+        "            return _dc.replace(\n                base_report,\n                real_runtime_handler_invoked=(\n                    len(handler_invoked_trials) == base_report.trial_count\n                ),\n                authority_bridge_verified=(len(authority_ok_trials) == base_report.trial_count),\n            )\n",
+        "            return _dc.replace(\n                base_report,\n                real_runtime_handler_invoked=True,\n                authority_bridge_verified=True,\n            )\n",
+        (
+            f"{HARDENING_T}test_d8_canonical_replay_invokes_real_handler_and_studio_unified_authority_bridge",
+        ),
+        "D8: revoked StudioUnifiedAuthorityBridge masked by hardcoded authority_bridge_verified=True",
+    ),
+    Mutant(
+        "M82",
+        CANARY,
+        "    if long_window_total <= short_window_total:\n        raise ValueError(\n",
+        "    if long_window_total < short_window_total:\n        raise ValueError(\n",
+        (
+            f"{HARDENING_T}test_d9_distinct_multi_window_burn_rate_and_producer_signed_canary_telemetry",
+        ),
+        "D9: identical 1h/6h canary window totals permitted instead of requiring strict superset",
+    ),
+    Mutant(
+        "M83",
+        ORCH,
+        "                    if expected_fencing_token != current_max_tok:\n                        raise StaleCertificationAttemptError(\n",
+        "                    if False and expected_fencing_token != current_max_tok:\n                        raise StaleCertificationAttemptError(\n",
+        (
+            f"{HARDENING_T}test_d10_three_phase_wal_releases_lock_in_phase2_and_fences_stale_attempts_409",
+        ),
+        "D10: stale expected_fencing_token CAS check bypassed during concurrent Phase 3 commit",
+    ),
+    Mutant(
+        "M84",
+        ORCH,
+        "        return (bundle, stored_sha, stored_chain_h, row_errors)\n",
+        "        return (bundle, stored_sha, stored_chain_h, [])\n",
+        (
+            f"{HARDENING_T}test_d11_startup_recovery_reconstructs_l4_tier_and_fails_closed_on_sqlite_tamper",
+        ),
+        "D11: SQLite column/chain/signature tamper errors suppressed during L4 startup recovery",
+    ),
+    Mutant(
+        "M85",
+        TRIM,
+        '    else:\n        raise MissingCorrelationError(\n            "correlation_coefficient (rho in [-1.0, 1.0]) or (left_samples, right_samples) "\n            "is required; silent rho=0.0 independence assumption is forbidden"\n        )\n',
+        "    else:\n        rho = 0.0\n        independence_assumed = True\n",
+        (
+            f"{HARDENING_T}test_d12_jl_split_forbids_silent_rho_zero_and_enforces_correlated_power_law",
+            f"{F7_F8_T}test_d12_missing_rho_typeerror_and_exact_1_1_4_9_power_vectors",
+        ),
+        "D12: silent rho=0.0 independence fallback reintroduced in apply_jl_split_edit",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M86..M93: F1..F4, F7, F8 (External Keyring, Keyed HMAC Chain, 422, D6/D7/D12)
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M86",
+        ORCH,
+        "                (\n                    entry.key_id,\n                    entry.ed25519_public_key_hex,\n                    entry.status.value,\n                    entry.created_at.numerator,\n                    entry.created_at.denominator,\n                    entry.hmac_key_fingerprint,\n",
+        "                (\n                    entry.key_id,\n                    entry.ed25519_public_key_hex,\n                    entry.status.value,\n                    entry.created_at.numerator,\n                    entry.created_at.denominator,\n                    entry.hmac_secret.hex(),\n",
+        (
+            f"{F1_F2_T}test_f1_ledger_sqlite_contains_zero_secret_material_and_stores_public_metadata",
+        ),
+        "F1: raw HMAC secret leaked into SQLite l4_certification_keyring instead of SHA-256 fingerprint",
+    ),
+    Mutant(
+        "M87",
+        ORCH,
+        "    chain_key = hmac.new(hmac_key, CHAIN_DOMAIN_CONTEXT, hashlib.sha256).digest()\n",
+        "    chain_key = hashlib.sha256(CHAIN_DOMAIN_CONTEXT).digest()\n",
+        (f"{F1_F2_T}test_f2_keyed_hmac_chain_rejects_unkeyed_sha256_and_quarantines_broken_tail",),
+        "F2: keyed HMAC-SHA256 ledger chain_key degraded to unkeyed SHA-256",
+    ),
+    Mutant(
+        "M88",
+        L4_API,
+        '        status_code=UNKNOWN_OPERATION_STATUS,\n        content={\n            "detail": UNKNOWN_OPERATION_CODE,\n',
+        '        status_code=400,\n        content={\n            "detail": UNKNOWN_OPERATION_CODE,\n',
+        (
+            f"{F3_T}test_f3_unknown_operation_returns_422_with_zero_ledger_rows_and_preserves_precedence",
+        ),
+        "F3: unknown operation_id returns HTTP 400 instead of 422 UNKNOWN_OPERATION",
+    ),
+    Mutant(
+        "M89",
+        ORACLE,
+        "                authority_ok_trials.append(True)\n                project, context = _build_runtime_trial_fixture(operation_id, spec, trial_payload)\n                outcome = spec.handler(project, context)\n                handler_invoked_trials.append(True)\n",
+        "                authority_ok_trials.append(True)\n                handler_invoked_trials.append(True)\n                project, context = _build_runtime_trial_fixture(operation_id, spec, trial_payload)\n                outcome = spec.handler(project, context)\n",
+        (
+            f"{F3_T}test_f3_registered_handler_failure_reports_execution_failure_and_never_certifies",
+        ),
+        "F3: handler_invoked_trials recorded before handler finishes, masking raised handler exception",
+    ),
+    Mutant(
+        "M90",
+        L4_API,
+        "        if len(set(raw_bytes)) < 16:\n            raise ValueError(\n",
+        "        if False:\n            raise ValueError(\n",
+        (f"{F7_F8_T}test_f7_actor_binding_secret_separation_length_entropy_and_token_rejection",),
+        "F7: low-entropy (<16 distinct bytes) NEXUS_L4_ACTOR_BINDING_SECRET accepted",
+    ),
+    Mutant(
+        "M91",
+        VERIFIER,
+        '    if violated_reasons:\n        verdict = "VIOLATED"\n',
+        '    if violated_reasons:\n        verdict = "PASS"\n',
+        (f"{F7_F8_T}test_wave8_branch_coverage_completeness",),
+        "F8/D6: AST-isolated independent_l4_verifier returns PASS on violated trial/canary evidence",
+    ),
+    Mutant(
+        "M92",
+        ORACLE,
+        '        if threshold_direction == "MAX":\n            if lo > thr_val:\n                verdict = "VIOLATED"\n            elif expanded_u <= 0.0:\n                verdict = "UNOBSERVED"\n',
+        '        if threshold_direction == "MAX":\n            if lo > thr_val:\n                verdict = "VIOLATED"\n            elif expanded_u <= 0.0:\n                verdict = "PASS"\n',
+        (f"{F7_F8_T}test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants",),
+        "F8/D7: zero-jitter latency sample [10.0, 10.0, 10.0] allowed to pass GUM instead of UNOBSERVED",
+    ),
+    Mutant(
+        "M93",
+        TRIM,
+        "    cross_term = 2.0 * g_l * g_r * corr * math.sqrt(p_l * p_r)\n",
+        "    cross_term = 0.0\n",
+        (f"{F7_F8_T}test_d12_missing_rho_typeerror_and_exact_1_1_4_9_power_vectors",),
+        "F8/D12: correlated crossfade mixed power drops 2*g_L*g_R*rho*sqrt(P_L*P_R) interference term",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M94..M95: TRUTH030 fail-closed keyring created_at_num / created_at_den parsing
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M94",
+        ORCH,
+        '        if raw_num is None:\n            raise L4CertificationError(\n                f"keyring entry {key_id!r}: created_at_num must be explicitly provided"\n            )\n',
+        "        if raw_num is None:\n            raw_num = 1\n",
+        (
+            f"{W1_T}test_malformed_created_at_fails_closed",
+            f"{W1_T}test_missing_created_at_is_not_defaulted_to_one",
+            f"{W1_T}test_parser_source_has_no_truthy_get_default",
+        ),
+        "W1/TRUTH030: absent created_at_num silently defaulted to 1 (the original fail-open defect)",
+    ),
+    Mutant(
+        "M95",
+        ORCH,
+        "            if isinstance(value, bool) or not isinstance(value, int):\n",
+        "            if not isinstance(value, int):\n",
+        (f"{W1_T}test_malformed_created_at_fails_closed",),
+        "W1/TRUTH030: bool accepted as an integer created_at component (True forges 1)",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M96..M97: _strict_float overflow/bool discipline + D6 AST isolation
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M96",
+        TRIM_API,
+        '    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):\n        raise HTTPException(status_code=400, detail=f"invalid_{field_name}")\n',
+        '    if not isinstance(value, (int, float, Fraction)):\n        raise HTTPException(status_code=400, detail=f"invalid_{field_name}")\n',
+        (
+            f"{W2_T}test_strict_float_rejects_with_typed_400",
+            f"{W2_T}test_trim_route_answers_400_not_500_on_bad_numeric",
+        ),
+        "W2: _strict_float accepts bool (True coerced to 1.0 gain) instead of 400 invalid_<field>",
+    ),
+    Mutant(
+        "M97",
+        VERIFIER,
+        "    violated_reasons: list[str] = []\n",
+        "    from nexus_ai_agent.verification.l4_canary_and_replay import (\n        l4_certification_orchestrator as _lazy_orch,  # noqa: F401\n    )\n\n    violated_reasons: list[str] = []\n",
+        (
+            f"{W2_T}test_independent_verifier_has_no_function_local_lazy_import",
+            f"{W2_T}test_independent_verifier_imports_nothing_from_the_claim_producer",
+        ),
+        "W2/D6: independent_l4_verifier lazily imports the claim producer inside the function body",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M98: unified 422 UNKNOWN_OPERATION across all three L4 write routes
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M98",
+        L4_API,
+        "    if not _is_known_operation(operation_id, store):\n        return _unknown_operation_response(operation_id)\n",
+        '    if not _is_known_operation(operation_id, store):\n        raise HTTPException(status_code=400, detail="unknown_operation_id")\n',
+        (
+            f"{W3_T}test_unknown_operation_is_422_with_the_shared_body",
+            f"{W3_T}test_certify_operation_no_longer_answers_a_bare_400",
+        ),
+        "W3: /certify-operation regresses to 400 unknown_operation_id while the other two routes answer 422",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M99: /readiness & ledger-path hardening (fixed 503, no path disclosure)
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M99",
+        L4_API,
+        '    if "://" in raw:\n        return "url_scheme"\n',
+        '    if False:\n        return "url_scheme"\n',
+        (
+            f"{W4_T}test_url_shaped_ledger_path_is_a_fixed_503",
+            f"{W4_T}test_rejection_reasons",
+        ),
+        "W4: URL-shaped NEXUS_L4_CERT_LEDGER_DB_PATH accepted and silently resolved to a relative directory",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M100..M101: 401 before body parsing + NUL-free identifiers
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M100",
+        L4_API,
+        '            if request.method in ("POST", "PUT", "PATCH"):\n                from nexus_ai_agent.api.studio_session import authenticate_studio_caller\n\n                authenticate_studio_caller(request, request.headers.get("authorization"))\n',
+        '            if False:\n                from nexus_ai_agent.api.studio_session import authenticate_studio_caller\n\n                authenticate_studio_caller(request, request.headers.get("authorization"))\n',
+        (
+            f"{W5_T}test_unauthenticated_malformed_body_is_always_401",
+            f"{W5_T}test_wrong_and_missing_tokens_both_401_before_body",
+        ),
+        "W5: body decoding races ahead of authentication again, so a malformed body answers 422 unauthenticated",
+    ),
+    Mutant(
+        "M101",
+        TRIM_API,
+        '    if "\\x00" in value:\n        raise HTTPException(status_code=400, detail=f"nul_byte_in_{field_name}")\n',
+        '    if False:\n        raise HTTPException(status_code=400, detail=f"nul_byte_in_{field_name}")\n',
+        (f"{W5_T}test_authenticated_malformed_body_is_never_401",),
+        "W5: NUL byte accepted inside an identifier, persisted into the approval/record tables",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M102..M105: producer-signed canary telemetry + one folding rule
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M102",
+        L4_API,
+        "        if not verify_canary_telemetry_signature(\n            build_telemetry_attestation(",
+        "        if False and not verify_canary_telemetry_signature(\n            build_telemetry_attestation(",
+        (f"{W6_T}test_unsigned_telemetry_is_rejected",),
+        "W6: /canary-evaluate promotes on unsigned or forged telemetry again",
+    ),
+    Mutant(
+        "M103",
+        L4_API,
+        "    if store is None:\n        raise _L4TelemetryUnconfiguredError(",
+        '    if store is None:\n        return b"0" * 32  # type: ignore[return-value]\n        raise _L4TelemetryUnconfiguredError(',
+        (f"{W6_T}test_no_secret_anywhere_is_a_fixed_503",),
+        "W6: missing telemetry secret silently becomes a usable all-zero key",
+    ),
+    Mutant(
+        "M104",
+        CANARY,
+        "    if eff_lw_total is None and strict:\n        raise ValueError(",
+        "    if False and strict:\n        raise ValueError(",
+        (f"{W6_T}test_canonical_body_matches_what_the_gate_signs",),
+        "W6: fold accepts a missing long window, so signed windows can be absent",
+    ),
+    Mutant(
+        "M105",
+        CANARY,
+        "    sw_fail = canary_failures if short_window_failures is None else short_window_failures",
+        "    sw_fail = short_window_failures",
+        (
+            f"{W6_T}test_canonical_body_matches_what_the_gate_signs",
+            f"{W6_T}test_signer_and_verifier_agree_on_every_documented_shape",
+        ),
+        "W6: gate stops folding the global counters into the short window again",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M106..M108: case-insensitive actor identity / dual-control integrity
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M106",
+        ORCH,
+        "        existing_variant = self._case_variant_of_existing_actor(actor_id)",
+        "        existing_variant = None",
+        (f"{W7_T}test_case_variant_registration_is_rejected",),
+        "W7: upsert_actor accepts a case twin again, minting a second identity per human",
+    ),
+    Mutant(
+        "M107",
+        ORCH,
+        "            if app_id.casefold() == certifier_actor_id.casefold():",
+        "            if app_id == certifier_actor_id:",
+        (f"{W7_T}test_dual_control_cannot_be_satisfied_by_a_case_twin",),
+        "W7: dual control satisfied by an approval from a case-variant of the certifier",
+    ),
+    Mutant(
+        "M108",
+        ORCH,
+        "            conn.execute(_SCHEMA_ACTORS_CASEFOLD_INDEX)",
+        "            pass",
+        (f"{W7_T}test_database_refuses_the_duplicate_too",),
+        "W7: database no longer enforces case-insensitive actor uniqueness",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M109..M111: reviewable dual-control approvals
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M109",
+        ORCH,
+        "            reviewed_payload = dict(payload_or_sha256)",
+        "            reviewed_payload = None",
+        (f"{W8_T}test_approval_response_shows_the_reviewed_payload",),
+        "W8: approver is shown only a digest again, with no payload to review",
+    ),
+    Mutant(
+        "M110",
+        ORCH,
+        '        if self.reviewed_payload is not None:\n            out["reviewed_payload"] = self.reviewed_payload',
+        '        if True:\n            out["reviewed_payload"] = self.reviewed_payload',
+        (f"{W8_T}test_digest_only_approval_has_nothing_to_echo",),
+        "W8: a digest-only approval echoes reviewed_payload=null, reading as 'payload is empty'",
+    ),
 )
+
+
+_ACTIVE_SRC_ROOT: Path = REPO / "src"
 
 
 def _sha256(path: Path) -> str:
@@ -782,10 +1225,47 @@ def _git_diff_targets() -> str:
     return proc.stdout
 
 
+def _git_status_porcelain() -> str:
+    proc = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout
+
+
+def _bind_active_src_root(src_root: Path) -> None:
+    """Point sys.path, PYTHONPATH, and loaded package __path__ to ``src_root``."""
+    global _ACTIVE_SRC_ROOT
+    _ACTIVE_SRC_ROOT = src_root
+    src_str = str(src_root)
+    sys.path[:] = [
+        entry
+        for entry in sys.path
+        if not (entry != _REPO_STR and (Path(entry) / "nexus_ai_agent" / "__init__.py").is_file())
+    ]
+    if _REPO_STR in sys.path:
+        sys.path.remove(_REPO_STR)
+    sys.path.insert(0, _REPO_STR)
+    sys.path.insert(0, src_str)
+    os.environ["PYTHONPATH"] = src_str + os.pathsep + _REPO_STR
+    for mod_name, mod_obj in list(sys.modules.items()):
+        if mod_name == "nexus_ai_agent" or mod_name.startswith("nexus_ai_agent."):
+            pkg_paths = getattr(mod_obj, "__path__", None)
+            if pkg_paths is not None:
+                rel_parts = mod_name.split(".")
+                mod_obj.__path__ = [str(src_root.joinpath(*rel_parts))]
+
+
 def _purge_bytecode(module: Path | None = None) -> None:
     """Purge cached ``.pyc`` artifacts and invalidate Python import caches."""
     stem = module.stem if module is not None else None
-    for root_dir in (REPO / "src", REPO / "tests"):
+    roots = {_ACTIVE_SRC_ROOT, REPO / "src", REPO / "tests"}
+    for root_dir in roots:
+        if not root_dir.exists():
+            continue
         for cache_dir in root_dir.rglob("__pycache__"):
             if not cache_dir.is_dir():
                 continue
@@ -807,6 +1287,8 @@ def _evict_wave8_modules() -> None:
         ("nexus_ai_agent.verification", "l4_canary_and_replay"),
         ("nexus_ai_agent.creative", "editorial_interval_algebra"),
         ("nexus_ai_agent.api", "studio_l4_certification_api"),
+        ("nexus_ai_agent.api", "studio_editorial_trim_api"),
+        ("nexus_ai_agent.api", "studio_web"),
     ):
         pkg_obj = sys.modules.get(parent_pkg)
         if pkg_obj is not None and hasattr(pkg_obj, attr_name):
@@ -827,7 +1309,7 @@ def _run_in_process(tests: Sequence[str]) -> tuple[int, str]:
 def _run_subprocess(tests: Sequence[str]) -> tuple[int, str] | None:
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    src_root = str(REPO / "src")
+    src_root = str(_ACTIVE_SRC_ROOT)
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = src_root if not existing else src_root + os.pathsep + existing
     try:
@@ -868,79 +1350,108 @@ def run_campaign(
 ) -> tuple[int, list[str]]:
     pre_digests = {p: _sha256(p) for p in ALL_TARGET_MODULES}
     pre_git_diff = _git_diff_targets()
+    pre_git_status = _git_status_porcelain()
     _purge_bytecode()
 
     runner = _run_subprocess if use_subprocess else _run_in_process
-
-    # Verify baseline green across all unique referenced test nodes once up front
-    unique_tests = tuple(dict.fromkeys(t for m in mutants for t in m.tests))
-    if verbose:
-        print(f"Pre-flight baseline check across {len(unique_tests)} targeted test nodes...")
-    baseline_verdict = _verdict(runner(unique_tests))
-    if baseline_verdict != "SURVIVED":
-        return 0, [f"PREFLIGHT_BASELINE_NOT_GREEN ({baseline_verdict})"]
-    if verbose:
-        print("Pre-flight baseline: GREEN")
-
     failures: list[str] = []
     killed = 0
 
-    for mutant in mutants:
-        original_bytes = mutant.module.read_bytes()
-        expected_sha = hashlib.sha256(original_bytes).hexdigest()
-        source_text = original_bytes.decode("utf-8")
-
-        occurrences = source_text.count(mutant.anchor)
-        if occurrences != 1:
-            failures.append(
-                f"{mutant.mutant_id}: anchor occurs {occurrences}x in {mutant.module.name} (expected 1)"
-            )
-            continue
-
-        mutated_text = source_text.replace(mutant.anchor, mutant.replacement, 1)
+    with tempfile.TemporaryDirectory(prefix="nexus-wave8-mut-") as stage_root_str:
+        stage_root = Path(stage_root_str)
+        stage_src = stage_root / "src"
+        shutil.copytree(
+            REPO / "src",
+            stage_src,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        for support_entry in ("capabilities", "docs", "scripts", "tests", "pyproject.toml"):
+            src_entry = REPO / support_entry
+            if src_entry.exists():
+                (stage_root / support_entry).symlink_to(src_entry)
+        _bind_active_src_root(stage_src)
         try:
-            ast.parse(mutated_text, filename=str(mutant.module))
-        except SyntaxError as exc:
-            failures.append(f"{mutant.mutant_id}: mutated AST failed to parse ({exc})")
-            continue
-
-        if verbose:
-            print(f"[{mutant.mutant_id}] {mutant.module.name}: {mutant.property_broken}")
-
-        _purge_bytecode(mutant.module)
-        mutant.module.write_text(mutated_text, encoding="utf-8")
-        try:
-            verdict = _verdict(runner(mutant.tests))
-        finally:
-            mutant.module.write_bytes(original_bytes)
-            _purge_bytecode(mutant.module)
-
-        actual_sha = _sha256(mutant.module)
-        if actual_sha != expected_sha:
-            failures.append(f"{mutant.mutant_id}: byte restoration SHA-256 mismatch!")
-            break
-
-        if verdict != "VALID_KILL":
-            failures.append(f"{mutant.mutant_id}: {verdict} ({mutant.property_broken})")
+            # Verify baseline green across all unique referenced test nodes once up front
+            unique_tests = tuple(dict.fromkeys(t for m in mutants for t in m.tests))
             if verbose:
-                print(f"  -> {verdict} (SURVIVED / INVALID)")
-            continue
+                print(
+                    f"Pre-flight baseline check across {len(unique_tests)} targeted test nodes "
+                    f"(staged at {stage_src})..."
+                )
+            baseline_verdict = _verdict(runner(unique_tests))
+            if baseline_verdict != "SURVIVED":
+                return 0, [f"PREFLIGHT_BASELINE_NOT_GREEN ({baseline_verdict})"]
+            if verbose:
+                print("Pre-flight baseline: GREEN")
 
-        killed += 1
-        if verbose:
-            print(f"  -> VALID_KILL (restored sha256={actual_sha[:12]})")
+            for mutant in mutants:
+                rel_module = mutant.module.relative_to(REPO / "src")
+                staged_module = stage_src / rel_module
+                original_bytes = staged_module.read_bytes()
+                expected_sha = hashlib.sha256(original_bytes).hexdigest()
+                source_text = original_bytes.decode("utf-8")
 
-    # Post-campaign full restoration & green verification
-    _purge_bytecode()
-    post_verdict = _verdict(runner(unique_tests))
-    if post_verdict != "SURVIVED":
-        failures.append(f"POSTFLIGHT_RESTORED_NOT_GREEN ({post_verdict})")
+                occurrences = source_text.count(mutant.anchor)
+                if occurrences != 1:
+                    failures.append(
+                        f"{mutant.mutant_id}: anchor occurs {occurrences}x in {mutant.module.name} (expected 1)"
+                    )
+                    continue
+
+                mutated_text = source_text.replace(mutant.anchor, mutant.replacement, 1)
+                try:
+                    ast.parse(mutated_text, filename=str(staged_module))
+                except SyntaxError as exc:
+                    failures.append(f"{mutant.mutant_id}: mutated AST failed to parse ({exc})")
+                    continue
+
+                if verbose:
+                    print(f"[{mutant.mutant_id}] {mutant.module.name}: {mutant.property_broken}")
+
+                _purge_bytecode(staged_module)
+                staged_module.write_text(mutated_text, encoding="utf-8")
+                try:
+                    if _git_status_porcelain() != pre_git_status:
+                        failures.append(
+                            f"{mutant.mutant_id}: git worktree mutated in-place (R5 violation)!"
+                        )
+                        break
+                    verdict = _verdict(runner(mutant.tests))
+                finally:
+                    staged_module.write_bytes(original_bytes)
+                    _purge_bytecode(staged_module)
+
+                actual_sha = _sha256(staged_module)
+                if actual_sha != expected_sha:
+                    failures.append(f"{mutant.mutant_id}: byte restoration SHA-256 mismatch!")
+                    break
+
+                if verdict != "VALID_KILL":
+                    failures.append(f"{mutant.mutant_id}: {verdict} ({mutant.property_broken})")
+                    if verbose:
+                        print(f"  -> {verdict} (SURVIVED / INVALID)")
+                    continue
+
+                killed += 1
+                if verbose:
+                    print(f"  -> VALID_KILL (restored sha256={actual_sha[:12]})")
+
+            # Post-campaign full restoration & green verification
+            _purge_bytecode()
+            post_verdict = _verdict(runner(unique_tests))
+            if post_verdict != "SURVIVED":
+                failures.append(f"POSTFLIGHT_RESTORED_NOT_GREEN ({post_verdict})")
+        finally:
+            _bind_active_src_root(REPO / "src")
+            _purge_bytecode()
 
     for path, before_sha in pre_digests.items():
         if _sha256(path) != before_sha:
             failures.append(f"FINAL_SHA_DRIFT: {path}")
     if _git_diff_targets() != pre_git_diff:
         failures.append("FINAL_GIT_DIFF_DRIFT on target modules")
+    if _git_status_porcelain() != pre_git_status:
+        failures.append("FINAL_GIT_STATUS_DRIFT on repository worktree")
 
     return killed, failures
 
@@ -950,7 +1461,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--only", action="append", default=[], help="run specific mutant IDs (e.g. M01)"
     )
-    parser.add_argument("--list", action="store_true", help="list all 72 mutants and exit")
+    parser.add_argument("--list", action="store_true", help="list all 93 mutants and exit")
     parser.add_argument(
         "--subprocess",
         action="store_true",

@@ -487,6 +487,12 @@ def build_application(
         from nexus_ai_agent.api.app import app as api_app
 
         api_app.state.runtime_application = application
+        # Wave 7: the polling bot process serves the same FastAPI app; make
+        # sure the production-DR surface is mounted even if the app module
+        # was imported by an older entry point (idempotent, no duplicates).
+        from nexus_ai_agent.api.studio_production_dr_api import install_production_dr_routes
+
+        install_production_dr_routes(api_app)
     except Exception:  # noqa: BLE001 - API is optional for CLI-only callers
         logger.debug("api_runtime_state_unavailable", exc_info=True)
     application.bot_data["graph"] = graph

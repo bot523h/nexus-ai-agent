@@ -21,6 +21,10 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from nexus_ai_agent.api.dashboard import router as dashboard_router
 from nexus_ai_agent.api.studio import router as studio_router
 from nexus_ai_agent.api.studio_ibpc import router as studio_ibpc_router
+from nexus_ai_agent.api.studio_production_dr_api import install_production_dr_routes
+from nexus_ai_agent.api.studio_real_media_slice_api import (
+    router as studio_real_media_slice_router,
+)
 from nexus_ai_agent.api.studio_surface import install_studio_surface
 from nexus_ai_agent.api.studio_web import install_studio_web
 from nexus_ai_agent.config.settings import get_settings
@@ -242,6 +246,7 @@ async def require_hmac_signature(request: Request) -> None:
 app.include_router(dashboard_router)
 app.include_router(studio_router)
 app.include_router(studio_ibpc_router)
+app.include_router(studio_real_media_slice_router)
 # Wave 6: the PUBG-style appearance marketplace is a live authenticated Studio
 # surface. It is mounted behind the same bearer/session gate as the rest of
 # the Studio API (require_studio_caller: 503 unconfigured / 401 unauthenticated
@@ -254,6 +259,12 @@ app.include_router(marketplace_nef_bridge_router)
 # allow-list of literal paths; no route can reach the filesystem.
 install_studio_web(app)
 install_studio_surface(app)
+# Wave 7: the production-DR surface (fenced lease / AEAD CAS restore drills,
+# the 20-op portrait/scene catalog runtime, the scientific kernel portfolio
+# and the PWA offline/206 conformance scenarios). The router itself imports
+# only the Studio gate at module scope; every heavy package is imported
+# inside its route function (AST-guarded by the architecture test suite).
+install_production_dr_routes(app)
 
 
 @app.get("/", response_class=HTMLResponse)

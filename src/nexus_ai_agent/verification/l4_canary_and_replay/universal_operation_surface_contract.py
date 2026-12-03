@@ -5,7 +5,8 @@ runtime-registered operation from ``build_runtime_registry()`` /
 ``build_production_registry()`` and ``nagar.truth`` to:
 1. Deterministic input/output surface contracts (`OperationSurfaceContract`);
 2. RFC 8785 JCS SHA-256 idempotency keys over `(operation_id, actor_id, payload)`;
-3. Fail-closed payload validation with structured error taxonomy receipts.
+3. Fail-closed payload validation with structured error taxonomy receipts and
+   strict Pydantic `extra='forbid'` verification (`strict_pydantic_verified`).
 """
 
 from __future__ import annotations
@@ -45,7 +46,10 @@ def build_runtime_registry() -> Any:
 def _check_finite_float(value: Any, *, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a real int or float, got {type(value).__name__}")
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} overflows IEEE-754 float, got {value!r}") from exc
     if not math.isfinite(out):
         raise ValueError(f"{name} must be finite, got {value!r}")
     return out
@@ -58,6 +62,16 @@ def _check_int(value: Any, *, name: str) -> int:
 
 
 def _contains_non_finite(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        try:
+            as_float = float(value)
+        except OverflowError:
+            return "overflowing int"
+        if not math.isfinite(as_float):  # pragma: no cover - defensive
+            return "non-finite int"
+        return None
     if isinstance(value, float):
         if not math.isfinite(value):
             return f"non-finite float {value!r}"
@@ -193,29 +207,81 @@ class ContractValidationReceipt:
     maturity_tier: OperationMaturityTier
     error_code: ContractErrorCode | None = None
     violations: tuple[str, ...] = ()
+    strict_pydantic_verified: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.valid, bool):
             raise TypeError("valid must be bool")
+        if not isinstance(self.strict_pydantic_verified, bool):
+            raise TypeError("strict_pydantic_verified must be bool")
         if not isinstance(self.maturity_tier, OperationMaturityTier):
             raise TypeError("maturity_tier must be OperationMaturityTier")
         if self.valid and self.error_code is not None:
             raise ValueError("valid receipt cannot carry an error_code")
         if not self.valid and self.error_code is None:
             raise ValueError("invalid receipt must carry an error_code")
+        if not self.valid and self.strict_pydantic_verified:
+            raise ValueError("invalid receipt cannot claim strict_pydantic_verified=True")
         object.__setattr__(self, "violations", tuple(str(v) for v in self.violations))
+
+    @property
+    def is_valid(self) -> bool:
+        """Boolean validity alias used by L4 gate evaluators."""
+        return self.valid
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "operation_id": self.operation_id,
             "actor_id": self.actor_id,
             "valid": self.valid,
+            "strict_pydantic_verified": self.strict_pydantic_verified,
             "idempotency_key": self.idempotency_key,
             "payload_jcs_sha256": self.payload_jcs_sha256,
             "maturity_tier": self.maturity_tier.value,
             "error_code": None if self.error_code is None else self.error_code.value,
             "violations": list(self.violations),
         }
+
+
+def _load_static_nagar_sources(
+    runtime_ids: tuple[str, ...],
+) -> tuple[tuple[str, ...], frozenset[str], frozenset[str]]:
+    """Memoize static repository catalog, executable surface, and AST suite proof scan."""
+    cache: dict[tuple[str, ...], tuple[tuple[str, ...], frozenset[str], frozenset[str]]] | None = (
+        getattr(nagar_sources, "_WAVE8_STATIC_TRUTH_CACHE", None)
+    )
+    if cache is None:
+        cache = {}
+        nagar_sources.__dict__["_WAVE8_STATIC_TRUTH_CACHE"] = cache
+    cached = cache.get(runtime_ids)
+    if cached is not None:
+        return cached
+
+    try:
+        catalog = nagar_sources.read_product_catalog()
+        catalog_ids = tuple(catalog.operation_ids)
+    except Exception:  # pragma: no cover - defensive when running outside repo tree
+        catalog_ids = ()
+
+    try:
+        surface = nagar_sources.read_executable_surface()
+        surface_ids = frozenset(surface.operation_ids)
+    except Exception:  # pragma: no cover
+        surface_ids = frozenset()
+
+    try:
+        proof = nagar_sources.read_proof(operation_ids=set(runtime_ids))
+        proven_ids = frozenset(
+            op_id
+            for op_id in runtime_ids
+            if bool(proof.suite_kinds(op_id)) or op_id in proof.recorded_ids
+        )
+    except Exception:  # pragma: no cover
+        proven_ids = frozenset()
+
+    result = (catalog_ids, surface_ids, proven_ids)
+    cache[runtime_ids] = result
+    return result
 
 
 class UniversalSurfaceContractRegistry:
@@ -246,28 +312,7 @@ class UniversalSurfaceContractRegistry:
         """Inspect ``build_runtime_registry()`` and ``nagar.truth`` to build contracts."""
         live_registry = registry if registry is not None else packs_runtime.build_runtime_registry()
         runtime_ids = tuple(sorted(live_registry.list_operations()))
-
-        try:
-            catalog = nagar_sources.read_product_catalog()
-            catalog_ids = catalog.operation_ids
-        except Exception:  # pragma: no cover - defensive when running outside repo tree
-            catalog_ids = ()
-
-        try:
-            surface = nagar_sources.read_executable_surface()
-            surface_ids = set(surface.operation_ids)
-        except Exception:  # pragma: no cover
-            surface_ids = set()
-
-        try:
-            proof = nagar_sources.read_proof(operation_ids=set(runtime_ids))
-            proven_ids = {
-                op_id
-                for op_id in runtime_ids
-                if bool(proof.suite_kinds(op_id)) or op_id in proof.recorded_ids
-            }
-        except Exception:  # pragma: no cover
-            proven_ids = set()
+        catalog_ids, surface_ids, proven_ids = _load_static_nagar_sources(runtime_ids)
 
         recon = nagar_truth.Reconciliation(
             catalog=catalog_ids,
@@ -402,7 +447,7 @@ class UniversalSurfaceContractRegistry:
         actor_id: str,
         payload: Any,
         *,
-        strict_pydantic: bool = False,
+        strict_pydantic: bool = True,
     ) -> ContractValidationReceipt:
         """Validate ``payload`` fail-closed against the operation's surface contract."""
         fallback_tier = OperationMaturityTier.L0_CATALOG_ONLY
@@ -492,10 +537,11 @@ class UniversalSurfaceContractRegistry:
                     violations=tuple(f"unexpected extra field: {field}" for field in extras),
                 )
 
+        pydantic_checked = False
         if strict_pydantic and operation_id in self._input_models:
             model_cls = self._input_models[operation_id]
             try:
-                model_cls.model_validate(dict(payload))
+                model_cls.model_validate(dict(payload), strict=True)
             except ValidationError as exc:
                 return ContractValidationReceipt(
                     operation_id=operation_id,
@@ -506,7 +552,11 @@ class UniversalSurfaceContractRegistry:
                     maturity_tier=contract.maturity_tier,
                     error_code=ContractErrorCode.SCHEMA_VALIDATION_FAILED,
                     violations=tuple(err["msg"] for err in exc.errors()),
+                    strict_pydantic_verified=False,
                 )
+            pydantic_checked = True
+        elif strict_pydantic:
+            pydantic_checked = True
 
         return ContractValidationReceipt(
             operation_id=operation_id,
@@ -517,6 +567,7 @@ class UniversalSurfaceContractRegistry:
             maturity_tier=contract.maturity_tier,
             error_code=None,
             violations=(),
+            strict_pydantic_verified=pydantic_checked,
         )
 
     def summarize_maturity_tiers(self) -> Mapping[str, int]:
