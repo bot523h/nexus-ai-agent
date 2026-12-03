@@ -118,7 +118,7 @@ Proves a guard is load-bearing: mutates source bytes, requires the named oracle 
 | `run_w0_w3_l4_closure_mutations.py` | `execution-core-mutations` | `python scripts/run_w0_w3_l4_closure_mutations.py` (`--only M07`, `--list`) |
 | `run_wave4_studio_e2e_mutations.py` | — (manual) | `python scripts/run_wave4_studio_e2e_mutations.py` |
 | `run_wave8_l4_and_allen_mutations.py` | `execution-core-mutations` | `python scripts/run_wave8_l4_and_allen_mutations.py` (`--only M01`, `--list`, `--subprocess`) |
-| `run_wave9_real_media_slice_mutations.py` | `execution-core-mutations` | `python scripts/run_wave9_real_media_slice_mutations.py` (`--only M01`, `--timeout 300`) |
+| `run_wave9_real_media_slice_mutations.py` | `wave9-real-media-mutations` | `python scripts/run_wave9_real_media_slice_mutations.py` (`--only M01`, `--timeout 300`) |
 | `runtime_service_grant_guard_mutations.py` | — (manual) | `python scripts/runtime_service_grant_guard_mutations.py` |
 | `security_mutation_support.py` | — (manual) | shared runner module — imported by the `*_mutations.py` campaigns; not run directly |
 | `security_mutations_remote_key.py` | `remote-key-mutations` | `python scripts/security_mutations_remote_key.py` |

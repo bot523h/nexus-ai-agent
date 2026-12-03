@@ -28,6 +28,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Final
 
+import yaml  # type: ignore[import-untyped]
+
 ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 SCRIPT: Final[Path] = ROOT / "scripts" / "benchmark_wave9_real_media_slice.py"
 ARTIFACTS: Final[Path] = ROOT / "docs" / "audits" / "benchmarks"
@@ -49,6 +51,43 @@ def _load_script() -> ModuleType:
 
 
 BENCHMARK: Final[ModuleType] = _load_script()
+
+
+def _has_commit(revision: str) -> bool:
+    """True when *revision* resolves to a commit in this checkout."""
+    return (
+        subprocess.run(
+            ["git", "cat-file", "-e", f"{revision}^{{commit}}"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def _ensure_history(revision: str) -> bool:
+    """Make *revision* resolvable, deepening a shallow CI checkout within a bound.
+
+    ``actions/checkout`` clones with ``fetch-depth: 1``, so an ancestor named by a
+    committed artifact is absent from the object database even though it really is
+    an ancestor.  Deepening a bounded number of times distinguishes "not fetched"
+    from "not an ancestor" instead of failing the artifact for a shallow clone.
+    """
+    if _has_commit(revision):
+        return True
+    for depth in (5, 25, 100):
+        subprocess.run(
+            ["git", "fetch", "--quiet", f"--deepen={depth}", "origin"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if _has_commit(revision):
+            return True
+    return False
 
 
 def _report(
@@ -112,6 +151,38 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
+def test_history_probe_resolves_local_commits_without_fetching() -> None:
+    """The shallow-clone probe answers from the local object database first."""
+    head = _git("rev-parse", "HEAD")
+    assert _has_commit(head) is True
+    assert _has_commit("0" * 40) is False
+    assert _ensure_history(head) is True
+
+
+def test_ci_runs_the_wave9_campaign_in_its_own_isolated_worktree() -> None:
+    """The 70-mutant campaign has a dedicated job with its own bounded budget."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["wave9-real-media-mutations"]
+    assert job["timeout-minutes"] <= 25
+    runs = [step.get("run", "") for step in job["steps"]]
+    assert any("git worktree add --detach" in run for run in runs)
+    step = next(
+        s for s in job["steps"] if "run_wave9_real_media_slice_mutations.py" in (s.get("run") or "")
+    )
+    assert "mutation-worktree" in step["working-directory"]
+    assert step.get("env", {}).get("PYTHONDONTWRITEBYTECODE") == "1"
+    assert any("git diff --exit-code" in run for run in runs)
+    assert any("git worktree remove --force" in run for run in runs)
+
+    core = workflow["jobs"]["execution-core-mutations"]
+    assert core["timeout-minutes"] <= 30
+    assert not any(
+        "run_wave9_real_media_slice_mutations.py" in (s.get("run") or "") for s in core["steps"]
+    ), "the Wave 9 campaign must not spend the pinned execution-core budget"
+
+
 def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
     artifacts = sorted(ARTIFACTS.glob("wave9_real_media_slice_*.json"))
     assert artifacts, f"no Wave 9 benchmark artifact under {ARTIFACTS}"
@@ -120,6 +191,10 @@ def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
         report = json.loads(artifact.read_text(encoding="utf-8"))
         assert BENCHMARK.validate_artifact(report) == [], artifact.name
         revision = report["source_revision"]
+        assert _ensure_history(revision), (
+            f"{artifact.name}: {revision} is not available in this checkout; "
+            "the clone is too shallow to verify the revision it names"
+        )
         ancestor = subprocess.run(
             ["git", "merge-base", "--is-ancestor", revision, head],
             cwd=ROOT,
