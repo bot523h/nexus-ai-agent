@@ -18,6 +18,12 @@ minimal-dependency CI jobs (``hardening-mutations``,
 ``queue-ownership-mutations``) never fail during test collection.  An AST
 guard test pins this contract.  All endpoints enforce Studio session auth
 via :func:`require_studio_caller`.
+
+RESPONSE ORDER: on every body-bearing POST route the shared-credential check
+runs *before* the request body is read or parsed — 401 first, then 400/422,
+then 403 (a 503 misconfiguration answer also comes after 401).  FastAPI would
+otherwise parse the JSON body before solving dependencies; the
+:class:`_AuthFirstRoute` wrapper below closes that ordering gap.
 """
 
 from __future__ import annotations
@@ -26,12 +32,14 @@ import asyncio
 import json
 import os
 import tempfile
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from nexus_ai_agent.api.studio_role_gateway import (
@@ -46,7 +54,64 @@ from nexus_ai_agent.api.studio_role_gateway import (
 )
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
-router = APIRouter(prefix="/api/studio/v2/workbench", tags=["studio-workbench"])
+#: Full paths of this router's body-bearing POST routes.  FastAPI reads and
+#: JSON-parses a request body inside the route handler — *before* it solves
+#: ``Depends(...)`` — so a credential check that lives only in the dependency
+#: answers an unauthenticated caller's syntactically invalid JSON with
+#: ``422 json_invalid`` instead of the ``401`` that must come first.  These
+#: are exactly the paths that get the auth-first wrapper; the anchor test
+#: ``test_every_body_bearing_post_route_is_wired_auth_first`` pins the set to
+#: every body-bearing POST route of the router, so a fourth route cannot be
+#: added outside the mechanism unnoticed.
+_AUTH_FIRST_PATHS: frozenset[str] = frozenset(
+    {
+        "/api/studio/v2/workbench/compile-timeline",
+        "/api/studio/v2/workbench/execute-vertical-slice",
+        "/api/studio/v2/workbench/causal-counterfactual",
+    }
+)
+
+
+class _AuthFirstRoute(APIRoute):
+    """``APIRoute`` that authenticates *before* the request body is touched.
+
+    ``get_route_handler`` wraps the shipped handler of every path in
+    :data:`_AUTH_FIRST_PATHS` so the shared Studio credential is checked ahead
+    of any body read or parse.  The wrapper
+
+    * calls the existing :func:`require_studio_caller` with the ``Request`` —
+      the very function the route dependencies use, so there is one
+      implementation of the rule, the comparison stays constant-time
+      (``hmac.compare_digest``) and the 401 status, headers and body are
+      identical to the dependency's;
+    * is side-effect free: it does not resolve the caller identity, does not
+      open the gateway nonce store and does not read ``request.body()`` — a
+      rejected request burns no nonce and touches no SQLite;
+    * keeps the dependency-based check in place (defence in depth): with valid
+      credentials the behaviour is unchanged, and the OpenAPI schema is
+      untouched.
+
+    Paths outside the set (the router's two GET routes) return the unwrapped
+    handler: they carry no body, so the ordering hazard cannot occur there.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original = super().get_route_handler()
+        if self.path not in _AUTH_FIRST_PATHS:
+            return original
+
+        async def _auth_first(request: Request) -> Response:
+            require_studio_caller(request, request.headers.get("authorization"))
+            return await original(request)
+
+        return _auth_first
+
+
+router = APIRouter(
+    prefix="/api/studio/v2/workbench",
+    tags=["studio-workbench"],
+    route_class=_AuthFirstRoute,
+)
 
 
 class ClipSpec(BaseModel):
