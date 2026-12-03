@@ -32,7 +32,6 @@ import argparse
 import hashlib
 import json
 import math
-import shutil
 import statistics
 import subprocess
 import sys
@@ -129,9 +128,9 @@ def _workload_w2_wald_canary_gate(_workdir: Path) -> None:
         baseline_latencies_ms=baseline,
         canary_latencies_ms=canary,
         short_window_failures=0,
-        short_window_total=1000,
+        short_window_observations=1000,
         long_window_failures=0,
-        long_window_total=6000,
+        long_window_observations=6000,
     )
     if report.overall_decision != CanaryDecision.PROMOTE_CANARY:
         raise RuntimeError(f"unexpected canary decision: {report.overall_decision}")
@@ -170,12 +169,20 @@ def _workload_w4_l4_orchestrator_wal(workdir: Path) -> None:
     canary = [19.1 + (i % 7) * 0.25 for i in range(40)]
     with L4CertificationLedgerStore(db_file) as store:
         store.upsert_actor("bench-owner", role=ActorRole.OWNER, status=ActorStatus.ACTIVE)
+        store.upsert_actor("bench-approver", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
+        store.record_approval(
+            "color.adjust_exposure",
+            {"clip_asset_id": "asset-bench-001"},
+            "bench-approver",
+        )
         bundle = store.certify_operation(
             actor_id="bench-owner",
             operation_id="color.adjust_exposure",
             payload={"clip_asset_id": "asset-bench-001"},
             canary_observations=600,
             canary_failures=0,
+            short_window_observations=600,
+            long_window_observations=3600,
             baseline_latencies_ms=baseline,
             canary_latencies_ms=canary,
             trial_count=3,
@@ -285,6 +292,7 @@ def _workload_w6_nonlinear_trim_calculus(_workdir: Path) -> None:
         crossfade_duration=make_rational_time(12, fps),
         left_rms_samples=[0.5 for _ in range(128)],
         right_rms_samples=[0.5 for _ in range(128)],
+        rho=0.0,
     )
     if (
         ro_res.duration_delta.seconds != 0
@@ -314,27 +322,25 @@ def run_benchmark(*, trials: int = 3, iterations_per_trial: int = 1) -> dict[str
     # Run 1 untimed warm-up pass per workload so cold module import / runtime
     # registry / SQLite initialization does not skew Trial 1 of the N=3 run.
     for _label, name, fn in WORKLOADS:
-        warmup_dir = Path(tempfile.mkdtemp(prefix=f"wave8_bench_warmup_{name}_"))
-        try:
-            fn(warmup_dir)
-        finally:
-            shutil.rmtree(warmup_dir, ignore_errors=True)
+        with tempfile.TemporaryDirectory(prefix=f"wave8_bench_warmup_{name}_") as warmup_raw:
+            fn(Path(warmup_raw))
 
     for trial_idx in range(1, trials + 1):
         for _label, name, fn in WORKLOADS:
-            workdir = Path(tempfile.mkdtemp(prefix=f"wave8_bench_t{trial_idx}_{name}_"))
-            rec = TrialMeasurement(trial_name=f"trial_{trial_idx}")
-            try:
-                for _ in range(iterations_per_trial):
-                    t0 = time.perf_counter_ns()
-                    fn(workdir)
-                    elapsed_ms = float(time.perf_counter_ns() - t0) / 1_000_000.0
-                    rec.samples_ms.append(elapsed_ms)
-            except Exception as exc:  # noqa: BLE001
-                rec.error = f"{type(exc).__name__}: {exc}"
-            finally:
-                shutil.rmtree(workdir, ignore_errors=True)
-            per_workload[name].append(rec)
+            with tempfile.TemporaryDirectory(
+                prefix=f"wave8_bench_t{trial_idx}_{name}_"
+            ) as workdir_raw:
+                workdir = Path(workdir_raw)
+                rec = TrialMeasurement(trial_name=f"trial_{trial_idx}")
+                try:
+                    for _ in range(iterations_per_trial):
+                        t0 = time.perf_counter_ns()
+                        fn(workdir)
+                        elapsed_ms = float(time.perf_counter_ns() - t0) / 1_000_000.0
+                        rec.samples_ms.append(elapsed_ms)
+                except Exception as exc:  # noqa: BLE001
+                    rec.error = f"{type(exc).__name__}: {exc}"
+                per_workload[name].append(rec)
 
     summaries: dict[str, Any] = {}
     for _label, name, _fn in WORKLOADS:

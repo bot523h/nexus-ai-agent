@@ -21,6 +21,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from nexus_ai_agent.api.dashboard import router as dashboard_router
 from nexus_ai_agent.api.studio import router as studio_router
 from nexus_ai_agent.api.studio_ibpc import router as studio_ibpc_router
+from nexus_ai_agent.api.studio_production_dr_api import install_production_dr_routes
 from nexus_ai_agent.api.studio_real_media_slice_api import (
     router as studio_real_media_slice_router,
 )
@@ -255,6 +256,12 @@ app.include_router(marketplace_nef_bridge_router)
 # allow-list of literal paths; no route can reach the filesystem.
 install_studio_web(app)
 install_studio_surface(app)
+# Wave 7: the production-DR surface (fenced lease / AEAD CAS restore drills,
+# the 20-op portrait/scene catalog runtime, the scientific kernel portfolio
+# and the PWA offline/206 conformance scenarios). The router itself imports
+# only the Studio gate at module scope; every heavy package is imported
+# inside its route function (AST-guarded by the architecture test suite).
+install_production_dr_routes(app)
 
 
 @app.get("/", response_class=HTMLResponse)

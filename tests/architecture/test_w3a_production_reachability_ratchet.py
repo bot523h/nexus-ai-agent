@@ -32,21 +32,13 @@ PRODUCTION_ROOTS = (
 # cannot be added here casually: a module must first become statically reachable
 # from a production root. W3-B/W3-C should remove names as they wire them.
 ORPHAN_CEILING: dict[str, frozenset[str]] = {
-    # ambisonics_binaural_fdn / cinema_kernels are wired by Wave 8
-    # (creative/studio_workbench/scientific_engine_bridge.py) and spine_lineage /
-    # wiener_denoise by the Wave 9 real-media vertical slice; all four left the
-    # ceiling in v3.13.0. The merged ceiling is the intersection of both sides.
-    "creative/audio_engine": frozenset(
-        {
-            "nexus_ai_agent.creative.audio_engine.av_subframe_foley_sync",
-            "nexus_ai_agent.creative.audio_engine.forensic_qc",
-            # Merged from PR #353; still an explicit orphan until production wiring lands.
-            "nexus_ai_agent.creative.audio_engine.master_cinema_pipeline",
-            "nexus_ai_agent.creative.audio_engine.psychoacoustic_bark_mastering",
-            "nexus_ai_agent.creative.audio_engine.spectral_voice_restoration",
-            "nexus_ai_agent.creative.audio_engine.stereo_hpss",
-        }
-    ),
+    # Wave 7 (production-DR router): every ``creative/audio_engine`` kernel is
+    # statically reachable from ``api/app.py`` through the OMEGA+ATLAS unified
+    # dispatcher (and, since Stage 5, also through
+    # ``creative/studio_workbench/scientific_engine_bridge.py``), so the reviewed
+    # orphan inventory for this package is empty. The ceiling is monotonic: the
+    # earlier explicit-orphan allowance from PR #353 can only shrink, never grow.
+    "creative/audio_engine": frozenset(),
     "creative/storyboard_compiler": frozenset(),
     "creative/hyper_compiler": frozenset(),
     "storage/personal_cloud_vault": frozenset(),
