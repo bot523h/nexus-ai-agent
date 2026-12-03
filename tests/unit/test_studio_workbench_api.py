@@ -813,3 +813,309 @@ class TestMediaSourceFence:
         metrics = response.json()["render_verification"]
         assert metrics["render_source_mode"] == "REAL_MEDIA_FILE"
         assert list(metrics["source_media_sha256"]) == [["c1", digest]]
+
+
+# ---------------------------------------------------------------------------
+# Auth-first ordering on body-bearing POST routes (fix round 383-C).
+#
+# FastAPI reads and JSON-parses a request body *inside* the route handler,
+# before ``solve_dependencies`` resolves ``Depends(...)``: on a bare router an
+# unauthenticated caller that sends syntactically invalid JSON is answered
+# ``422 json_invalid`` and the shared-credential check never runs.  The
+# owner-decided order for this surface is 401 first, then 400/422, then 403 —
+# and a 503 misconfiguration answer also comes after 401.  These tests pin
+# that order for *every* body-bearing POST route of the workbench router, and
+# pin that the pre-check itself has no side effect: the gateway nonce is not
+# spent before the body validates.
+# ---------------------------------------------------------------------------
+
+#: The exact 422 body a *valid* credential + invalid JSON produced on the
+#: pre-change head (W1 capture; the sha256 of these bytes is pinned as well).
+#: The fix must reorder authentication, not the validation answer: T6 pins
+#: these bytes so a valid caller's 422 stays byte-identical across the change.
+W1_INVALID_JSON_422_BODY = (
+    b'{"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error",'
+    b'"input":{},"ctx":{"error":"Expecting property name enclosed in double quotes"}}]}'
+)
+W1_INVALID_JSON_422_SHA256 = "abe90822d456f8bfe228acd5ba955e0d50297e560d9d08327177cdef6c0a6c2a"
+
+INVALID_JSON_BODY = b"{not json"
+WRONG_BEARER = {"Authorization": "Bearer wrong-token-xyz"}
+VALID_BEARER = {"Authorization": f"Bearer {TOKEN}"}
+
+BODY_BEARING_ROUTES: tuple[tuple[str, str], ...] = (
+    ("compile-timeline", "/api/studio/v2/workbench/compile-timeline"),
+    ("execute-vertical-slice", "/api/studio/v2/workbench/execute-vertical-slice"),
+    ("causal-counterfactual", "/api/studio/v2/workbench/causal-counterfactual"),
+)
+ROUTE_NAMES = tuple(name for name, _ in BODY_BEARING_ROUTES)
+ROUTE_PATHS = dict(BODY_BEARING_ROUTES)
+EXECUTE_PATH = "/api/studio/v2/workbench/execute-vertical-slice"
+
+#: The dedicated gateway key for T9: 41 bytes, far above the entropy floor and
+#: different from every secret this test deployment configures.
+T9_GATEWAY_KEY = "gw-key-7a3F9c1E-b2D4e6F8-0123456789abcdef"
+T9_ACTOR = "ops-383c-auth-first"
+
+
+def _valid_body(route_name: str, *, key: str) -> dict[str, object]:
+    """A body that passes schema validation on this route."""
+    if route_name == "compile-timeline":
+        return {"clips": [_clip_payload()]}
+    if route_name == "execute-vertical-slice":
+        return {
+            "project_id": "proj-1",
+            "idempotency_key": key,
+            "plan": {},
+            "clips": [_clip_payload()],
+        }
+    return {"nodes": ["X", "Y"], "edges": [["X", "Y"]], "outcome": "Y"}
+
+
+def _schema_invalid_body(route_name: str) -> dict[str, object]:
+    """A body that parses as JSON but violates the route's schema."""
+    if route_name == "compile-timeline":
+        # clip_id is required: the digest alone is not a clip.
+        return {"clips": [{"asset_id": "asset-c1", "sha256_digest": DIGEST}]}
+    if route_name == "execute-vertical-slice":
+        # idempotency_key is required.
+        return {"project_id": "proj-1", "plan": {}, "clips": [_clip_payload()]}
+    # outcome is required.
+    return {"nodes": ["X", "Y"], "edges": [["X", "Y"]]}
+
+
+def _nonce_count(store: Path) -> int:
+    import sqlite3
+
+    connection = sqlite3.connect(store)
+    try:
+        return int(connection.execute("SELECT COUNT(*) FROM studio_gateway_nonces").fetchone()[0])
+    finally:
+        connection.close()
+
+
+class TestAuthFirstOrdering:
+    """401 first, then 400/422, then 403 — on every body-bearing POST route."""
+
+    # T1 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_invalid_json_without_credentials_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            content=INVALID_JSON_BODY,
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T2 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_invalid_json_with_wrong_bearer_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            content=INVALID_JSON_BODY,
+            headers={"content-type": "application/json", **WRONG_BEARER},
+        )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "invalid token"}
+
+    # T3 -------------------------------------------------------------------
+    @pytest.mark.parametrize(
+        ("route_name", "body_case"),
+        [
+            pytest.param(name, case, id=f"{name}-{case}")
+            for name in ROUTE_NAMES
+            for case in ("empty", "text-plain")
+        ],
+    )
+    def test_without_credentials_empty_body_or_non_json_content_type_is_401(
+        self, client: TestClient, route_name: str, body_case: str
+    ) -> None:
+        if body_case == "empty":
+            response = client.post(
+                ROUTE_PATHS[route_name],
+                content=b"",
+                headers={"content-type": "application/json"},
+            )
+        else:
+            response = client.post(
+                ROUTE_PATHS[route_name],
+                content=INVALID_JSON_BODY,
+                headers={"content-type": "text/plain"},
+            )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T4 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_forbidden_extra_field_without_credentials_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        """A stale client sending the removed ``actor_id`` field gets 401 first.
+
+        The JSON itself parses, so this case also proves the credential check
+        precedes *schema* validation.  On the execute and compile routes the
+        extra field is a schema violation (``extra="forbid"``); counterfactual
+        simply ignores unknown fields — the expected 401 does not depend on
+        which of those is true.
+        """
+        body = _valid_body(route_name, key="key-extra") | {"actor_id": "ops-admin"}
+        response = client.post(ROUTE_PATHS[route_name], json=body)
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T5 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_valid_body_without_credentials_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            json=_valid_body(route_name, key="key-t5"),
+        )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T6 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_valid_credentials_invalid_json_is_422_byte_identical_to_w1_capture(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        """The fix reorders authentication; the 422 of a valid caller stays
+        byte-identical to the pre-change capture (status, body, digest)."""
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            content=INVALID_JSON_BODY,
+            headers={"content-type": "application/json", **VALID_BEARER},
+        )
+        assert response.status_code == 422
+        assert response.content == W1_INVALID_JSON_422_BODY
+        assert hashlib.sha256(response.content).hexdigest() == W1_INVALID_JSON_422_SHA256
+
+    # T7 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_valid_credentials_schema_invalid_body_is_422(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            json=_schema_invalid_body(route_name),
+            headers=VALID_BEARER,
+        )
+        assert response.status_code == 422, response.text
+
+    # T8 -------------------------------------------------------------------
+    def test_read_only_bound_role_gets_422_before_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Body validation (422) precedes the role refusal (403) — the order
+        the route docstring promises.  The read-only binding is configured
+        exactly as ``test_read_only_role_is_403`` configures it."""
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
+        invalid = client.post(
+            EXECUTE_PATH,
+            json=_schema_invalid_body("execute-vertical-slice"),
+            headers=VALID_BEARER,
+        )
+        assert invalid.status_code == 422, invalid.text
+        valid = client.post(
+            EXECUTE_PATH,
+            json=_valid_body("execute-vertical-slice", key="key-t8"),
+            headers=VALID_BEARER,
+        )
+        assert valid.status_code == 403, valid.text
+        assert "may not seal" in valid.json()["detail"]
+
+    # T9 -------------------------------------------------------------------
+    @pytest.mark.parametrize("phase", ("no-bearer", "valid-bearer"))
+    def test_no_side_effect_before_body_validation(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        phase: str,
+    ) -> None:
+        """A valid role assertion + invalid JSON must not spend the nonce.
+
+        (a) without the bearer the answer is 401 and the gateway store is
+        untouched; (b) with the bearer it is the 422 of the invalid body and
+        the nonce table is still untouched.  The pre-check authenticates the
+        shared credential only: it never resolves the caller identity and
+        never opens the nonce ledger.
+        """
+        import secrets
+
+        from nexus_ai_agent.api import studio_role_gateway as gateway
+
+        store = tmp_path / "role_gateway.db"
+        monkeypatch.setenv(gateway.GATEWAY_KEY_ENV, T9_GATEWAY_KEY)
+        gateway.register_gateway_actor(T9_ACTOR, role="studio_admin", store_path=str(store))
+        now_s = gateway.clock_now_ns() // 1_000_000_000
+        assertion = gateway.RoleAssertion(
+            actor_id=T9_ACTOR,
+            role="studio_admin",
+            issued_at=now_s,
+            expires_at=now_s + 120,
+            nonce=secrets.token_urlsafe(18).replace("=", ""),
+        )
+        headers = {
+            "content-type": "application/json",
+            "X-Studio-Caller-Role": "studio_admin",
+            "X-Studio-Role-Signature": gateway.encode_role_assertion(
+                gateway.GatewayRoleKey(T9_GATEWAY_KEY.encode("utf-8")), assertion
+            ),
+        }
+        if phase == "valid-bearer":
+            headers.update(VALID_BEARER)
+        before = _nonce_count(store)
+        response = client.post(EXECUTE_PATH, content=INVALID_JSON_BODY, headers=headers)
+        after = _nonce_count(store)
+        assert before == 0
+        if phase == "no-bearer":
+            assert response.status_code == 401, response.text
+            assert response.json() == {"detail": "authentication required"}
+        else:
+            assert response.status_code == 422, response.text
+        assert after == before, "the nonce ledger must not be touched before the body validates"
+
+    # T10 ------------------------------------------------------------------
+    @pytest.mark.parametrize(
+        "path",
+        ("/api/studio/v2/workbench/status", "/api/studio/v2/workbench/diagnose/computation"),
+    )
+    def test_get_routes_without_credentials_are_401(self, client: TestClient, path: str) -> None:
+        """Regression guard: the auth-first wiring must not weaken the GETs."""
+        assert client.get(path).status_code == 401
+
+    # T11 ------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_post_routes_still_advertise_request_body_in_openapi(self, route_name: str) -> None:
+        from nexus_ai_agent.api.studio_workbench_api import router as workbench_router
+
+        app = FastAPI()
+        app.include_router(workbench_router)
+        post = app.openapi()["paths"][ROUTE_PATHS[route_name]]["post"]
+        assert "requestBody" in post
+
+    # T12 ------------------------------------------------------------------
+    def test_every_body_bearing_post_route_is_wired_auth_first(self) -> None:
+        """Every POST route with a body model is wired to the auth-first
+        mechanism — this is what kills "applied to only some routes"."""
+        from fastapi.routing import APIRoute
+
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        post_routes = [
+            route
+            for route in api.router.routes
+            if isinstance(route, APIRoute) and "POST" in route.methods
+        ]
+        assert len(post_routes) == 3, [route.path for route in post_routes]
+        for route in post_routes:
+            assert route.body_field is not None, route.path
+            assert isinstance(route, api._AuthFirstRoute), route.path
+            assert route.path in api._AUTH_FIRST_PATHS, route.path
