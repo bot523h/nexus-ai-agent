@@ -393,7 +393,10 @@ def test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants() -> None:
         target_file = Path(tmp) / "atomic_artifact.json"
         re_read, ok_readback = atomic_write_and_readback(target_file, b'{"d5":true}')
         assert re_read == b'{"d5":true}'
-        assert ok_readback is True
+        assert ok_readback is True, (
+            f"atomic readback verification failed: target={target_file} "
+            f"exists={target_file.exists()} re_read={re_read!r}"
+        )
 
         db_path = Path(tmp) / "d7_d9_d11.sqlite3"
         kr_path = Path(tmp) / "d7_d9_d11.keyring.json"
