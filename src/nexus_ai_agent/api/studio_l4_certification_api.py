@@ -977,6 +977,10 @@ async def approve_operation(
     if approver_role not in ALLOWED_APPROVER_ROLES:
         raise HTTPException(status_code=403, detail="unauthorized_approver_role")
 
+    # W8: an approval is a statement about a *specific* payload.  Forwarding the
+    # mapping (not just its digest) lets the store echo the reviewed payload back,
+    # so an approver can see what they authorised instead of being asked to
+    # countersign 64 hex characters.
     payload_or_sha: Any = (
         payload["payload_sha256"]
         if "payload_sha256" in payload
