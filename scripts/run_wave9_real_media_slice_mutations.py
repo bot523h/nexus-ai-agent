@@ -80,7 +80,7 @@ _CMP_SWAP: Final[dict[type[ast.cmpop], type[ast.cmpop]]] = {
 def _functions(tree: ast.AST, name: str) -> list[ast.AST]:
     if name == "*":
         return [tree]
-    found = [
+    found: list[ast.AST] = [
         node
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
@@ -121,6 +121,7 @@ def _dict_by_key(node: ast.AST, key: str) -> ast.Dict:
 def _mutate(tree: ast.Module, mutation: Mutation) -> None:
     scope = _functions(tree, mutation.function)
     kind = mutation.kind
+    nodes: list[ast.AST]
     if kind == "float_factor":
         target = _first(_constants(scope[0], mutation.match), mutation.index, "float")
         target.value = float(target.value) * float(mutation.arg)
