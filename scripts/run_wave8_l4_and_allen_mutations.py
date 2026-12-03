@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M95).
+"""Wave 8 — L4 Canary/Replay, Allen Algebra & D0..D12 Certification Mutation Campaign (M01..M97).
 
-Ninety-five surgical, AST-validated source mutations across all nine Wave 8 & Studio
+Ninety-seven surgical, AST-validated source mutations across all nine Wave 8 & Studio
 certification/editorial modules, staged exclusively in an external ``tempfile.TemporaryDirectory``
 outside the repository worktree (R5):
 
@@ -16,6 +16,7 @@ M61..M72  (12)          ``creative/editorial_interval_algebra/nonlinear_trim_cal
 M73..M85  (13)          D0..D12 forensic hardening across the 6 core modules + Studio APIs
 M86..M93  (8)           F1..F4, F7, F8 (external keyring, keyed HMAC chain, 422, D6/D7/D12)
 M94..M95  (2)           TRUTH030 fail-closed keyring ``created_at_num``/``created_at_den`` parsing
+M96..M97  (2)           ``_strict_float`` overflow/bool discipline + D6 AST isolation
 ======================  ====================================================================
 
 Bytecode & C-Extension Discipline (Constitutional Invariant 5):
@@ -124,6 +125,7 @@ F1_F2_T = "tests/verification/l4_canary_and_replay/test_f1_f2_keyring_and_keyed_
 F3_T = "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_precedence.py::"
 F7_F8_T = "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py::"
 W1_T = "tests/verification/l4_canary_and_replay/test_w1_truth030_fail_closed.py::"
+W2_T = "tests/verification/l4_canary_and_replay/test_w2_strict_float_and_verifier_isolation.py::"
 ALLEN_T = "tests/creative/editorial_interval_algebra/test_allen_interval_algebra.py::"
 TRIM_T = "tests/creative/editorial_interval_algebra/test_nonlinear_trim_calculus_and_api.py::"
 
@@ -144,6 +146,7 @@ _EVICT_PREFIXES: tuple[str, ...] = (
     "test_f3_unknown_operation_and_precedence",
     "test_f7_f8_d1_d12_complete_proof",
     "test_w1_truth030_fail_closed",
+    "test_w2_strict_float_and_verifier_isolation",
     "test_wave8_branch_closure",
     "test_allen_interval_algebra",
     "test_nonlinear_trim_calculus_and_api",
@@ -1023,6 +1026,31 @@ MUTANTS: tuple[Mutant, ...] = (
         "            if not isinstance(value, int):\n",
         (f"{W1_T}test_malformed_created_at_fails_closed",),
         "W1/TRUTH030: bool accepted as an integer created_at component (True forges 1)",
+    ),
+    # ----------------------------------------------------------------------- #
+    # M96..M97: _strict_float overflow/bool discipline + D6 AST isolation
+    # ----------------------------------------------------------------------- #
+    Mutant(
+        "M96",
+        TRIM_API,
+        '    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):\n        raise HTTPException(status_code=400, detail=f"invalid_{field_name}")\n',
+        '    if not isinstance(value, (int, float, Fraction)):\n        raise HTTPException(status_code=400, detail=f"invalid_{field_name}")\n',
+        (
+            f"{W2_T}test_strict_float_rejects_with_typed_400",
+            f"{W2_T}test_trim_route_answers_400_not_500_on_bad_numeric",
+        ),
+        "W2: _strict_float accepts bool (True coerced to 1.0 gain) instead of 400 invalid_<field>",
+    ),
+    Mutant(
+        "M97",
+        VERIFIER,
+        "    violated_reasons: list[str] = []\n",
+        "    from nexus_ai_agent.verification.l4_canary_and_replay import (\n        l4_certification_orchestrator as _lazy_orch,  # noqa: F401\n    )\n\n    violated_reasons: list[str] = []\n",
+        (
+            f"{W2_T}test_independent_verifier_has_no_function_local_lazy_import",
+            f"{W2_T}test_independent_verifier_imports_nothing_from_the_claim_producer",
+        ),
+        "W2/D6: independent_l4_verifier lazily imports the claim producer inside the function body",
     ),
 )
 
