@@ -153,7 +153,6 @@ async def _serve_webhook(
     """Serve webhook mode on a running event loop (see :func:`run_webhook`)."""
     import uvicorn
 
-    initialization_attempted = False
     initialized = False
     started = False
     bot_data = getattr(application, "bot_data", None)
@@ -164,7 +163,6 @@ async def _serve_webhook(
         #    Telegram POSTs updates to /webhook/telegram instead.
         # PTB may acquire bot/session resources before initialize() returns.
         # A failed attempt therefore still owns the legal shutdown boundary.
-        initialization_attempted = True
         await application.initialize()
         initialized = True
         post_init = getattr(application, "post_init", None)
@@ -222,16 +220,17 @@ async def _serve_webhook(
                 "degraded": False,
             }
         # Cleanup after a partial initialize is legal and required by PTB's
-        # lifecycle contract.  It is bounded and attempted once.  A cleanup
+        # lifecycle contract.  It is bounded and attempted once; reaching this
+        # handler already proves the attempt began (every statement in the try
+        # above runs after entry), so cleanup is unconditional. A cleanup
         # failure is attached to (and never replaces) the primary failure.
-        if initialization_attempted:
-            try:
-                await _cleanup_webhook_application(application, started=started, initialized=True)
-            except BaseException as cleanup_error:
-                log.exception("webhook_cleanup_failed_after_primary_error")
-                primary.add_note(
-                    f"webhook cleanup also failed: {type(cleanup_error).__name__}: {cleanup_error}"
-                )
+        try:
+            await _cleanup_webhook_application(application, started=started, initialized=True)
+        except BaseException as cleanup_error:
+            log.exception("webhook_cleanup_failed_after_primary_error")
+            primary.add_note(
+                f"webhook cleanup also failed: {type(cleanup_error).__name__}: {cleanup_error}"
+            )
         raise
     else:
         # Normal serving and webhook-registration failures use the same

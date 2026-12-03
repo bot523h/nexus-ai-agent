@@ -202,6 +202,56 @@ def test_readyz_sanitizes_startup_details(
     assert "u:p@h" not in caplog.text
 
 
+def test_readyz_startup_failure_never_leaks_connection_secrets(
+    ready_client: TestClient,
+) -> None:
+    """S1: startup failure carrying a DSN + filesystem path must not leak either.
+
+    Uses the real application factory (TestClient over the real FastAPI app),
+    injects a startup failure whose detail embeds
+    ``postgresql://user:SECRETPW@host/db`` and an absolute filesystem path, and
+    asserts the response body/headers/JSON carry neither. The structured log
+    still records the exception class so operators can diagnose without
+    receiving the secret.
+    """
+    import structlog
+
+    application = app_module.app.state.runtime_application
+    application.bot_data["startup_status"] = {
+        "state": "failed",
+        "phase": "database",
+        "detail": (
+            "postgresql://user:SECRETPW@host/db unavailable while restoring "
+            "/private/data/app.sqlite"
+        ),
+    }
+    try:
+        with structlog.testing.capture_logs() as captured:
+            response = ready_client.get("/readyz")
+    finally:
+        application.bot_data["startup_status"] = {"state": "ready", "degraded": False}
+
+    assert response.status_code == 503
+    assert response.text == "STARTUP_NOT_COMPLETE"
+    body_and_headers = response.text + str(response.headers)
+    assert "postgresql://user:SECRETPW@host/db" not in body_and_headers
+    assert "user:SECRETPW@host" not in body_and_headers
+    assert "SECRETPW" not in body_and_headers
+    assert "/private/data/app.sqlite" not in body_and_headers
+    # The endpoint answers plain text by contract; a JSON body must not exist
+    # to leak either string into.
+    assert response.headers["content-type"].startswith("text/plain")
+    import json as _json
+
+    with pytest.raises(_json.JSONDecodeError):
+        response.json()
+    # The operator log still carries the exception class (diagnosability
+    # preserved), with the password redacted out of the rendered event.
+    assert any(entry.get("exception_type") == "RuntimeError" for entry in captured), captured
+    rendered = str(captured)
+    assert "SECRETPW" not in rendered
+
+
 def test_readyz_handles_api_lifespan_without_bot_application(
     ready_client: TestClient,
 ) -> None:
@@ -447,3 +497,22 @@ def test_readyz_route_declared_in_app_source() -> None:
     source = inspect.getsource(app_module)
     assert "/readyz" in source
     assert "/healthz" in source
+
+
+def test_readyz_503_when_database_url_is_rejected_by_policy(
+    ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-008: a DSN the policy parser rejects yields a structured 503, not a 500."""
+    from nexus_ai_agent.storage import db as db_module
+
+    url = "postgresql://user:SECRETPW@host/db"
+
+    def reject(*_args: object, **_kwargs: object) -> str:
+        raise ValueError(f"unsupported scheme in {url}")
+
+    monkeypatch.setattr(db_module, "enforce_postgres_policy", reject)
+    response = ready_client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.text == "DATABASE_UNAVAILABLE"
+    assert "SECRETPW" not in response.text + str(response.headers)

@@ -20,7 +20,7 @@ _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-from deploy_smoke import (  # noqa: E402
+from deploy_smoke import (  # type: ignore[import-not-found]  # noqa: E402
     CheckResult,
     _read_json_response,
     check_contract,
@@ -284,3 +284,69 @@ def test_main_offline_green_on_real_repo(capsys: pytest.CaptureFixture[str]) -> 
 
 def test_main_rejects_bad_timeout() -> None:
     assert main(["--timeout", "0"]) == 2
+
+
+# ── coverage-driven edge cases (manifest/contract/entrypoint failure paths) ──
+
+
+def test_manifest_skips_validation_without_pyyaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    import deploy_smoke
+
+    monkeypatch.setattr(deploy_smoke, "yaml", None)
+    results = deploy_smoke.check_manifest(REPO_ROOT / "koyeb.yaml")
+    assert [r.status for r in results] == ["SKIP"]
+    assert "PyYAML" in results[0].detail
+
+
+def test_manifest_reports_unparseable_yaml(tmp_path: Path) -> None:
+    results = check_manifest(_write_manifest(tmp_path, "{unclosed: ["))
+    assert results[0].status == "FAIL"
+    assert "unparseable YAML" in results[0].detail
+
+
+def test_manifest_advisory_when_recommended_env_missing(tmp_path: Path) -> None:
+    text = "\n".join(line for line in VALID_MANIFEST.splitlines() if "GEMINI_API_KEY" not in line)
+    results = check_manifest(_write_manifest(tmp_path, text))
+    advisory = [r for r in results if r.status == "PASS" and "optional env vars" in r.detail]
+    assert advisory, results
+    assert "GEMINI_API_KEY" in advisory[0].detail
+
+
+def _fake_repo(tmp_path: Path, *, app_source: str, locales: int = 15) -> Path:
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    api = tmp_path / "src" / "nexus_ai_agent" / "api"
+    api.mkdir(parents=True)
+    (api / "app.py").write_text(app_source, encoding="utf-8")
+    loc = tmp_path / "src" / "nexus_ai_agent" / "i18n" / "locales"
+    loc.mkdir(parents=True)
+    for index in range(locales):
+        (loc / f"l{index:02d}.json").write_text('{"k": "v"}', encoding="utf-8")
+    return tmp_path
+
+
+def test_contract_flags_missing_route(tmp_path: Path) -> None:
+    repo = _fake_repo(tmp_path, app_source='routes = ["/healthz"]  # readyz/webhook absent\n')
+    results = check_contract(repo)
+    fails = [r.detail for r in results if r.status == "FAIL"]
+    assert any("webhook/telegram missing" in detail for detail in fails)
+    assert any("readyz missing" in detail for detail in fails)
+
+
+def test_contract_flags_empty_locale_file(tmp_path: Path) -> None:
+    repo = _fake_repo(
+        tmp_path,
+        app_source='x = "/healthz /webhook/telegram /readyz"\n',
+    )
+    loc = tmp_path / "src" / "nexus_ai_agent" / "i18n" / "locales"
+    (loc / "l03.json").write_text("{}", encoding="utf-8")
+    results = check_contract(repo)
+    assert any("l03 (empty)" in r.detail for r in results if r.status == "FAIL")
+
+
+def test_module_entrypoint_invokes_main(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runpy
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["deploy_smoke.py"])
+    with pytest.raises(SystemExit):
+        runpy.run_path(str(REPO_ROOT / "scripts" / "deploy_smoke.py"), run_name="__main__")
