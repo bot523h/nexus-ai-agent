@@ -140,9 +140,12 @@ class TestReadyzChaos:
 
 
 def test_readyz_does_not_echo_database_exception_text(
-    ready_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ready_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import structlog
+    import logging
 
     class ReadinessLeakError(RuntimeError):
         pass
@@ -153,22 +156,26 @@ def test_readyz_does_not_echo_database_exception_text(
         )
 
     monkeypatch.setattr(app_module, "_database_readiness", fail_probe)
-    with structlog.testing.capture_logs() as captured_logs:
+    # Rendering depends on whether configure_logging() has run earlier in the
+    # process: default structlog writes to stdout, the JSON/stdlib configuration
+    # writes through root handlers. caplog alone captures only the latter and
+    # capsys alone only the former, so combine both (and never capture_logs,
+    # which cached loggers bypass entirely).
+    with caplog.at_level(logging.ERROR):
         response = ready_client.get("/readyz")
+    captured = capsys.readouterr()
+    rendered = caplog.text + captured.out + captured.err
     unsafe = "postgresql://user:SECRETPW@host/db leaked from /private/data/app.sqlite"
     assert response.status_code == 503
     assert response.text == "DATABASE_UNAVAILABLE"
     assert unsafe not in response.text + str(response.headers)
     assert "SECRETPW" not in response.text + str(response.headers)
     assert "/private/data/app.sqlite" not in response.text + str(response.headers)
-    assert any(entry.get("exception_type") == "ReadinessLeakError" for entry in captured_logs), (
-        captured_logs
-    )
-    rendered_logs = str(captured_logs)
-    assert "postgresql://user:SECRETPW@host/db" not in rendered_logs
-    assert "user:SECRETPW@host" not in rendered_logs
-    assert "SECRETPW" not in rendered_logs
-    assert "user:***REDACTED***@host" in rendered_logs
+    assert "ReadinessLeakError" in rendered
+    assert "postgresql://user:SECRETPW@host/db" not in rendered
+    assert "user:SECRETPW@host" not in rendered
+    assert "SECRETPW" not in rendered
+    assert "user:***REDACTED***@host" in rendered
 
 
 def test_readyz_returns_combined_reason_when_database_and_startup_fail(
@@ -203,7 +210,7 @@ def test_readyz_sanitizes_startup_details(
 
 
 def test_readyz_startup_failure_never_leaks_connection_secrets(
-    ready_client: TestClient,
+    ready_client: TestClient, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """S1: startup failure carrying a DSN + filesystem path must not leak either.
 
@@ -214,7 +221,7 @@ def test_readyz_startup_failure_never_leaks_connection_secrets(
     still records the exception class so operators can diagnose without
     receiving the secret.
     """
-    import structlog
+    import logging
 
     application = app_module.app.state.runtime_application
     application.bot_data["startup_status"] = {
@@ -226,10 +233,13 @@ def test_readyz_startup_failure_never_leaks_connection_secrets(
         ),
     }
     try:
-        with structlog.testing.capture_logs() as captured:
+        # Combined capture for the same reason as the probe test.
+        with caplog.at_level(logging.ERROR):
             response = ready_client.get("/readyz")
     finally:
         application.bot_data["startup_status"] = {"state": "ready", "degraded": False}
+    captured = capsys.readouterr()
+    rendered = caplog.text + captured.out + captured.err
 
     assert response.status_code == 503
     assert response.text == "STARTUP_NOT_COMPLETE"
@@ -247,8 +257,7 @@ def test_readyz_startup_failure_never_leaks_connection_secrets(
         response.json()
     # The operator log still carries the exception class (diagnosability
     # preserved), with the password redacted out of the rendered event.
-    assert any(entry.get("exception_type") == "RuntimeError" for entry in captured), captured
-    rendered = str(captured)
+    assert "RuntimeError" in rendered
     assert "SECRETPW" not in rendered
 
 

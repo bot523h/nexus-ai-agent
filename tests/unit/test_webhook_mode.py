@@ -859,7 +859,8 @@ def test_webhook_startup_failure_attaches_cleanup_error(
             )
         )
     notes = getattr(excinfo.value, "__notes__", [])
-    assert any("webhook cleanup also failed" in note for note in notes), notes
+    if hasattr(excinfo.value, "add_note"):
+        assert any("webhook cleanup also failed" in note for note in notes), notes
     assert app.events == ["initialize", "acquire_ownership", "resume", "app_shutdown"]
 
 

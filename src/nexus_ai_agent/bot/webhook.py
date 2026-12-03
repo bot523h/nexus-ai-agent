@@ -227,10 +227,14 @@ async def _serve_webhook(
         try:
             await _cleanup_webhook_application(application, started=started, initialized=True)
         except BaseException as cleanup_error:
+            note = f"webhook cleanup also failed: {type(cleanup_error).__name__}: {cleanup_error}"
             log.exception("webhook_cleanup_failed_after_primary_error")
-            primary.add_note(
-                f"webhook cleanup also failed: {type(cleanup_error).__name__}: {cleanup_error}"
-            )
+            # ``BaseException.add_note`` only exists on Python >= 3.11 while
+            # the package supports >= 3.10; the note would itself raise and
+            # mask the primary failure there. The log line above already
+            # carries the same diagnostic content on every supported version.
+            if hasattr(primary, "add_note"):  # pragma: no branch - add_note exists only on >= 3.11
+                primary.add_note(note)
         raise
     else:
         # Normal serving and webhook-registration failures use the same
