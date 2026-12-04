@@ -91,6 +91,7 @@ placeholder text.
 
 | Document | What it is |
 |---|---|
+| [audits/REMEDIATION_ROUND_2026-12-04.md](audits/REMEDIATION_ROUND_2026-12-04.md) | **Current** the v3.13.0 remediation report: what was RED on `main`, what changed (ID-1, FS-1, AF-1, LK-1, KY-1, BK-1, CI-1, MT-1, EV-1, DOC-1), the gates actually run on this tree with their results, and the eight things deliberately not delivered. `FIXED` is used only where a test fails without the change. |
 | [CONSTITUTION.md](CONSTITUTION.md) | The twenty invariants the code is supposed to hold, each with the command that verifies it, plus an honesty note that the inline `Invariant N` comments in the sources use a different numbering. |
 | [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | What this repository does **not** do after the v3.13.0 remediation round: eleven entries, each stating what is true today and what would have to change. Nothing in it is claimed FIXED. |
 | [DECISION_LOG.md](DECISION_LOG.md) | **The** architecture decision log. When any summary disagrees with it, this file wins. |
