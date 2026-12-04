@@ -42,6 +42,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -132,6 +133,17 @@ class IdempotencyConflictError(MediaSliceError):
 
 class SliceStateError(MediaSliceError):
     """A claim is already in progress for this key (maps to HTTP 409)."""
+
+
+class ClaimEpochStaleError(SliceStateError):
+    """A worker whose claim was superseded tried to write (LK-1).
+
+    The lease is fenced by ``claim_epoch``: a reclaim increments the epoch, so a
+    worker that wakes up after its lease expired can neither seal the passport nor
+    delete the row the new owner now holds.  It is a :class:`SliceStateError`
+    because the HTTP answer is the same ``409`` as any other state refusal -- the
+    difference is which one, and that is what the log records.
+    """
 
 
 class SliceRevisionDecisionError(MediaSliceError):
@@ -423,6 +435,50 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+#: Bounds the lease lives inside.  Below a minute a slow render would reclaim its
+#: own claim; above a day a crashed worker would block the key for a day.
+CLAIM_TTL_MIN_S: Final[int] = 60
+CLAIM_TTL_MAX_S: Final[int] = 86400
+CLAIM_TTL_DEFAULT_S: Final[int] = 900
+
+
+def _claim_ttl_seconds(explicit: int | None = None) -> int:
+    """Resolve ``NEXUS_MEDIA_SLICE_CLAIM_TTL_S``; refuse nonsense (LK-1).
+
+    Unset means the 900 s default.  A value outside ``[60, 86400]``, a bool, a
+    non-integer or a negative number is a configuration error, not a fallback:
+    silently clamping would hide a typo that decides how long a dead worker owns
+    the key.
+    """
+    if explicit is not None:
+        return _require_ttl(explicit, "claim_ttl_s")
+    raw = os.getenv("NEXUS_MEDIA_SLICE_CLAIM_TTL_S")
+    if raw is None or not raw.strip():
+        return CLAIM_TTL_DEFAULT_S
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        raise MediaSliceConfigurationError(
+            f"NEXUS_MEDIA_SLICE_CLAIM_TTL_S must be an integer, got {raw!r}"
+        ) from None
+    return _require_ttl(value, "NEXUS_MEDIA_SLICE_CLAIM_TTL_S")
+
+
+def _require_ttl(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise MediaSliceConfigurationError(f"{name} must be an int, got {type(value).__name__}")
+    if not CLAIM_TTL_MIN_S <= value <= CLAIM_TTL_MAX_S:
+        raise MediaSliceConfigurationError(
+            f"{name} must be within [{CLAIM_TTL_MIN_S}, {CLAIM_TTL_MAX_S}], got {value}"
+        )
+    return int(value)
+
+
+def _lease_deadline_ns() -> int:
+    """Wall-clock nanoseconds, the unit the lease is stored in."""
+    return time.time_ns()
+
+
 def _decode_key(configured: str) -> bytes:
     text = configured.strip()
     try:
@@ -522,6 +578,8 @@ _SCHEMA = (
         cas_sha256 TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        claim_epoch INTEGER NOT NULL DEFAULT 0,
+        lease_expires_ns INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (project_id, idempotency_key)
     )
     """,
@@ -573,6 +631,7 @@ class RealMediaVerticalSliceOrchestrator:
         allowed_projects: Sequence[str] | None = None,
         limits: MediaLimits = DEFAULT_LIMITS,
         executor: PortraitSceneOmegaExecutor | None = None,
+        claim_ttl_s: int | None = None,
     ) -> None:
         self._db_path = Path(db_path)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -586,6 +645,7 @@ class RealMediaVerticalSliceOrchestrator:
             else frozenset(configured_projects())
         )
         self._closed = False
+        self._claim_ttl_s = _claim_ttl_seconds(claim_ttl_s)
         connection = self._connection()
         try:
             # The legacy key migration runs first and in autocommit: it needs
@@ -595,6 +655,7 @@ class RealMediaVerticalSliceOrchestrator:
             try:
                 for statement in _SCHEMA:
                     connection.execute(statement)
+                self._migrate_claim_lease_columns(connection)
                 self._signing_key = self._load_or_create_key(
                     connection, require_configured_key=require_configured_key
                 )
@@ -876,7 +937,7 @@ class RealMediaVerticalSliceOrchestrator:
         self._preflight_actor(actor)
         request_sha = self._compute_request_sha256(request)
 
-        replay, captured_role = self._claim_phase_one(request, actor, request_sha)
+        replay, captured_role, claim_epoch = self._claim_phase_one(request, actor, request_sha)
         if replay is not None:
             return replay
 
@@ -916,25 +977,71 @@ class RealMediaVerticalSliceOrchestrator:
             )
             if not report.verified:
                 raise MediaDecodeError("independent decode of the CAS artifact did not verify")
-            self._record_claim_cas(request, cas_path, cas_sha)
+            self._record_claim_cas(request, cas_path, cas_sha, claim_epoch)
             return self._seal_phase_three(
-                request, actor, request_sha, report, stream, outcome, before_seal, captured_role
+                request,
+                actor,
+                request_sha,
+                report,
+                stream,
+                outcome,
+                before_seal,
+                captured_role,
+                claim_epoch,
             )
         except Exception:
-            self._abandon_claim(request)
+            self._abandon_claim(request, claim_epoch)
             self._unlink_unreferenced()
             raise
 
+    def _migrate_claim_lease_columns(self, connection: sqlite3.Connection) -> None:
+        """Add the lease columns to a claims table that predates them (LK-1).
+
+        ``CREATE TABLE IF NOT EXISTS`` does nothing to an existing table, so a
+        database written before this round would raise ``no such column`` on the
+        first claim.  The default ``lease_expires_ns = 0`` makes every pre-existing
+        ``IN_PROGRESS`` row immediately reclaimable, which is exactly the truth:
+        nothing is known about whether that worker is alive.
+        """
+        present = {
+            str(row["name"])
+            for row in connection.execute("PRAGMA table_info(media_slice_claims)").fetchall()
+        }
+        for column, declaration in (
+            ("claim_epoch", "INTEGER NOT NULL DEFAULT 0"),
+            ("lease_expires_ns", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in present:
+                connection.execute(
+                    f"ALTER TABLE media_slice_claims ADD COLUMN {column} {declaration}"
+                )
+
+    def _claim_lease_deadline(self) -> int:
+        """Now + the configured TTL, in the nanoseconds the row stores."""
+        return _lease_deadline_ns() + self._claim_ttl_s * 1_000_000_000
+
+    def claim_ttl_s(self) -> int:
+        """The lease length this instance was configured with, in seconds."""
+        return self._claim_ttl_s
+
     def _claim_phase_one(
         self, request: VerticalSliceRequest, actor: SliceActor, request_sha: str
-    ) -> tuple[ExecutionResult | None, str]:
+    ) -> tuple[ExecutionResult | None, str, int]:
+        """Reserve the key, or refuse, or reclaim a lease nobody renewed (LK-1).
+
+        Returns ``(replay, db_role, claim_epoch)``.  The epoch is the fence every
+        later write to this row is conditioned on: a reclaim increments it, so the
+        worker that lost the lease cannot seal a passport or delete the row the new
+        owner holds.  A lease that has **not** expired is still a ``409``; the
+        difference from before is that "in progress" now has a deadline.
+        """
         with self._transaction() as connection:
             # The durable row is read first, inside the write lock, so a revoked or
             # downgraded actor can never reach the replay lookup below.
             db_role = self._require_actor(connection, actor)
             row = connection.execute(
-                "SELECT request_sha256, status FROM media_slice_claims "
-                "WHERE project_id = ? AND idempotency_key = ?",
+                "SELECT request_sha256, status, claim_epoch, lease_expires_ns "
+                "FROM media_slice_claims WHERE project_id = ? AND idempotency_key = ?",
                 (request.project_id, request.idempotency_key),
             ).fetchone()
             if row is not None:
@@ -953,33 +1060,81 @@ class RealMediaVerticalSliceOrchestrator:
                     return (
                         ExecutionResult(passport=passport, report=None, replayed=True),
                         db_role,
+                        int(row["claim_epoch"]),
                     )
-                raise SliceStateError("a render for this idempotency_key is in progress")
+                expires_ns = int(row["lease_expires_ns"])
+                now_ns = _lease_deadline_ns()
+                if expires_ns > now_ns:
+                    raise SliceStateError(
+                        "a render for this idempotency_key is in progress; its claim lease "
+                        f"expires in {(expires_ns - now_ns) // 1_000_000} ms"
+                    )
+                # Expired: the previous owner is presumed dead.  Take the row over by
+                # incrementing the epoch and writing a fresh deadline; the old owner's
+                # epoch is now stale, so its writes are refused rather than applied.
+                reclaimed_epoch = int(row["claim_epoch"]) + 1
+                connection.execute(
+                    "UPDATE media_slice_claims SET claim_epoch = ?, lease_expires_ns = ?, "
+                    "updated_at = ? WHERE project_id = ? AND idempotency_key = ? "
+                    "AND status = 'IN_PROGRESS' AND claim_epoch = ?",
+                    (
+                        reclaimed_epoch,
+                        self._claim_lease_deadline(),
+                        _now(),
+                        request.project_id,
+                        request.idempotency_key,
+                        int(row["claim_epoch"]),
+                    ),
+                )
+                return None, db_role, reclaimed_epoch
             now = _now()
             connection.execute(
                 "INSERT INTO media_slice_claims "
-                "(project_id, idempotency_key, request_sha256, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?)",
-                (request.project_id, request.idempotency_key, request_sha, now, now),
+                "(project_id, idempotency_key, request_sha256, status, created_at, updated_at, "
+                "claim_epoch, lease_expires_ns) "
+                "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, 0, ?)",
+                (
+                    request.project_id,
+                    request.idempotency_key,
+                    request_sha,
+                    now,
+                    now,
+                    self._claim_lease_deadline(),
+                ),
             )
-        return None, db_role
+        return None, db_role, 0
 
     def _record_claim_cas(
-        self, request: VerticalSliceRequest, cas_path: Path, cas_sha: str
+        self, request: VerticalSliceRequest, cas_path: Path, cas_sha: str, claim_epoch: int
     ) -> None:
+        """Record the CAS artifact *and* renew the lease, fenced by the epoch."""
         with self._transaction() as connection:
-            connection.execute(
-                "UPDATE media_slice_claims SET cas_path = ?, cas_sha256 = ?, updated_at = ? "
-                "WHERE project_id = ? AND idempotency_key = ?",
-                (str(cas_path), cas_sha, _now(), request.project_id, request.idempotency_key),
+            cursor = connection.execute(
+                "UPDATE media_slice_claims SET cas_path = ?, cas_sha256 = ?, updated_at = ?, "
+                "lease_expires_ns = ? WHERE project_id = ? AND idempotency_key = ? "
+                "AND claim_epoch = ? AND status = 'IN_PROGRESS'",
+                (
+                    str(cas_path),
+                    cas_sha,
+                    _now(),
+                    self._claim_lease_deadline(),
+                    request.project_id,
+                    request.idempotency_key,
+                    claim_epoch,
+                ),
             )
+            if cursor.rowcount != 1:
+                raise ClaimEpochStaleError(
+                    "this claim was reclaimed by another worker; refusing to record its CAS path"
+                )
 
-    def _abandon_claim(self, request: VerticalSliceRequest) -> None:
+    def _abandon_claim(self, request: VerticalSliceRequest, claim_epoch: int) -> None:
+        """Roll back *this* worker's claim; never the row a reclaim now owns."""
         with self._transaction() as connection:
             connection.execute(
                 "DELETE FROM media_slice_claims WHERE project_id = ? AND idempotency_key = ? "
-                "AND status = 'IN_PROGRESS'",
-                (request.project_id, request.idempotency_key),
+                "AND status = 'IN_PROGRESS' AND claim_epoch = ?",
+                (request.project_id, request.idempotency_key, claim_epoch),
             )
 
     def _encode_to_cas(
@@ -1035,6 +1190,7 @@ class RealMediaVerticalSliceOrchestrator:
         outcome: StackOutcome,
         before_seal: Callable[[], None] | None,
         captured_role: str,
+        claim_epoch: int,
     ) -> ExecutionResult:
         if before_seal is not None:
             before_seal()
@@ -1128,11 +1284,18 @@ class RealMediaVerticalSliceOrchestrator:
                     sealed.created_at,
                 ),
             )
-            connection.execute(
-                "UPDATE media_slice_claims SET status = 'COMPLETED', updated_at = ? "
-                "WHERE project_id = ? AND idempotency_key = ?",
-                (_now(), request.project_id, request.idempotency_key),
+            cursor = connection.execute(
+                "UPDATE media_slice_claims SET status = 'COMPLETED', updated_at = ?, "
+                "lease_expires_ns = 0 WHERE project_id = ? AND idempotency_key = ? "
+                "AND claim_epoch = ? AND status = 'IN_PROGRESS'",
+                (_now(), request.project_id, request.idempotency_key, claim_epoch),
             )
+            if cursor.rowcount != 1:
+                # The passport insert above is rolled back with this transaction: a
+                # worker whose lease was reclaimed must not seal anything at all.
+                raise ClaimEpochStaleError(
+                    "this claim was reclaimed by another worker; refusing to seal"
+                )
         return ExecutionResult(passport=sealed, report=report, replayed=False)
 
     def _stage_receipts(

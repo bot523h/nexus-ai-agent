@@ -326,6 +326,10 @@ def test_idempotency_conflict_on_every_fingerprinted_field(
         _request(input_media, operations=PERMUTED),
         _request(input_media, crossfade_law="dissolve_12f"),
         _request(input_media, source_in=Fraction(1, 24)),
+        # ``source_out`` alone must change the fingerprint: the trim end is part of
+        # what was asked for, and a mutant that drops it from the payload would
+        # otherwise let a different slice replay as this one.
+        _request(input_media, source_out=Fraction(4, 24)),
         _request(input_media, export_profile="web_mp4"),
     ]
     for variant in variants:
@@ -653,3 +657,57 @@ def test_gc_tolerates_a_vanished_entry(
 
     monkeypatch.setattr(os, "lstat", flaky_lstat)
     assert orchestrator.gc_unreferenced_cas_blobs() == 0
+
+
+def test_the_cas_write_fsyncs_the_file_then_the_directory(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path],
+    input_media: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``fsync(file) -> os.replace -> fsync(parent)``, in that order.
+
+    A rename that is not followed by a directory ``fsync`` survives a crash as a
+    name with no data; a rename that happens before the file ``fsync`` can publish
+    a truncated file.  The ordering is the whole guarantee, so it is recorded
+    rather than assumed: without this test, deleting the parent ``fsync`` (or
+    moving it before the rename) changes nothing any suite notices.
+    """
+    orchestrator = engine[0]
+    events: list[str] = []
+    real_open, real_fsync, real_replace = os.open, os.fsync, os.replace
+    real_dir_fsync = orchestrator._fsync_directory
+
+    def _open(*args: object, **kwargs: object) -> int:
+        events.append("open")
+        return real_open(*args, **kwargs)  # type: ignore[arg-type]
+
+    def _fsync(descriptor: int) -> None:
+        events.append("fsync-file")
+        real_fsync(descriptor)
+
+    def _replace(src: object, dst: object) -> None:
+        events.append("replace")
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    def _dir_fsync(directory: Path) -> None:
+        events.append("fsync-dir")
+        real_dir_fsync(directory)
+
+    monkeypatch.setattr(os, "open", _open)
+    monkeypatch.setattr(os, "fsync", _fsync)
+    monkeypatch.setattr(os, "replace", _replace)
+    # The keyring write and the CAS write reach the same guarantee through two
+    # different symbols (a module function and a bound method); both are recorded.
+    monkeypatch.setattr(orchestrator, "_fsync_directory", _dir_fsync)
+    monkeypatch.setattr(orch_mod, "_fsync_directory", _dir_fsync)
+
+    orchestrator.execute_vertical_slice(_request(input_media), _actor())
+
+    # The encoder publishes its own temporary inside the CAS directory (a rename
+    # to a ``.partial-`` name, which needs no directory ``fsync`` because the
+    # directory is fsynced once the final name exists, below).  What must hold is
+    # the CAS publication itself: file ``fsync``, then the rename, then the
+    # directory ``fsync`` -- contiguously, in that order.
+    pattern = ("fsync-file", "replace", "fsync-dir")
+    windows = [tuple(events[i : i + 3]) for i in range(len(events) - 2)]
+    assert pattern in windows, events

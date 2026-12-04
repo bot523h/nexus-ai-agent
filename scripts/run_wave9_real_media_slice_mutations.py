@@ -154,6 +154,22 @@ def _replace_stmt(node: ast.AST, match: str, replacement: str) -> None:
     raise LookupError(f"statement containing {match!r} not found")
 
 
+def _drop_dict_entry(node: ast.AST, key: str) -> None:
+    """Remove one ``"key": value`` entry from the first dict that has it.
+
+    Deleting an entry is how a *payload field* is un-shipped, which ``dict_set``
+    cannot express: setting it to ``None`` would still hash.  Used by the
+    remediation campaign for "this fact is no longer in the fingerprint".
+    """
+    target = _dict_by_key(node, key)
+    for position, candidate in enumerate(list(target.keys)):
+        if isinstance(candidate, ast.Constant) and candidate.value == key:
+            del target.keys[position]
+            del target.values[position]
+            return
+    raise LookupError(f"dict key {key!r} vanished while removing it")
+
+
 def _dict_by_key(node: ast.AST, key: str) -> ast.Dict:
     for child in ast.walk(node):
         if isinstance(child, ast.Dict):
@@ -210,6 +226,8 @@ def _mutate(tree: ast.Module, mutation: Mutation) -> None:
             if isinstance(key, ast.Constant) and key.value == mutation.match:
                 node.values[position] = ast.parse(repr(mutation.arg), mode="eval").body
                 break
+    elif kind == "dict_drop":
+        _drop_dict_entry(scope[0], str(mutation.match))
     elif kind == "dict_delta":
         node = _dict_by_key(scope[0], str(mutation.match))
         for position, key in enumerate(node.keys):
