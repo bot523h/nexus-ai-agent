@@ -35,7 +35,6 @@ GRANDFATHERED_JSON: frozenset[str] = frozenset(
         "wave6_playground_marketplace_29d127649017.json",
         "wave6_playground_marketplace_2ce15d6af4f1.json",
         "wave6_playground_marketplace_a47ee3b35a08.json",
-        "wave9_real_media_slice_4f9fc719a28b.json",
     }
 )
 GRANDFATHERED_MD: frozenset[str] = frozenset(
@@ -59,7 +58,6 @@ GRANDFATHERED_MD: frozenset[str] = frozenset(
         "wave8_l4_and_allen_afbcb37c8b4d.md",
         "wave8_l4_and_allen_c17ed163720f.md",
         "wave8_l4_and_allen_e07ac716364c.md",
-        "wave9_real_media_slice_4f9fc719a28b.md",
     }
 )
 
