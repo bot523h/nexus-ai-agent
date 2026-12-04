@@ -274,3 +274,29 @@ def test_a_non_string_error_with_a_real_path_still_fails(tmp_path: Path) -> None
 
     assert decision.kind is DeliveryKind.FAILURE
     assert decision.path is None
+
+
+def test_an_empty_path_is_refused_before_any_filesystem_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The empty-path check is a guard, not a redundant pre-check.
+
+    ``os.path.isfile("")`` happens to be False, so a test that only asserted the
+    outcome let a mutant that dropped the guard survive: the module still
+    answered "failure", just for a different reason.  What must hold is that an
+    empty path never reaches the filesystem at all -- otherwise a caller that
+    supplies an empty string gets an ``os.stat`` against the process CWD.
+    """
+    calls: list[object] = []
+
+    def refuse(path: object) -> bool:
+        calls.append(path)
+        raise AssertionError(f"os.path.isfile reached with {path!r}")
+
+    monkeypatch.setattr(os.path, "isfile", refuse)
+
+    decision = route_image_result({"success": True, "path": "", "error": None})
+
+    assert calls == [], "an empty path must be refused before os.path.isfile"
+    assert decision.kind is DeliveryKind.FAILURE
+    assert decision.require_message() == IMAGE_FAILED_TEXT
