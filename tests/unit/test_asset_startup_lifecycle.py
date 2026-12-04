@@ -118,6 +118,14 @@ async def test_webhook_startup_reconciles_only_when_configured(
         async def initialize(self) -> None:
             events.append("initialize")
 
+        async def post_init(self, application: Any) -> None:
+            service = self.bot_data.get("asset_library_service")
+            if service is not None:
+                self.bot_data[
+                    "asset_library_startup_report"
+                ] = await asset_service.reconcile_configured_asset_library(service=service)
+            self.bot_data["startup_status"] = {"state": "ready", "degraded": False}
+
         async def start(self) -> None:
             events.append("start")
 

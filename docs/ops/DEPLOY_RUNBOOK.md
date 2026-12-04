@@ -10,7 +10,7 @@ red, roll back first and debug second.
 ```bash
 python scripts/deploy_smoke.py --strict                       # offline: manifest + repo contract
 python scripts/deploy_smoke.py --strict --url https://<app>.koyeb.app   # + live probes
-python scripts/deploy_smoke.py --strict --url "$BASE" --expect-version "$(cat VERSION)"
+python scripts/deploy_smoke.py --strict --url "$BASE"
 ```
 
 Exit status: `0` = ship it, `1` = a check failed, `2` = bad CLI usage.
@@ -21,8 +21,8 @@ Unit coverage lives in `tests/unit/test_deploy_smoke.py` and
 
 | Endpoint | Means | Semantics |
 |---|---|---|
-| `GET /healthz` | the PROCESS is up, accepting requests | static `{"status": "ok"}` — no DB touch on purpose; Koyeb's own health gate uses this |
-| `GET /readyz` | the app can actually USE its database + identity report | `200 {"status": "ready", version, deploy_git_sha, db:{ok, backend}}` when usable; `503 {"status": "not_ready", db:{ok:false, detail}}` otherwise — always with the failure reason |
+| `GET /healthz` | the PROCESS is up, accepting requests | static `{"status": "ok"}` — DB-free liveness only; it does not establish readiness |
+| `GET /readyz` | DB usability and completed application/bot startup | `200` plain text `ok`; otherwise `503` with one fixed body: `DATABASE_UNAVAILABLE` (DB probe failed), `STARTUP_NOT_COMPLETE` (DB works but startup is incomplete), or `NOT_READY` (both are unready). It never returns deploy identity, exception details, credentials, or filesystem paths. This is the Koyeb health-check path in `koyeb.yaml` |
 
 Readiness semantics (pinned by `tests/unit/test_readyz_identity.py`):
 
@@ -31,10 +31,35 @@ Readiness semantics (pinned by `tests/unit/test_readyz_identity.py`):
 - sqlite leg checks the file's 16-byte header *and* the schema page: a
   garbage file fails readiness even when an intact WAL would let queries
   through (that case is corruption, not health);
-- `503` after a deploy = do not promote traffic; roll back and inspect logs;
-- `deploy_git_sha` is reported **only** when the platform bakes
-  `NEXUS_DEPLOY_GIT_SHA` into env (set it from the build revision); it is
-  reported as `null` otherwise, never invented.
+- `503` after a deploy = do not promote traffic; use the fixed response body
+  to distinguish `DATABASE_UNAVAILABLE`, `STARTUP_NOT_COMPLETE`, and
+  `NOT_READY`; inspect sanitized service logs for diagnostic context;
+- Koyeb's configured `/readyz` check returns `503` when the database or bot
+  startup state is not ready. Koyeb will not mark that instance ready for
+  traffic and may restart/replace it according to the service health policy;
+  a persistent database outage is not repaired by restarting the app. Use
+  `/healthz` only to distinguish a live process from a dead one.
+
+### Koyeb durability and scheduled maintenance
+
+`NEXUS_DATABASE_URL` makes application records and LangGraph checkpoints use
+PostgreSQL, but it does **not** move the in-process job queue to PostgreSQL.
+The queue is a SQLite sidecar at `<db>.jobs.sqlite3` (`worker.py::job_queue_db_path`);
+queue-managed artifacts are published under that sidecar’s `.artifacts`
+directory. Both are outside PostgreSQL durability and on Koyeb’s ephemeral
+instance disk, so they can disappear across scale-to-zero/restarts. The legacy
+`/creative/video-edit` URL-download path stages input in
+`settings.creative_temp_dir` (default `data/creative`), not the queue
+`.artifacts` directory; its input staging and generated output are local and
+not durable across instance restarts.
+
+In `.github/workflows/maintenance.yml`, when a scheduled run has no
+`NEXUS_DATABASE_URL`, the workflow emits `::warning` and selects CI/local mode.
+The `ci_selftest --only all` step exercises local SQLite backup, restore,
+reconciliation, and housekeeping checks; the restore-drill job also builds a
+local application-schema artifact and restores it. These checks do **not** run
+a production PostgreSQL backup or exercise the remote backup provider. The
+workflow behavior is unchanged.
 
 ---
 
@@ -43,9 +68,12 @@ Readiness semantics (pinned by `tests/unit/test_readyz_identity.py`):
 1. Branch is green on `main` (CI: ruff, format, mypy, pytest).
 2. Offline smoke passes from the exact commit you will deploy:
    `python scripts/deploy_smoke.py --strict`.
-3. Secrets exist in the Koyeb console (never in git): `TELEGRAM_BOT_TOKEN`,
-   `NEXUS_WEBHOOK_URL`, `NEXUS_WEBHOOK_SECRET`, plus `GEMINI_API_KEY` and
-   `NEXUS_DATABASE_URL` when those features are wanted.
+3. Production secrets exist in the Koyeb console (never in git):
+   `TELEGRAM_BOT_TOKEN`, `NEXUS_WEBHOOK_URL`, `NEXUS_WEBHOOK_SECRET`, and a
+   valid `NEXUS_DATABASE_URL`. Set `NEXUS_REQUIRE_POSTGRES=true` for every
+   production deployment, including manual console/CLI/Docker deployments;
+   this is what prevents an unset or invalid URL from silently selecting
+   SQLite. The manifest sets it, but manual paths must set it explicitly.
 4. If the deploy includes a database migration, apply it **before**
    switching traffic (see the Neon runbook), and keep the migration
    backward-compatible with the currently running revision.
@@ -54,7 +82,8 @@ Readiness semantics (pinned by `tests/unit/test_readyz_identity.py`):
 
 Deploy-from-repo (push to the tracked branch) or console **Redeploy**.
 Koyeb builds from `Dockerfile`, starts the `web` service, and gates traffic
-on `GET /healthz` (200 + `{"status": "ok"}`, no database touch).
+on `GET /readyz` (see `koyeb.yaml`). The DB-free `GET /healthz` remains a
+liveness probe only; it does not override a failed readiness check.
 
 Watch the first boot for the startup banner and the LLM-chain line:
 
@@ -70,8 +99,8 @@ BASE=https://<app-name>-<org-name>.koyeb.app
 python scripts/deploy_smoke.py --strict --url "$BASE"
 ```
 
-Expected: 10 checks green — manifest shape, repo contract, `healthz`
-liveness, and the `webhook-gate` probe (a bogus secret must get `403`,
+Expected: all checks green — manifest shape and persistence policy, repo
+contract, `healthz` liveness, `readyz` readiness, and the `webhook-gate` probe (a bogus secret must get `403`,
 proving the secret gate is live; rejections happen before any processing,
 so the probe is side-effect free).
 
@@ -82,28 +111,28 @@ few seconds (accepted trade-off — Telegram retries; see
 ## 4. Rollback
 
 Koyeb keeps previous revisions. Roll back from the console (**Service →
-Revisions → Rollback**) or the CLI, then re-run live smoke **with the
-identity check**, which is also the rollback-verification step:
+Revisions → Rollback**) or the CLI, then re-run live smoke. `/readyz`
+intentionally exposes readiness only; verify the selected revision in Koyeb
+console/logs rather than expecting deployment identity from the endpoint:
 
 ```bash
 koyeb redeploy <app-name> --revision <previous>   # or console rollback
-python scripts/deploy_smoke.py --strict --url "$BASE" --expect-version "<previous-version>"
+python scripts/deploy_smoke.py --strict --url "$BASE"
 ```
 
-Rollback ⟺ the runtime reports the previous version at `/readyz` again.
 The rollback decision matrix:
 
 | Signal | Meaning | Action |
 |---|---|---|
-| `readyz` 503 after deploy | cannot serve data (env/migration/db) | roll back, read logs |
-| `readyz` 200 but version ≠ expected | stale or wrong build got promoted | roll back or redeploy; identity gate caught drift |
+| `readyz` 503 after deploy | DB and/or application startup is unready; body is a fixed reason enum | do not promote; inspect sanitized logs and roll back if needed |
+| `readyz` 200 | DB probe and application startup are ready | confirm revision separately in Koyeb; readiness does not reveal build identity |
 | `webhook-gate` ≠ 403 for a bogus secret | secret gate dead or misconfigured | roll back; check `NEXUS_WEBHOOK_SECRET` rollout |
 
 Rollback semantics recorded (mission contract): the console/CLI rollback
 itself is platform-owned and cannot be live-rehearsed from this
-repository — status: IMPLEMENTED + documented, LIVE LEG NOT OWNER-PROVEN
-here. Everything repo-side (`--expect-version` gate, 503 handling) is
-regression-pinned in `tests/unit/test_deploy_smoke_readyz.py`.
+repository. Repo-side fixed-reason readiness handling is pinned in
+`tests/unit/test_deploy_smoke_readyz.py`; exact deployed revision identity is
+checked through Koyeb controls, not `/readyz`.
 
 If the bad revision ran a migration, check the Neon runbook before rolling
 back: code rollback is safe only while the migration stays

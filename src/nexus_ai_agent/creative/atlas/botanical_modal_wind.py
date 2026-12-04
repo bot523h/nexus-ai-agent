@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Final
 
 import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "BotanyError",
@@ -55,6 +56,43 @@ _EPS: Final[float] = 1e-12
 
 class BotanyError(ValueError):
     """Raised for invalid stem parameters, wind inputs, or out-of-range values."""
+
+
+def _trapezoid_integral(x: npt.NDArray[np.float64], y: npt.NDArray[np.float64]) -> float:
+    """Integrate one-dimensional samples by trapezoids with compensated summation.
+
+    Inputs must be finite, equally sized one-dimensional arrays with at least
+    two samples and strictly increasing abscissas. An explicit Neumaier loop
+    keeps accumulation stable without relying on NumPy 2-only APIs.
+    """
+    try:
+        abscissas = np.asarray(x, dtype=np.float64)
+        ordinates = np.asarray(y, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("trapezoid inputs must be finite numeric sequences") from exc
+    if abscissas.ndim != 1 or ordinates.ndim != 1:
+        raise ValueError("trapezoid inputs must be one-dimensional")
+    if abscissas.size < 2 or abscissas.size != ordinates.size:
+        raise ValueError("trapezoid inputs must have matching lengths of at least two")
+    if not bool(np.all(np.isfinite(abscissas))) or not bool(np.all(np.isfinite(ordinates))):
+        raise ValueError("trapezoid inputs must contain only finite values")
+    if not bool(np.all(np.diff(abscissas) > 0.0)):
+        raise ValueError("trapezoid abscissas must be strictly increasing")
+    total = 0.0
+    compensation = 0.0
+    for index in range(abscissas.size - 1):
+        term = (
+            0.5
+            * (float(ordinates[index]) + float(ordinates[index + 1]))
+            * (float(abscissas[index + 1]) - float(abscissas[index]))
+        )
+        candidate = total + term
+        if abs(total) >= abs(term):
+            compensation += (total - candidate) + term
+        else:
+            compensation += (term - candidate) + total
+        total = candidate
+    return total + compensation
 
 
 @dataclass(frozen=True)
@@ -98,7 +136,7 @@ class ModalStem:
             beta_l**2 * np.sqrt(self.flexural_rigidity / (self.mass_per_length * self.length**4))
         )
 
-    def mode_shape(self, mode: int, x: np.ndarray) -> np.ndarray:
+    def mode_shape(self, mode: int, x: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """Cantilever mode shape ``phi_n(x)`` normalised to unit tip value."""
         if mode < 1 or mode > MAX_MODES:
             raise BotanyError(f"mode must be in [1, {MAX_MODES}]")
@@ -108,15 +146,15 @@ class ModalStem:
         b = CANTILEVER_BETA[mode - 1]
         sigma = (np.cosh(b) + np.cos(b)) / (np.sinh(b) + np.sin(b))
 
-        def shape(x: np.ndarray) -> np.ndarray:
-            val: np.ndarray = (
+        def shape(x: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+            val: npt.NDArray[np.float64] = (
                 np.cosh(b * x) - np.cos(b * x) - sigma * (np.sinh(b * x) - np.sin(b * x))
             )
             return val
 
         # Normalise by the true tip value phi(1), not the last sample, so a
         # single-point evaluation returns the physical value.
-        out: np.ndarray = shape(xi) / float(shape(np.array([1.0]))[0])
+        out: npt.NDArray[np.float64] = shape(xi) / float(shape(np.array([1.0]))[0])
         return out
 
 
@@ -134,7 +172,7 @@ def cantilever_omega(length: float, ei: float, mu: float, *, mode: int = 1) -> f
 class WindGustField:
     """A deterministic, band-limited coloured-noise gust sequence (m/s)."""
 
-    samples: np.ndarray
+    samples: npt.NDArray[np.float64]
     dt: float
     mean_speed: float
 
@@ -220,13 +258,13 @@ def wind_drag_force(
 
 
 def _exact_damped_step(
-    q: np.ndarray,
-    qdot: np.ndarray,
-    omega: np.ndarray,
+    q: npt.NDArray[np.float64],
+    qdot: npt.NDArray[np.float64],
+    omega: npt.NDArray[np.float64],
     zeta: float,
-    a: np.ndarray,
+    a: npt.NDArray[np.float64],
     dt: float,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
     """Exact solution of ``q'' + 2 zeta omega q' + omega^2 q = a`` over ``dt``.
 
     ``a`` is held constant over the substep. Uses the damped natural frequency
@@ -250,9 +288,9 @@ def _exact_damped_step(
 class ModalResponse:
     """The modal response of a stem: ``q[t, n]`` and the tip displacement."""
 
-    q: np.ndarray
-    tip_displacement: np.ndarray
-    modal_energies: np.ndarray
+    q: npt.NDArray[np.float64]
+    tip_displacement: npt.NDArray[np.float64]
+    modal_energies: npt.NDArray[np.float64]
     converged: bool
     steps: int
 
@@ -292,7 +330,9 @@ def modal_wind_response(
     modal_mass = np.array(
         [
             float(
-                stem.mass_per_length * stem.length * np.trapezoid(stem.mode_shape(n + 1, x) ** 2, x)
+                stem.mass_per_length
+                * stem.length
+                * _trapezoid_integral(x, stem.mode_shape(n + 1, x) ** 2)
             )
             for n in range(modes)
         ]

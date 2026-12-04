@@ -50,7 +50,7 @@ Dependencies point **downward**. A lower layer may never import a higher one, an
 | `creative/slideshow/` | L4 | slideshow adapter: Pillow/numpy probing, plan→render dispatch through the bus | `render_from_files`, `probe_video` |
 | `creative/image_gen/` | L4 | image providers behind a provider protocol, bounded retry + cache | `ImageGenProvider`, `CachedImageAdapter` |
 | `bot/` | L5 | Telegram surface: access guard, middleware, handlers, surface modules (`surface/onboarding`, `channel_management`, `gamification`, `ads`, `docs`, `moderation`, `viral` — every registered command is backed by an engine), moderation ingress, notifications | `build_application`, `build_access_guard` |
-| `api/` | L5 | FastAPI app: `/healthz`, Telegram webhook, creative endpoints, dashboard router | `app`, `require_dashboard_token` |
+| `api/` | L5 | FastAPI app: `/healthz` liveness, `/readyz` readiness, Telegram webhook, creative endpoints, dashboard router | `app`, `require_dashboard_token` |
 | `cli.py`, `worker.py` | L5 | composition roots: migrations, checkpoints, jobs, packs, slideshow, knowledge retrieval ops, bot run | `main()` |
 
 (`agents/`, `agent/`, `personality/`, `presence.py`, `knowledge/`, `tools/`, `memory/` sit at L4 and are intentionally small: 98–461 lines each.)

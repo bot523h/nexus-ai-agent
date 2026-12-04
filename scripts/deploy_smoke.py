@@ -13,6 +13,8 @@ Offline checks (always run, no network, no side effects):
 Live checks (only with ``--url https://<app>.koyeb.app``):
 
 * ``healthz`` — ``GET /healthz`` answers 200 + ``{"status": "ok"}``.
+* ``readyz`` — ``GET /readyz`` answers 200 with the fixed body ``ok``; fixed
+  503 reason enums are reported without echoing exception details.
 * ``webhook-gate`` — ``POST /webhook/telegram`` with a bogus secret token
   answers 403, proving the secret gate is live (rejected before any
   processing, so this is side-effect free).
@@ -125,6 +127,29 @@ def check_manifest(manifest_path: Path) -> list[CheckResult]:
         )
     else:
         results.append(CheckResult("manifest", "PASS", "required webhook env vars present"))
+    postgres_required = next(
+        (
+            entry.get("value")
+            for entry in env_entries
+            if isinstance(entry, dict) and entry.get("name") == "NEXUS_REQUIRE_POSTGRES"
+        ),
+        None,
+    )
+    if postgres_required != "true":
+        results.append(
+            CheckResult(
+                "manifest",
+                "FAIL",
+                "NEXUS_REQUIRE_POSTGRES must be 'true' so production cannot fall back to SQLite",
+            )
+        )
+    else:
+        results.append(
+            CheckResult(
+                "manifest", "PASS", "NEXUS_REQUIRE_POSTGRES is true (SQLite fallback disabled)"
+            )
+        )
+
     run_mode = next(
         (
             entry.get("value")
@@ -212,19 +237,21 @@ def check_contract(repo_root: Path) -> list[CheckResult]:
     return results
 
 
-def _read_json_response(url: str, timeout: float) -> tuple[int, Any]:
+def _read_response_body(url: str, timeout: float) -> tuple[int, str]:
     request = urllib.request.Request(url, method="GET")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, json.loads(response.read().decode("utf-8"))
+            return response.status, response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
-        # Error responses may still carry a JSON body — readiness(503) is the
-        # main case: the operator NEEDS the `db.detail` reason for triage.
-        try:
-            body = exc.read().decode("utf-8")
-            return exc.code, json.loads(body)
-        except Exception:  # noqa: BLE001 - non-JSON error body is fine metadata
-            return exc.code, None
+        return exc.code, exc.read().decode("utf-8")
+
+
+def _read_json_response(url: str, timeout: float) -> tuple[int, Any]:
+    status, body = _read_response_body(url, timeout)
+    try:
+        return status, json.loads(body)
+    except (TypeError, ValueError):
+        return status, None
 
 
 def check_healthz(base_url: str, timeout: float) -> CheckResult:
@@ -239,72 +266,27 @@ def check_healthz(base_url: str, timeout: float) -> CheckResult:
     return CheckResult("healthz", "PASS", f"{url} -> 200 {payload!r}")
 
 
-def check_readyz(
-    base_url: str,
-    timeout: float,
-    expect_version: str | None = None,
-    expect_sha: str | None = None,
-) -> CheckResult:
-    """Probe readiness + deploy identity of a deployed instance.
-
-    ``503 not_ready`` means: do not promote traffic, investigate logs, and
-    when this follows a deploy, roll back. A version mismatch against
-    ``expect_version`` is the stale-deployment detector: the deploy did not
-    land what the operator thinks it did, and the check names the rollback
-    action.
-    """
+def check_readyz(base_url: str, timeout: float) -> CheckResult:
+    """Probe readiness using only the fixed public status contract."""
     url = base_url.rstrip("/") + EXPECTED_READINESS_PATH
     try:
-        status, payload = _read_json_response(url, timeout)
+        status, body = _read_response_body(url, timeout)
     except Exception as exc:  # noqa: BLE001 - network failures fail the check
         return CheckResult("readyz", "FAIL", f"{url} unreachable: {exc}")
-    if status == 503:
-        detail = None
-        if isinstance(payload, dict):
-            detail = (payload.get("startup") or {}).get("detail") or (payload.get("db") or {}).get(
-                "detail"
-            )
+    if status == 200 and body == "ok":
+        return CheckResult("readyz", "PASS", f"{url} -> 200 ok")
+    if status == 503 and body in {
+        "NOT_READY",
+        "DATABASE_UNAVAILABLE",
+        "STARTUP_NOT_COMPLETE",
+    }:
         return CheckResult(
             "readyz",
             "FAIL",
-            f"{url} reports NOT READY (db: {detail or 'unavailable'}) — "
-            "do not promote traffic; if this follows a deploy, roll back and inspect logs",
+            f"{url} reports {body} — do not promote traffic; if this follows a deploy, "
+            "roll back and inspect sanitized service logs",
         )
-    if status != 200 or not isinstance(payload, dict):
-        return CheckResult("readyz", "FAIL", f"{url} answered {status} {payload!r}")
-    version = payload.get("version")
-    if payload.get("status") != "ready" or not version:
-        return CheckResult(
-            "readyz", "FAIL", f"{url} answered 200 but payload is incomplete: {payload!r}"
-        )
-    startup = payload.get("startup")
-    if (
-        not isinstance(startup, dict)
-        or startup.get("ok") is not True
-        or startup.get("state") != "ready"
-    ):
-        return CheckResult(
-            "readyz",
-            "FAIL",
-            f"{url} is not fully recovered: startup={startup!r} — do not promote traffic",
-        )
-    if expect_version is not None and version != expect_version:
-        return CheckResult(
-            "readyz",
-            "FAIL",
-            f"deployed version mismatch: expected {expect_version}, running {version} — "
-            "likely a stale deployment or wrong build; roll back or redeploy before promoting",
-        )
-    sha = payload.get("deploy_git_sha")
-    if expect_sha is not None and sha != expect_sha:
-        return CheckResult(
-            "readyz",
-            "FAIL",
-            f"deployed git SHA mismatch: expected {expect_sha}, running {sha or 'unknown-sha'} — "
-            "exact build identity is required; roll back or redeploy before promoting",
-        )
-    sha = sha or "unknown-sha"
-    return CheckResult("readyz", "PASS", f"{url} ready (version={version}, sha={sha})")
+    return CheckResult("readyz", "FAIL", f"{url} answered {status} {body!r}")
 
 
 def check_webhook_gate(base_url: str, timeout: float) -> CheckResult:
@@ -341,8 +323,6 @@ def run_smoke(
     repo_root: Path = REPO_ROOT,
     base_url: str | None = None,
     timeout: float = 15.0,
-    expect_version: str | None = None,
-    expect_sha: str | None = None,
 ) -> list[CheckResult]:
     """Run the offline checks plus the live probes when ``base_url`` is set."""
     results = [
@@ -352,9 +332,7 @@ def run_smoke(
     if base_url:
         results.append(check_healthz(base_url, timeout))
         results.append(check_webhook_gate(base_url, timeout))
-        results.append(
-            check_readyz(base_url, timeout, expect_version=expect_version, expect_sha=expect_sha)
-        )
+        results.append(check_readyz(base_url, timeout))
     return results
 
 
@@ -390,17 +368,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=15.0,
         help="Seconds per live probe (default: 15).",
     )
-    parser.add_argument(
-        "--expect-version",
-        default=None,
-        help="Version the deployed instance MUST report at /readyz "
-        "(stale-deployment / wrong-build detector).",
-    )
-    parser.add_argument(
-        "--expect-sha",
-        default=None,
-        help="Exact deployed git SHA the /readyz identity MUST report.",
-    )
     return parser
 
 
@@ -413,8 +380,6 @@ def main(argv: list[str] | None = None) -> int:
     results = run_smoke(
         base_url=args.url,
         timeout=args.timeout,
-        expect_version=args.expect_version,
-        expect_sha=args.expect_sha,
     )
     return summarize(results, strict=args.strict)
 

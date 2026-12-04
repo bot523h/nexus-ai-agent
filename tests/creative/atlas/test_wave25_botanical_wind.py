@@ -53,6 +53,66 @@ def test_mode_shape_is_monotonic_for_first_mode() -> None:
     assert np.all(np.diff(phi) >= -1e-9)
 
 
+def test_trapezoid_integral_quadratic_error_bound() -> None:
+    count = 1001
+    x = np.linspace(0.0, 1.0, count)
+    h = 1.0 / (count - 1)
+    integral = b._trapezoid_integral(x, x**2)
+    assert abs(integral - 1.0 / 3.0) <= h**2 / 6.0 + 1e-15
+
+
+def test_trapezoid_integral_sine_error_bound() -> None:
+    count = 1001
+    x = np.linspace(0.0, np.pi, count)
+    h = np.pi / (count - 1)
+    integral = b._trapezoid_integral(x, np.sin(x))
+    assert abs(integral - 2.0) <= np.pi * h**2 / 12.0
+
+
+def test_trapezoid_integral_unequal_spacing_linear_is_exact() -> None:
+    x = np.array([0.0, 0.25, 2.0, 10.0])
+    y = 3.0 * x + 4.0
+    assert b._trapezoid_integral(x, y) == pytest.approx(190.0, abs=1e-13)
+
+
+def test_trapezoid_integral_two_samples() -> None:
+    assert b._trapezoid_integral(np.array([0.0, 2.0]), np.array([2.0, 6.0])) == pytest.approx(8.0)
+
+
+def test_trapezoid_integral_rejects_invalid_lengths_dimensions_and_order() -> None:
+    with pytest.raises(ValueError, match="matching lengths"):
+        b._trapezoid_integral(np.array([0.0]), np.array([1.0]))
+    with pytest.raises(ValueError, match="matching lengths"):
+        b._trapezoid_integral(np.array([0.0, 1.0]), np.array([1.0]))
+    with pytest.raises(ValueError, match="one-dimensional"):
+        b._trapezoid_integral(np.array(1.0), np.array([1.0, 2.0]))
+    with pytest.raises(ValueError, match="strictly increasing"):
+        b._trapezoid_integral(np.array([0.0, 1.0, 1.0]), np.array([1.0, 2.0, 3.0]))
+
+
+def test_trapezoid_integral_rejects_nonfinite_values_and_non_numeric_inputs() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        b._trapezoid_integral(np.array([0.0, np.nan]), np.array([1.0, 2.0]))
+    with pytest.raises(ValueError, match="finite"):
+        b._trapezoid_integral(np.array([0.0, 1.0]), np.array([1.0, np.inf]))
+    with pytest.raises(ValueError, match="numeric"):
+        b._trapezoid_integral(np.array([0.0, 1.0]), np.array([1.0, object()], dtype=object))
+
+
+def test_trapezoid_integral_matches_numpy_for_real_mode_shape_samples() -> None:
+    stem = _stem()
+    x = np.linspace(0.0, 1.0, 128)
+    y = stem.mode_shape(2, x) ** 2
+    integral = b._trapezoid_integral(x, y)
+    # NumPy 2.x exposes trapezoid; NumPy 1.26 exposes the legacy trapz name.
+    trapezoid = getattr(np, "trapezoid", None)
+    if trapezoid is None:
+        legacy_api = "trapz"
+        trapezoid = getattr(np, legacy_api)
+    reference = float(trapezoid(y, x))
+    assert abs(integral - reference) / abs(reference) <= 1e-12
+
+
 def test_gust_field_has_target_standard_deviation() -> None:
     g = b.davenport_gusts(
         n_samples=2048, dt=0.05, mean_speed=8.0, turbulence_intensity=0.15, seed=3
@@ -243,7 +303,7 @@ def test_refuse_bad_seed() -> None:
     with pytest.raises(b.BotanyError):
         b.davenport_gusts(seed=-1)
     with pytest.raises(b.BotanyError):
-        b.davenport_gusts(seed=True)  # type: ignore[arg-type]
+        b.davenport_gusts(seed=True)
 
 
 def test_refuse_bad_air_density() -> None:
@@ -279,7 +339,7 @@ def test_refuse_bad_integration_scheme() -> None:
     stem = _stem()
     g = b.davenport_gusts(n_samples=64, seed=0)
     with pytest.raises(b.BotanyError):
-        b.modal_wind_response(stem, g, integration="rk4")  # type: ignore[arg-type]
+        b.modal_wind_response(stem, g, integration="rk4")
 
 
 def test_refuse_negative_drag_in_response() -> None:
