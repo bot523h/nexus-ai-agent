@@ -292,6 +292,146 @@ def test_an_error_result_wins_over_a_stale_path(
     assert update.message.replies == [ENGINE_ERROR_TEXT]
 
 
+# -- the rest of the engine's own surface (cache, rate limit, URL, status) ----
+
+
+def test_cache_hit_is_returned_without_a_second_request(
+    engine: image_gen.ImageGenEngine, transport: _Transport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    first = asyncio.run(engine.generate(PROMPT, style="anime"))
+    monkeypatch.setattr(image_gen, "_last_request", {})
+    second = asyncio.run(engine.generate(PROMPT, style="anime"))
+
+    assert len(sent) == 1, "a cache hit must not reach the network"
+    assert second["success"] is True
+    assert second["path"] == first["path"]
+
+
+def test_an_expired_cache_entry_is_dropped_and_regenerated(
+    engine: image_gen.ImageGenEngine, transport: _Transport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    first = asyncio.run(engine.generate(PROMPT, style="anime"))
+    key = image_gen._cache_key(PROMPT, "anime", "1024x1024")
+    filepath, _ = image_gen._image_cache[key]
+    monkeypatch.setitem(image_gen._image_cache, key, (filepath, -1e9))
+    monkeypatch.setattr(image_gen, "_last_request", {})
+
+    second = asyncio.run(engine.generate(PROMPT, style="anime"))
+
+    assert len(sent) == 2, "an expired entry must be regenerated, not served"
+    assert second["success"] is True
+    assert first["path"] is not None
+
+
+def test_a_cache_entry_whose_file_vanished_is_dropped(
+    engine: image_gen.ImageGenEngine, transport: _Transport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    first = asyncio.run(engine.generate(PROMPT, style="anime"))
+    assert first["path"] is not None
+    Path(first["path"]).unlink()
+    monkeypatch.setattr(image_gen, "_last_request", {})
+
+    second = asyncio.run(engine.generate(PROMPT, style="anime"))
+
+    assert len(sent) == 2, "a cache entry pointing at a deleted file must not be served"
+    assert second["success"] is True
+
+
+def test_the_rate_limit_refuses_the_second_request_for_one_user(
+    engine: image_gen.ImageGenEngine, transport: _Transport
+) -> None:
+    sent = transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    assert asyncio.run(engine.generate(PROMPT))["success"] is True
+    second = asyncio.run(engine.generate(PROMPT, seed=7))
+
+    assert len(sent) == 1, "the second request must be refused before the network"
+    assert second["success"] is False
+    assert second["path"] is None
+    assert second["error"] is not None and "صبر کنید" in second["error"]
+
+
+def test_the_url_carries_the_style_size_and_seed(
+    engine: image_gen.ImageGenEngine, transport: _Transport
+) -> None:
+    sent = transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    asyncio.run(engine.generate("a cat", style="pixel", size="640x1536", seed=11))
+
+    assert len(sent) == 1
+    params = sent[0].url.params
+    assert params["width"] == "640" and params["height"] == "1536"
+    assert params["seed"] == "11"
+    assert params["nologo"] == "true" and params["nofeed"] == "true"
+    assert "pixel" not in str(params), "the style suffix belongs in the path, not params"
+
+
+def test_an_unknown_style_is_sent_without_a_suffix(
+    engine: image_gen.ImageGenEngine, transport: _Transport
+) -> None:
+    sent = transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    asyncio.run(engine.generate("a cat", style="no-such-style"))
+
+    assert len(sent) == 1
+    assert "a%20cat?" in str(sent[0].url), "an unknown style must not append ', '"
+
+
+def test_a_non_x_size_falls_back_to_the_square_default(
+    engine: image_gen.ImageGenEngine, transport: _Transport
+) -> None:
+    sent = transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    asyncio.run(engine.generate("a cat", size="huge"))
+
+    assert sent[0].url.params["width"] == "1024"
+    assert sent[0].url.params["height"] == "1024"
+
+
+def test_list_styles_and_status_report_their_own_counts(
+    engine: image_gen.ImageGenEngine, transport: _Transport
+) -> None:
+    transport(lambda request: httpx.Response(200, content=PNG_BYTES))
+    asyncio.run(engine.generate(PROMPT, style="anime"))
+
+    styles = engine.list_styles()
+    assert "anime" in styles
+    assert all(name in styles for name in image_gen.SIZES)
+
+    status = engine.get_status()
+    assert "Image Generation Engine" in status
+    assert "تولیدشده: 1" in status, "the generated-image count must appear in the status"
+    assert "کش فعال: 1" in status
+
+
+def test_a_non_200_response_is_an_error_and_writes_nothing(
+    engine: image_gen.ImageGenEngine, transport: _Transport, tmp_path: Path
+) -> None:
+    transport(lambda request: httpx.Response(503, content=b"busy"))
+    result = asyncio.run(engine.generate(PROMPT))
+
+    assert result["success"] is False
+    assert result["path"] is None
+    assert result["error"] == "❌ خطای API: 503"
+    assert list((tmp_path / "images").glob("*.png")) == []
+
+
+def test_a_timeout_is_reported_as_a_timeout(
+    engine: image_gen.ImageGenEngine, transport: _Transport
+) -> None:
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.TimeoutException("slow")
+
+    transport(slow)
+    with structlog.testing.capture_logs() as captured:
+        result = asyncio.run(engine.generate(PROMPT))
+
+    assert result["success"] is False
+    assert result["error"] is not None and "زمان" in result["error"]
+    assert not any(entry["event"] == "image_gen_error" for entry in captured), (
+        "a timeout is not an unexpected exception"
+    )
+
+
 def test_engine_refuses_to_follow_redirects_and_validates_every_hop() -> None:
     """A redirect is only safe if the transport re-validates the target."""
     source = textwrap.dedent(inspect.getsource(image_gen.ImageGenEngine.generate))
