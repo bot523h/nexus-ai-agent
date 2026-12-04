@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from nexus_ai_agent.core.ssrf_guard import SafeAsyncTransport
 from nexus_ai_agent.observability.logging import get_logger
 
 log = get_logger(__name__)
@@ -41,6 +42,10 @@ SIZES: dict[str, str] = {
     "tall": "640x1536",
 }
 
+#: Fixed, user-facing failure text.  Never interpolated: an exception message
+#: can echo the provider URL or an upstream payload.
+_GENERATION_FAILED_TEXT = "❌ تولید تصویر ناموفق بود. لطفاً دوباره تلاش کنید."
+
 # Rate limiting: max 1 request per user per 30 seconds
 _last_request: dict[int, float] = {}
 
@@ -48,6 +53,11 @@ _last_request: dict[int, float] = {}
 # Cache key: hash(prompt+style+size) → (filepath, timestamp)
 _image_cache: dict[str, tuple[str, float]] = {}
 _CACHE_TTL = 3600  # 1 hour
+
+
+def _prompt_digest12(prompt: str) -> str:
+    """First 12 hex chars of the prompt digest, for logs that must not carry it."""
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
 
 
 def _cache_key(prompt: str, style: str, size: str) -> str:
@@ -127,7 +137,12 @@ class ImageGenEngine:
         if seed is None:
             cached = _check_cache(prompt, style, size)
             if cached is not None:
-                log.info("image_cache_hit", prompt=prompt, style=style)
+                log.info(
+                    "image_cache_hit",
+                    prompt_chars=len(prompt),
+                    prompt_sha256_12=_prompt_digest12(prompt),
+                    style=style,
+                )
                 return {
                     "success": True,
                     "path": cached,
@@ -170,7 +185,13 @@ class ImageGenEngine:
         )
 
         try:
-            async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+            # ``SafeAsyncTransport`` re-resolves and re-checks EVERY connection,
+            # including every redirect hop, and refuses any non-https scheme.  A
+            # redirect is therefore never followed blindly: the hop would have to
+            # pass the same public-address and https gates as the first request.
+            async with httpx.AsyncClient(
+                timeout=120.0, transport=SafeAsyncTransport(), follow_redirects=False
+            ) as client:
                 resp = await client.get(str(url))
                 if resp.status_code != 200:
                     return {
@@ -186,7 +207,13 @@ class ImageGenEngine:
                 filename = f"img_{img_hash}.png"
                 filepath = self._output_dir / filename
                 filepath.write_bytes(resp.content)
-                log.info("image_generated", prompt=prompt, style=style, size=len(resp.content))
+                log.info(
+                    "image_generated",
+                    prompt_chars=len(prompt),
+                    prompt_sha256_12=_prompt_digest12(prompt),
+                    style=style,
+                    size=len(resp.content),
+                )
 
                 # v2.1: Store in cache
                 if seed is None:
@@ -200,7 +227,10 @@ class ImageGenEngine:
                     "size": size,
                     "error": None,
                 }
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, httpx.TimeoutException):
+            # httpx raises its own TimeoutException from a real request, so a
+            # bare ``except asyncio.TimeoutError`` never fired on a timeout and
+            # the user was told "generation failed" instead of "timed out".
             return {
                 "success": False,
                 "path": None,
@@ -210,14 +240,17 @@ class ImageGenEngine:
                 "error": "⏳ زمان تولید عکس به پایان رسید. لطفاً دوباره تلاش کنید.",
             }
         except Exception as e:
-            log.error("image_gen_error", error=str(e))
+            # The user sees a fixed message; the exception text stays server-side
+            # (it can carry a URL, a path or an upstream payload) and the message
+            # itself is logged as a stable event name.
+            log.error("image_gen_error", error_type=type(e).__name__)
             return {
                 "success": False,
                 "path": None,
                 "prompt": prompt,
                 "style": style,
                 "size": size,
-                "error": f"❌ خطا: {e}",
+                "error": _GENERATION_FAILED_TEXT,
             }
 
     def list_styles(self) -> str:
