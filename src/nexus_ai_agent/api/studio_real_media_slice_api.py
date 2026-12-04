@@ -32,6 +32,20 @@ Every response therefore states ``identity_assurance`` in the body only (never
 inside the signed passport): ``SHARED_CREDENTIAL_ASSERTED_ACTOR`` when the
 credential is still the shared bearer, and ``GATEWAY_ASSERTED_ACTOR`` when a
 signed gateway assertion supplied the actor.
+
+**Authorised input root (G2 / FS-1).** ``NEXUS_MEDIA_INPUT_ROOT`` names the one
+directory a slice may read from.  Unset or not a directory is a ``503``
+``MEDIA_INPUT_ROOT_NOT_CONFIGURED`` -- checked after the credential and before
+the body, so a misconfigured deployment never reaches validation.  A request
+that names a path outside the root, a missing path, a symlink (including as a
+middle component), a directory or a FIFO all answer the *same* ``422``
+``SOURCE_REJECTED``: the surface is not an existence oracle.  The file is opened
+once with ``O_NOFOLLOW``, proved regular on that descriptor, and streamed into a
+private staging directory; only that copy is decoded, so a swap between the hash
+and the decode is impossible (see
+:mod:`nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging`).
+The passport records the digest of the staged bytes and the path *relative to the
+root*, never an absolute server path.
 """
 
 from __future__ import annotations
@@ -133,6 +147,73 @@ def _orchestrator() -> Any:
     if not db_path or not cas_dir:
         raise HTTPException(status_code=503, detail="real-media slice storage is not configured")
     return _orchestrator_cached(db_path, cas_dir)
+
+
+def _media_input_root() -> str:
+    """The configured authorised input root, or a fail-closed ``503``.
+
+    Runs after the credential check and before the body is parsed: a deployment
+    that has not named a root must not be able to reach validation at all.
+    """
+    from nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging import (
+        ENV_MEDIA_INPUT_ROOT,
+    )
+
+    root = os.getenv(ENV_MEDIA_INPUT_ROOT, "")
+    if not root.strip() or not os.path.isdir(os.path.realpath(root)):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "MEDIA_INPUT_ROOT_NOT_CONFIGURED",
+                "message": "media input root is not configured",
+            },
+        )
+    return root
+
+
+def _stage_source(root: str, user_path: str) -> Any:
+    """Stage ``user_path`` under ``root``; map every refusal to a fixed code."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.media_container_io import (
+        DEFAULT_LIMITS,
+    )
+    from nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging import (
+        MediaSourceRejectCode,
+        MediaSourceRejectedError,
+        stage_media_source,
+    )
+
+    try:
+        return stage_media_source(root, user_path, max_bytes=DEFAULT_LIMITS.max_file_bytes)
+    except MediaSourceRejectedError as exc:
+        if exc.code is MediaSourceRejectCode.TOO_LARGE:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "SOURCE_TOO_LARGE",
+                    "message": "media source exceeds the byte budget",
+                },
+            ) from exc
+        if exc.code is MediaSourceRejectCode.CHANGED_DURING_READ:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "SOURCE_CHANGED_DURING_READ",
+                    "message": "media source changed during the read",
+                },
+            ) from exc
+        if exc.code is MediaSourceRejectCode.ROOT_UNSET:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "MEDIA_INPUT_ROOT_NOT_CONFIGURED",
+                    "message": "media input root is not configured",
+                },
+            ) from exc
+        # Outside the root, missing, symlink, directory, FIFO, device: one answer.
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "SOURCE_REJECTED", "message": "media source was rejected"},
+        ) from exc
 
 
 async def _body(request: Request, model: type[_ModelT]) -> _ModelT:
@@ -271,29 +352,35 @@ async def execute(request: Request) -> dict[str, object]:
     require_studio_caller(request, request.headers.get("authorization"))
     actor, assurance = await _caller_actor(request)
     orchestrator = _orchestrator()
+    input_root = _media_input_root()
     body = await _body(request, ExecuteBody)
     _require_project(body.project_id)
     from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
         VerticalSliceRequest,
     )
 
+    staged = await asyncio.to_thread(_stage_source, input_root, body.source_path)
     try:
         slice_request = VerticalSliceRequest(
             project_id=body.project_id,
             idempotency_key=body.idempotency_key,
-            source_path=body.source_path,
+            # Only the private staged copy is ever decoded (G2 / FS-1).
+            source_path=staged.staged_path,
             source_in=_fraction(body.source_in, "source_in"),
             source_out=_fraction(body.source_out, "source_out"),
             frame_rate=_fraction(body.frame_rate, "frame_rate"),
             operations=tuple(body.operations),
             crossfade_law=body.crossfade_law,
             export_profile=body.export_profile,
+            source_relative_path=staged.relative_path,
         )
         result = await asyncio.to_thread(orchestrator.execute_vertical_slice, slice_request, actor)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - mapped deliberately
         raise _http_exception(exc) from exc
+    finally:
+        staged.cleanup()
     return {
         "identity_assurance": assurance,
         "passport": result.passport.as_dict(),

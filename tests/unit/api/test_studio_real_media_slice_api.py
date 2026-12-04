@@ -62,6 +62,10 @@ def _api_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_DB_PATH", str(tmp_path / "api.db"))
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_CAS_DIR", str(tmp_path / "cas"))
     # G1 / ID-1: the actor and role are a SERVER binding, never a body field.
+    # G2 / FS-1: exactly one authorised input root; the media fixture lives in it.
+    media_root = tmp_path / "media-root"
+    media_root.mkdir(exist_ok=True)
+    monkeypatch.setenv("NEXUS_MEDIA_INPUT_ROOT", str(media_root))
     monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
     monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"renderer-1": "studio_admin"}')
     monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
@@ -87,7 +91,9 @@ def client() -> TestClient:
 
 @pytest.fixture
 def media(tmp_path: Path) -> Path:
-    path = tmp_path / "clip.avi"
+    root = tmp_path / "media-root"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "clip.avi"
     encode_media_container(
         path,
         synthetic_frames(),
@@ -102,7 +108,7 @@ def _body(media: Path, **overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "project_id": "proj-a",
         "idempotency_key": "api-k1",
-        "source_path": str(media),
+        "source_path": "clip.avi",
         "source_in": "0/1",
         "source_out": "6/24",
         "frame_rate": "24/1",
@@ -162,9 +168,16 @@ def test_caller_role_header_is_ignored_not_an_oracle(client: TestClient, media: 
 
 def test_body_identity_claim_is_422_not_403(client: TestClient, media: Path) -> None:
     """G1: a body ``actor_id`` is a structural error (422), not a role refusal."""
-    assert client.post(f"{BASE}/execute", json=_body(media, actor_id="ghost"), headers=AUTH).status_code == 422
     assert (
-        client.post(f"{BASE}/execute", json=_body(media, actor_role="renderer"), headers=AUTH).status_code
+        client.post(
+            f"{BASE}/execute", json=_body(media, actor_id="ghost"), headers=AUTH
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"{BASE}/execute", json=_body(media, actor_role="renderer"), headers=AUTH
+        ).status_code
         == 422
     )
 

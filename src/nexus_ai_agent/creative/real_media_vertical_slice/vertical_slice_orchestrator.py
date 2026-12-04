@@ -187,6 +187,9 @@ class VerticalSliceRequest:
     operations: tuple[str, ...]
     crossfade_law: str = "cut"
     export_profile: str = "lossless_avi"
+    #: The user path relative to the authorised root (G2 / FS-1).  Never an
+    #: absolute server path; empty when the caller stages outside a root.
+    source_relative_path: str = ""
 
     def __post_init__(self) -> None:
         if not _PROJECT_ID.fullmatch(self.project_id):
@@ -229,6 +232,7 @@ class RealMediaArtifactPassport:
     actor_id: str
     actor_role: str
     source_file_sha256: str
+    source_relative_path: str
     source_in: str
     source_out: str
     frame_rate: str
@@ -265,6 +269,7 @@ class RealMediaArtifactPassport:
             "actor_id": self.actor_id,
             "actor_role": self.actor_role,
             "source_file_sha256": self.source_file_sha256,
+            "source_relative_path": self.source_relative_path,
             "source_in": self.source_in,
             "source_out": self.source_out,
             "frame_rate": self.frame_rate,
@@ -309,6 +314,7 @@ class RealMediaArtifactPassport:
             actor_id=str(data["actor_id"]),
             actor_role=str(data["actor_role"]),
             source_file_sha256=str(data["source_file_sha256"]),
+            source_relative_path=str(data.get("source_relative_path", "")),
             source_in=str(data["source_in"]),
             source_out=str(data["source_out"]),
             frame_rate=str(data["frame_rate"]),
@@ -682,7 +688,9 @@ class RealMediaVerticalSliceOrchestrator:
         if db_role not in ALLOWED_ROLES:
             raise ActorNotAuthorizedError(f"actor {actor.actor_id} has no render role")
         if actor.role is not None and actor.role != db_role:
-            raise ActorRoleMismatchError("server-bound actor role does not match the durable actor role")
+            raise ActorRoleMismatchError(
+                "server-bound actor role does not match the durable actor role"
+            )
         return db_role
 
     def _transaction(self) -> _ImmediateTransaction:
@@ -934,6 +942,7 @@ class RealMediaVerticalSliceOrchestrator:
                 actor_id=actor.actor_id,
                 actor_role=db_role,
                 source_file_sha256=stream.source_file_sha256,
+                source_relative_path=request.source_relative_path,
                 source_in=_fraction_text(request.source_in),
                 source_out=_fraction_text(request.source_out),
                 frame_rate=_fraction_text(request.frame_rate),

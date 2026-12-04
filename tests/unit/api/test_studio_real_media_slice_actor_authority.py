@@ -76,6 +76,10 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     path = tmp_path / "api.db"
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_DB_PATH", str(path))
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_CAS_DIR", str(tmp_path / "cas"))
+    # G2 / FS-1: exactly one authorised input root; the media fixture lives in it.
+    media_root = tmp_path / "media-root"
+    media_root.mkdir(exist_ok=True)
+    monkeypatch.setenv("NEXUS_MEDIA_INPUT_ROOT", str(media_root))
     monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
     monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"renderer-1": "studio_admin"}')
     monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
@@ -97,7 +101,9 @@ def client() -> TestClient:
 
 @pytest.fixture
 def media(tmp_path: Path) -> Path:
-    path = tmp_path / "clip.avi"
+    root = tmp_path / "media-root"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "clip.avi"
     encode_media_container(
         path,
         synthetic_frames(),
@@ -120,7 +126,7 @@ def _body(media: Path, **overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "project_id": "proj-a",
         "idempotency_key": "actor-k1",
-        "source_path": str(media),
+        "source_path": "clip.avi",
         "source_in": "0/1",
         "source_out": "6/24",
         "frame_rate": "24/1",
@@ -140,7 +146,9 @@ def _count(db_path: Path, table: str) -> int:
 
 def test_pa_body_actor_claim_is_rejected(client: TestClient, media: Path, db_path: Path) -> None:
     """P-a/T1: a body ``actor_id`` is a 422 and can never reserve a claim."""
-    response = client.post(f"{BASE}/execute", json=_body(media, actor_id="ghost"), headers=_headers())
+    response = client.post(
+        f"{BASE}/execute", json=_body(media, actor_id="ghost"), headers=_headers()
+    )
     assert response.status_code == 422
     assert _count(db_path, "media_slice_claims") == 0
     assert _count(db_path, "media_slice_passports") == 0
@@ -261,7 +269,9 @@ def test_response_and_logs_never_echo_the_durable_role_or_secret(
     os.environ["NEXUS_STUDIO_ACTOR_ROLES_JSON"] = '{"renderer-1": "renderer"}'
     try:
         with caplog.at_level(logging.DEBUG):
-            response = client.post(f"{BASE}/execute", json=_body(media), headers=_headers("renderer"))
+            response = client.post(
+                f"{BASE}/execute", json=_body(media), headers=_headers("renderer")
+            )
     finally:
         os.environ["NEXUS_STUDIO_ACTOR_ROLES_JSON"] = '{"renderer-1": "studio_admin"}'
     assert response.status_code == 403

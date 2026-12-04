@@ -98,7 +98,7 @@ def _body(media: Path, **overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "project_id": "proj-a",
         "idempotency_key": "g1-k1",
-        "source_path": str(media),
+        "source_path": "clip.avi",
         "source_in": "0/1",
         "source_out": "6/24",
         "frame_rate": "24/1",
@@ -143,7 +143,12 @@ def test_t1b_decision_body_identity_claims_are_rejected(
     """T1: the same rejection holds for the decision route."""
     response = client.post(
         f"{BASE}/decision",
-        json={"project_id": "proj-a", "idempotency_key": "g1-k1", "decision": "ACCEPT", "actor_id": BOUND_ACTOR},
+        json={
+            "project_id": "proj-a",
+            "idempotency_key": "g1-k1",
+            "decision": "ACCEPT",
+            "actor_id": BOUND_ACTOR,
+        },
         headers=_auth(),
     )
     assert response.status_code == 422, response.text
@@ -160,7 +165,9 @@ def test_t2_header_role_never_elevates(
     must simply render as the server-bound actor with the durable role.
     """
     headers = {**_auth(), "X-Studio-Caller-Role": "studio_admin"}
-    baseline = client.post(f"{BASE}/execute", json=_body(media, idempotency_key="g1-h0"), headers=_auth())
+    baseline = client.post(
+        f"{BASE}/execute", json=_body(media, idempotency_key="g1-h0"), headers=_auth()
+    )
     assert baseline.status_code == 200, baseline.text
     response = client.post(
         f"{BASE}/execute", json=_body(media, idempotency_key="g1-h1"), headers=headers
@@ -214,7 +221,9 @@ def test_t3b_unbound_principal_is_refused_with_403(
     monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"not-registered": "renderer"}')
     get_settings.cache_clear()
     reset_cached_orchestrators()
-    response = client.post(f"{BASE}/execute", json=_body(media, idempotency_key="g1-u1"), headers=_auth())
+    response = client.post(
+        f"{BASE}/execute", json=_body(media, idempotency_key="g1-u1"), headers=_auth()
+    )
     assert response.status_code == 403, response.text
     assert _rows(_bound_settings, "media_slice_claims") == []
     assert _rows(_bound_settings, "media_slice_passports") == []
@@ -248,7 +257,9 @@ def test_t4_actor_deactivated_between_claim_and_seal_is_refused(
     monkeypatch.setattr(
         vso.RealMediaVerticalSliceOrchestrator, "_seal_phase_three", _suspend_then_seal
     )
-    response = client.post(f"{BASE}/execute", json=_body(media, idempotency_key="g1-s1"), headers=_auth())
+    response = client.post(
+        f"{BASE}/execute", json=_body(media, idempotency_key="g1-s1"), headers=_auth()
+    )
     assert response.status_code == 403, response.text
     assert _rows(_bound_settings, "media_slice_passports") == []
 
@@ -267,7 +278,9 @@ def test_t5_role_escalation_via_gateway_requires_a_real_signature(
         "X-Studio-Role-Signature": "deadbeef:studio_admin:0",
         "X-Studio-Caller-Role": "studio_admin",
     }
-    response = client.post(f"{BASE}/execute", json=_body(media, idempotency_key="g1-e1"), headers=headers)
+    response = client.post(
+        f"{BASE}/execute", json=_body(media, idempotency_key="g1-e1"), headers=headers
+    )
     assert response.status_code == 200, response.text
     assert response.json()["passport"]["actor_role"] == BOUND_ROLE
     assert response.json()["identity_assurance"] == "SHARED_CREDENTIAL_ASSERTED_ACTOR"
@@ -277,7 +290,9 @@ def test_t5b_identity_assurance_states_the_shared_credential_truth(
     client: TestClient, media: Path, _bound_settings: Path
 ) -> None:
     """T5: the response label is the literal shared-credential assurance."""
-    response = client.post(f"{BASE}/execute", json=_body(media, idempotency_key="g1-e2"), headers=_auth())
+    response = client.post(
+        f"{BASE}/execute", json=_body(media, idempotency_key="g1-e2"), headers=_auth()
+    )
     assert response.status_code == 200, response.text
     assert response.json()["identity_assurance"] == "SHARED_CREDENTIAL_ASSERTED_ACTOR"
 
@@ -347,3 +362,121 @@ def test_t10_os_environ_is_not_consulted_for_the_body_actor(
     )
     assert response.status_code == 422, response.text
     assert os.environ["NEXUS_STUDIO_CALLER_ACTOR_ID"] == BOUND_ACTOR
+
+
+# --------------------------------------------------------------------------- #
+# G2 / FS-1 - the authorised input root, exercised through the HTTP surface
+# --------------------------------------------------------------------------- #
+
+
+def test_g2_an_unset_root_is_503_and_outranks_body_validation(
+    client: TestClient, media: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deployment with no root must never reach validation: 503 first."""
+    monkeypatch.delenv("NEXUS_MEDIA_INPUT_ROOT", raising=False)
+    response = client.post(f"{BASE}/execute", json={"nonsense": True}, headers=_auth())
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "MEDIA_INPUT_ROOT_NOT_CONFIGURED"
+
+
+def test_g2_a_root_that_is_not_a_directory_is_503(
+    client: TestClient, media: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NEXUS_MEDIA_INPUT_ROOT", str(media.parent / "no-such-dir"))
+    response = client.post(f"{BASE}/execute", json=_body(media), headers=_auth())
+    assert response.status_code == 503, response.text
+
+
+def test_g2_an_absolute_path_outside_the_root_is_source_rejected(
+    client: TestClient, media: Path, _bound_settings: Path
+) -> None:
+    """P0.5(c) fixed: ``/etc/hostname`` never reaches the decoder."""
+    response = client.post(
+        f"{BASE}/execute",
+        json=_body(media, source_path=str(Path("/etc/hostname"))),
+        headers=_auth(),
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "SOURCE_REJECTED"
+    assert _rows(_bound_settings, "media_slice_claims") == []
+
+
+def test_g2_a_parent_escape_is_source_rejected(
+    client: TestClient, media: Path, _bound_settings: Path
+) -> None:
+    response = client.post(
+        f"{BASE}/execute", json=_body(media, source_path="../outside.avi"), headers=_auth()
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "SOURCE_REJECTED"
+
+
+def test_g2_a_symlink_in_the_root_is_source_rejected(
+    client: TestClient, media: Path, _bound_settings: Path
+) -> None:
+    link = media.parent / "link.avi"
+    link.symlink_to(media)
+    response = client.post(
+        f"{BASE}/execute", json=_body(media, source_path="link.avi"), headers=_auth()
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "SOURCE_REJECTED"
+
+
+def test_g2_every_rejection_body_is_identical(
+    client: TestClient, media: Path, _bound_settings: Path
+) -> None:
+    """No existence oracle: a missing file and an out-of-root file look the same."""
+    missing = client.post(
+        f"{BASE}/execute", json=_body(media, source_path="missing.avi"), headers=_auth()
+    )
+    outside = client.post(
+        f"{BASE}/execute",
+        json=_body(media, source_path=str(Path("/etc/hostname"))),
+        headers=_auth(),
+    )
+    assert missing.status_code == outside.status_code == 422
+    assert missing.json() == outside.json()
+
+
+def test_g2_the_passport_records_the_relative_path_and_no_absolute_path(
+    client: TestClient, media: Path, _bound_settings: Path
+) -> None:
+    response = client.post(f"{BASE}/execute", json=_body(media), headers=_auth())
+    assert response.status_code == 200, response.text
+    passport = response.json()["passport"]
+    assert passport["source_relative_path"] == "clip.avi"
+    # No *source* field names the server directory.  (``cas_path`` is the output
+    # artifact the deployment already knows; it is not an input disclosure.)
+    assert str(_bound_settings.parent) not in passport["source_relative_path"]
+    source_fields = {key: value for key, value in passport.items() if key.startswith("source_")}
+    assert source_fields["source_relative_path"] == "clip.avi"
+    assert str(_bound_settings.parent) not in str(source_fields)
+
+
+def test_g2_the_staging_directory_is_cleaned_up(
+    client: TestClient, media: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A successful render leaves no private staging directory behind."""
+    stage_parent = tmp_path / "stage-parent"
+    stage_parent.mkdir()
+    monkeypatch.setattr(
+        "tempfile.mkdtemp",
+        _mkdtemp_under(stage_parent),
+    )
+    response = client.post(f"{BASE}/execute", json=_body(media), headers=_auth())
+    assert response.status_code == 200, response.text
+    assert list(stage_parent.iterdir()) == []
+
+
+def _mkdtemp_under(parent: Path) -> object:
+    import tempfile as _tempfile
+
+    real = _tempfile.mkdtemp
+
+    def _factory(*, prefix: str = "", dir: str | None = None) -> str:
+        if prefix == "nx-media-stage-":
+            return real(prefix=prefix, dir=str(parent))
+        return real(prefix=prefix, dir=dir)
+
+    return _factory
