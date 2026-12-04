@@ -3059,6 +3059,122 @@ contract, not a heuristic:
   threshold moves, and that two cuts with the same threshold but different frames
   get different JSD verdicts.
 
+## 2026-11-30 — The Studio role-elevation key is not the Studio token (P0)
+
+**Decision.** Role elevation on the Studio Workbench surface is opt-in and keyed by
+a dedicated secret, `NEXUS_STUDIO_GATEWAY_ROLE_KEY`. The PR #378 scheme — an HMAC
+over `f"{actor_id}:{role}"` whose key fell back to `NEXUS_DASHBOARD_TOKEN` — is
+removed, not deprecated.
+
+**Why.** The dashboard token is the credential every Studio client holds. Signing
+role claims with it meant any client could mint `studio_admin`, and the payload
+carried no audience, no expiry and no nonce, so one captured header worked forever.
+A boundary whose key is issued to the parties it constrains is not a boundary.
+
+**Who may hold the key.** Exactly one trusted gateway — a reverse proxy or identity
+broker that authenticates humans before the Studio surface sees the request. Never a
+browser, never an API client, never the same vault entry as the dashboard token. The
+surface refuses to serve elevation if the key is shorter than 32 bytes, has fewer
+than 16 distinct byte values, or equals any other configured secret
+(`hmac.compare_digest`): it answers `503` with a stable `studio_role_gateway_key_*`
+code rather than degrading to a weaker mode.
+
+**If it leaks.** The blast radius is bounded by design: an assertion lives at most
+300 s, is single-use (durable nonce ledger), is bound to one actor and one audience,
+and is re-checked inside `BEGIN IMMEDIATE` against the ACTIVE actor row, so a leaked
+key can only reach roles the directory already grants to actors that are still
+active. Containment is immediate without a deploy: set those actors to `REVOKED`.
+
+**Rotation.** Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`;
+update the gateway and the deployment environment together and restart (assertions
+in flight fail closed within their 300 s window, which is the accepted cost of having
+no second key slot). Unsetting the variable is always safe: the surface returns to
+operator-only, where no request can be elevated at all.
+
+**Evidence.** `tests/unit/test_studio_role_gateway.py` (real SQLite + real HMAC), the
+#378 suite in `tests/unit/test_studio_workbench_api.py` (46 tests, rewritten to assert
+the removal), mutants `A01`-`A23` of
+`scripts/run_stage5_workbench_memory_mutations.py`, and
+`docs/architecture/SECURITY.md` §5a.
+
+## 2026-11-30 — The Workbench request may no longer name its own actor (PR #383 review)
+
+**Decision.** `VerticalSliceRequest` loses `actor_id` and `actor_role`. The acting
+principal is the server-bound actor (`NEXUS_STUDIO_CALLER_ACTOR_ID`, default
+`studio-session`) or the actor named by a verified gateway assertion — nothing else.
+The three request models on the surface are `strict`, `extra="forbid"` and `frozen`,
+so a client that still sends the old fields receives `422` instead of having them
+silently ignored. This is a **breaking API change** for any caller that sent them;
+they were never load-bearing (a claim had to restate the server's answer), so no
+deployment loses a capability it actually had.
+
+**Why.** Review (Sourcery, 21 threads on PR #383) was right that "the body may claim a
+role as long as it agrees" is a surface that has to be re-proven at every call site
+forever. Deleting the fields deletes the obligation: there is one binding mechanism,
+`resolve_caller_identity()`, and one place that decides it.
+
+**What else the round changed.** Six refusals that were advisory became real:
+the nonce ledger must live in an operator-configured durable file (no
+temporary-directory default, `:memory:` refused, `503` otherwise); the clock, the
+clock high-water mark, the validity window and the directory grant are read *after*
+`BEGIN IMMEDIATE`, never before, and a clock wound backwards past the high-water mark
+answers `503` rather than re-opening a pruned window; the acceptance and prune
+predicates share one skew constant (retention is therefore `30 + 300 + 30 = 360 s`
+from validation, derived in a test rather than asserted in prose); assertion segments
+are decoded with a strict base64url decoder; re-provisioning a role can no longer
+reactivate a `REVOKED` actor and a status write that matched no row raises instead of
+reporting success; the grant is re-proven immediately before the passport is sealed,
+so a mid-flight revocation refuses (`403`) or a vanished row `404`s with nothing
+written; and the whole SQLite-touching resolution runs in a worker thread so one
+worker's lock cannot stall another's event loop.
+
+**Evidence.** `tests/unit/test_studio_role_gateway.py` (130 tests, including a real
+contended write lock and a clock that proves it is sampled under that lock),
+`tests/unit/test_studio_workbench_api.py` (46), mutants `A15`-`A23` added for exactly
+these fixes (campaign 98/98), boundary law **R32** in
+`docs/architecture/MODULE_MAP.md` §3, and `docs/architecture/SECURITY.md` §5a.
+
+## 2026-12-03 — The Workbench answers 401 before it reads the body (PR #383 fix round 383-C)
+
+**Decision.** On the Studio Workbench surface the response *order* is contractual:
+a caller without valid credentials is answered `401` no matter how malformed the
+body is; body validation (`400`/`422`) comes next; authorization (`403`) after
+that; and a misconfiguration `503` also lands after the `401`. FastAPI parses the
+request body before it solves dependencies, so `Depends(require_studio_caller)`
+alone cannot guarantee this — an unauthenticated caller could provoke
+`422 json_invalid` and learn the schema ahead of any credential check. The router
+therefore builds its routes with `route_class=_AuthFirstRoute`, which runs the
+*existing* `require_studio_caller` credential check ahead of any body read or
+parse on every body-bearing POST route. No new identity mechanism, token, key,
+header or principal store is introduced: this round changes the **order** of
+checks, not **who the caller is**. The pre-check is side-effect free (it never
+resolves the caller identity and never opens the gateway nonce store), the
+dependency check stays as defence in depth, and the OpenAPI schema is
+byte-identical (sha256 of the canonical JSON unchanged before/after).
+
+**Why.** The hand mutant "move auth after body parsing" survived the entire
+272-test studio suite, which proved the ordering was undocumented and unpinned;
+and the owner's mandated order is 401 first, then 400/422, then 403.
+
+**What the round changed.** `tests/unit/test_studio_workbench_api.py` gains the
+`TestAuthFirstOrdering` class (33 tests, T1–T12: every route × credential
+combination, byte-identical 422 bodies, the no-side-effect rule, the GET
+regression, the OpenAPI advertisement and the route-enumeration pin); the
+campaign script gains mutants `A24` (pre-check removed), `A25` (pre-check
+resolves the identity instead of authenticating) and `A26` (one route left
+outside the auth-first set), moving the Stage 5 Workbench + Memory campaign
+from 98 to 101 probes; `docs/architecture/SECURITY.md` §5a gains the "Auth
+first, then the body" law and `CREATIVE_STUDIO.md`/`MODULE_MAP.md` are synced
+to the new counts (176 → 209 studio tests, 98/98 → 101/101).
+
+**Evidence.** `tests/unit/test_studio_workbench_api.py::TestAuthFirstOrdering`
+(suite now 79 tests; the two studio suites together 209 passed), mutants
+`A24`-`A26` in `scripts/run_stage5_workbench_memory_mutations.py` (CI requires
+101/101 `VALID_KILL`), the W1 reproduction (12/12 route × credential
+combinations answered `422 json_invalid` on the unfixed head, `401/401/422/422`
+in the mandated order after the fix), and
+`docs/architecture/SECURITY.md` §5a.
+
 ## D-0044 — Koyeb readiness, queue durability, maintenance visibility, and Compose ownership
 
 **Date:** 2026-12-02. **Status:** accepted operational correction; owner decision pending on scheduled backup policy.

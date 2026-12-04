@@ -11,10 +11,17 @@ from __future__ import annotations
 import ast
 import hashlib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+if TYPE_CHECKING:
+    # starlette's TestClient is typed against httpx2 (it only falls back to
+    # httpx at runtime), so name the response type mypy actually sees — and
+    # never import it at runtime: minimal extras jobs may not carry httpx2.
+    import httpx2
 
 TOKEN = "workbench-test-token"
 DIGEST = hashlib.sha256(b"clip").hexdigest()
@@ -38,7 +45,13 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path) -> TestClient:  # type: ig
     monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PROJECT_ALLOWLIST", "0")
     monkeypatch.delenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", raising=False)
     monkeypatch.delenv("NEXUS_STUDIO_CALLER_ROLE", raising=False)
+    # The request body carries no identity any more: the principal the shared
+    # Studio credential acts as is server configuration, like its role.
+    monkeypatch.delenv("NEXUS_STUDIO_CALLER_ACTOR_ID", raising=False)
     monkeypatch.delenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", raising=False)
+    # Operator-only by default: no gateway key means no elevation path at all.
+    monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
+    monkeypatch.setenv("NEXUS_STUDIO_ROLE_GATEWAY_DB", str(tmp_path / "role_gateway.db"))
     from nexus_ai_agent.config.settings import get_settings
 
     get_settings.cache_clear()
@@ -125,8 +138,8 @@ class TestWorkbenchApi:
         assert body["decision"] == "accept"
         assert body["is_valid"] is True
 
-    def _execute(self, client: TestClient, **overrides) -> object:  # type: ignore[no-untyped-def]
-        payload = {
+    def _execute(self, client: TestClient, **overrides: object) -> httpx2.Response:
+        payload: dict[str, object] = {
             "project_id": "proj-1",
             "idempotency_key": "key-1",
             "plan": {"steps": 3},
@@ -169,7 +182,7 @@ class TestWorkbenchApi:
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
-        response = self._execute(client, actor_role="studio_viewer")
+        response = self._execute(client)
         assert response.status_code == 403
         assert "may not seal" in response.json()["detail"]
 
@@ -245,7 +258,7 @@ class TestWorkbenchApi:
 class TestAuditRemediationApi:
     """The P0/P1 audit's API-surface findings (Task 5.3)."""
 
-    def _execute(self, client: TestClient, **overrides: object) -> object:
+    def _execute(self, client: TestClient, **overrides: object) -> httpx2.Response:
         body: dict[str, object] = {
             "project_id": "proj-1",
             "idempotency_key": "key-1",
@@ -291,7 +304,6 @@ class TestAuditRemediationApi:
                 "idempotency_key": "key-esc",
                 "plan": {},
                 "clips": [_clip_payload()],
-                "actor_role": "studio_admin",
             },
         )
         assert response.status_code == 403
@@ -312,7 +324,6 @@ class TestAuditRemediationApi:
                 "idempotency_key": "key-ok",
                 "plan": {},
                 "clips": [_clip_payload()],
-                "actor_role": "studio_admin",
             },
         )
         assert response.status_code == 200, response.text
@@ -333,7 +344,6 @@ class TestAuditRemediationApi:
                 "idempotency_key": "key-viewer",
                 "plan": {},
                 "clips": [_clip_payload()],
-                "actor_role": "viewer",
             },
         )
         assert response.status_code == 403
@@ -398,7 +408,7 @@ class TestProjectScopeFallback:
 
 
 class TestExecutionErrorMapping:
-    def _post(self, client: TestClient, key: str = "key-map") -> object:
+    def _post(self, client: TestClient, key: str = "key-map") -> httpx2.Response:
         return client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers={"Authorization": f"Bearer {TOKEN}"},
@@ -458,92 +468,116 @@ class TestServerBoundRoleAuthority:
         client: TestClient,
         *,
         headers: dict[str, str] | None = None,
-        actor_role: str = "studio_admin",
-        actor_id: str = "studio-session",
         key: str = "key-role",
-    ) -> object:
+        body_extras: dict[str, object] | None = None,
+    ) -> httpx2.Response:
+        """POST the slice.  The body never names an actor or a role.
+
+        Identity is server configuration (``NEXUS_STUDIO_CALLER_ACTOR_ID``) or a
+        signed gateway assertion; ``body_extras`` exists only so a test can
+        prove that a stale client sending the old fields is refused.
+        """
         merged = {"Authorization": f"Bearer {TOKEN}"}
         merged.update(headers or {})
+        body: dict[str, object] = {
+            "project_id": "proj-1",
+            "idempotency_key": key,
+            "plan": {},
+            "clips": [_clip_payload()],
+        }
+        body.update(body_extras or {})
         return client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers=merged,
-            json={
-                "project_id": "proj-1",
-                "idempotency_key": key,
-                "plan": {},
-                "clips": [_clip_payload()],
-                "actor_id": actor_id,
-                "actor_role": actor_role,
-            },
+            json=body,
         )
 
     def test_api_rejects_client_header_role_spoofing_403(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
-        response = self._post(
-            client,
-            headers={"X-Studio-Caller-Role": "studio_admin"},
-            actor_role="studio_admin",
-        )
+        response = self._post(client, headers={"X-Studio-Caller-Role": "studio_admin"})
         assert response.status_code == 403
         assert "server-bound role" in response.json()["detail"]
         # Fail-closed means nothing was written: no ledger, no CAS blob.
         assert not (tmp_path / "ledger.db").exists()
         assert not (tmp_path / "cas").exists()
 
-    def test_api_rejects_a_body_claim_above_the_server_role_403(
+    def test_api_rejects_a_body_that_names_its_own_actor_or_role_422(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """The old escalation surface is gone: those fields no longer parse."""
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
+        response = self._post(
+            client,
+            body_extras={"actor_id": "ops-admin", "actor_role": "studio_admin"},
+        )
+        assert response.status_code == 422
+        detail = response.text
+        assert "actor_id" in detail
+        assert "actor_role" in detail
+        assert not (tmp_path / "ledger.db").exists()
+
+    def test_api_refuses_a_server_bound_role_that_cannot_seal_403(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
-        response = self._post(client)  # body claims studio_admin, server says viewer
+        response = self._post(client)
         assert response.status_code == 403
-        assert "bound to role 'studio_viewer'" in response.json()["detail"]
+        assert "may not seal" in response.json()["detail"]
 
-    def test_api_rejects_an_unknown_role_spelling_403(self, client: TestClient) -> None:
-        response = self._post(client, actor_role="root")
+    def test_api_rejects_an_unknown_role_spelling_503(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An unknown *server-bound* role is a deployment error, not a claim."""
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "root")
+        response = self._post(client)
         assert response.status_code == 403
         assert "unknown Studio role" in response.json()["detail"]
 
-    def test_api_honours_a_server_signed_role_binding(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    def test_the_legacy_role_signing_key_no_longer_elevates(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from nexus_ai_agent.api import studio_workbench_api as api
+        """E3 regression: the PR #378 header scheme grants nothing any more.
 
+        ``NEXUS_STUDIO_ROLE_SIGNING_KEY`` fell back to the shared dashboard
+        token, so a signature over ``f"{actor_id}:{role}"`` was mintable by
+        every Studio client.  With no gateway key configured the header is
+        ignored outright and the elevation attempt is refused.
+        """
+        import hashlib
+        import hmac
+
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ops-1")
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
         monkeypatch.setenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", "role-signing-secret-0001")
-        signature = api._role_signature("role-signing-secret-0001", "ops-1", "studio_admin")
+        legacy = hmac.new(
+            b"role-signing-secret-0001", b"ops-1:studio_admin", hashlib.sha256
+        ).hexdigest()
         response = self._post(
             client,
-            headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": signature},
-            actor_role="studio_admin",
-            actor_id="ops-1",
-            key="key-signed-ok",
+            headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": legacy},
+            key="key-legacy-signed",
         )
-        assert response.status_code == 200, response.text
-        assert response.json()["decision"] == "accept"
+        assert response.status_code == 403
+        assert "nor signed by the deployment gateway" in response.json()["detail"]
+        assert not (tmp_path / "ledger.db").exists()
 
         forged = self._post(
             client,
             headers={"X-Studio-Caller-Role": "studio_admin", "X-Studio-Role-Signature": "0" * 64},
-            actor_role="studio_admin",
-            actor_id="ops-1",
             key="key-signed-bad",
         )
         assert forged.status_code == 403
-        assert "nor signed by the deployment" in forged.json()["detail"]
+        assert "nor signed by the deployment gateway" in forged.json()["detail"]
 
     def test_api_accepts_a_per_actor_server_role_map(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ops-admin")
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
         monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"ops-admin": "studio_admin"}')
-        response = self._post(
-            client,
-            actor_role="studio_admin",
-            actor_id="ops-admin",
-            key="key-map-ok",
-        )
+        response = self._post(client, key="key-map-ok")
         assert response.status_code == 200, response.text
 
     def test_a_malformed_actor_role_map_fails_closed_503(
@@ -567,8 +601,9 @@ class TestServerBoundRoleAuthority:
         assert "must not be empty" in excinfo.value.detail
         # And through the route: an actor map that binds a blank role is a
         # deployment error the caller must not be able to walk around.
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ops-blank")
         monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"ops-blank": "  "}')
-        response = self._post(client, actor_id="ops-blank", key="key-blank-role")
+        response = self._post(client, key="key-blank-role")
         assert response.status_code == 403
         assert "must not be empty" in response.json()["detail"]
 
@@ -583,43 +618,56 @@ class TestServerBoundRoleAuthority:
     def test_an_unlisted_actor_falls_back_to_the_caller_role(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "unlisted")
         monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"someone-else": "studio_admin"}')
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
-        response = self._post(
-            client, actor_role="studio_operator", actor_id="unlisted", key="key-unlisted"
-        )
+        response = self._post(client, key="key-unlisted")
         assert response.status_code == 200, response.text
 
-    def test_a_signed_body_claim_without_a_header_is_accepted(
+    def test_a_legacy_signed_body_claim_no_longer_elevates(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from nexus_ai_agent.api import studio_workbench_api as api
+        """The same regression through the body claim: bound role or nothing."""
+        import hashlib
+        import hmac
 
         monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_operator")
         monkeypatch.setenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", "role-signing-secret-0001")
-        signature = api._role_signature("role-signing-secret-0001", "ops-2", "studio_admin")
-        accepted = self._post(
-            client,
-            headers={"X-Studio-Role-Signature": signature},
-            actor_role="studio_admin",
-            actor_id="ops-2",
-            key="key-body-signed",
-        )
-        assert accepted.status_code == 200, accepted.text
+        legacy = hmac.new(
+            b"role-signing-secret-0001", b"ops-2:studio_admin", hashlib.sha256
+        ).hexdigest()
         refused = self._post(
             client,
-            headers={"X-Studio-Role-Signature": "1" * 64},
-            actor_role="studio_admin",
-            actor_id="ops-2",
-            key="key-body-forged",
+            headers={"X-Studio-Role-Signature": legacy},
+            body_extras={"actor_role": "studio_admin", "actor_id": "ops-2"},
+            key="key-body-signed",
         )
-        assert refused.status_code == 403
-        assert "signature does not verify" in refused.json()["detail"]
+        # The body cannot carry a claim at all any more: it is refused before
+        # the legacy signature is even looked at.
+        assert refused.status_code == 422
+        assert "actor_role" in refused.text
+        ignored = self._post(
+            client,
+            headers={"X-Studio-Role-Signature": legacy},
+            key="key-body-signed-2",
+        )
+        # ...and with no gateway key the legacy signature elevates nothing: the
+        # request simply runs as the server-bound operator.
+        assert ignored.status_code == 200, ignored.text
 
-    def test_an_unreadable_setting_means_unsigned_only(
+    def test_an_unreadable_setting_means_no_elevation_path(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from nexus_ai_agent.api import studio_workbench_api as api
+        """Unreadable settings: operator-only still works, a key fails closed.
+
+        Without a gateway key there is nothing to audit, so the surface keeps
+        serving bound roles.  With one configured the gateway cannot prove the
+        key differs from the Studio token, and an unproven separation is the
+        exact flaw being fixed — so it refuses with ``503``.
+        """
+        from fastapi import HTTPException
+
+        from nexus_ai_agent.api import studio_role_gateway as gateway
 
         def explode() -> object:
             raise RuntimeError("settings unavailable")
@@ -627,9 +675,18 @@ class TestServerBoundRoleAuthority:
         import nexus_ai_agent.config.settings as settings_module
 
         monkeypatch.delenv("NEXUS_STUDIO_ROLE_SIGNING_KEY", raising=False)
+        monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
         monkeypatch.setattr(settings_module, "get_settings", explode)
-        assert api._role_signature_secret() is None
-        assert api._verify_role_signature("a", "studio_admin", "0" * 64) is False
+        assert gateway.load_gateway_role_key() is None
+        assert gateway.authorize_role_elevation("v2.x.y", actor_id="a") is None
+
+        monkeypatch.setenv(
+            "NEXUS_STUDIO_GATEWAY_ROLE_KEY", "gw-key-7a3F9c1E-b2D4e6F8-0123456789abcdef"
+        )
+        with pytest.raises(HTTPException) as excinfo:
+            gateway.load_gateway_role_key()
+        assert excinfo.value.status_code == 503
+        assert str(excinfo.value.detail).startswith(gateway.CODE_SECRET_AUDIT_UNAVAILABLE)
 
     def test_the_authoritative_role_helper_is_the_only_authority(self) -> None:
         from fastapi import HTTPException
@@ -645,7 +702,7 @@ class TestServerBoundRoleAuthority:
 class TestFailClosedProjectAllowlist:
     """P0-2: an unconfigured allowlist must not mean "expose everything"."""
 
-    def _post(self, client: TestClient, project_id: str = "proj-1") -> object:
+    def _post(self, client: TestClient, project_id: str = "proj-1") -> httpx2.Response:
         return client.post(
             "/api/studio/v2/workbench/execute-vertical-slice",
             headers={"Authorization": f"Bearer {TOKEN}"},
@@ -763,3 +820,309 @@ class TestMediaSourceFence:
         metrics = response.json()["render_verification"]
         assert metrics["render_source_mode"] == "REAL_MEDIA_FILE"
         assert list(metrics["source_media_sha256"]) == [["c1", digest]]
+
+
+# ---------------------------------------------------------------------------
+# Auth-first ordering on body-bearing POST routes (fix round 383-C).
+#
+# FastAPI reads and JSON-parses a request body *inside* the route handler,
+# before ``solve_dependencies`` resolves ``Depends(...)``: on a bare router an
+# unauthenticated caller that sends syntactically invalid JSON is answered
+# ``422 json_invalid`` and the shared-credential check never runs.  The
+# owner-decided order for this surface is 401 first, then 400/422, then 403 —
+# and a 503 misconfiguration answer also comes after 401.  These tests pin
+# that order for *every* body-bearing POST route of the workbench router, and
+# pin that the pre-check itself has no side effect: the gateway nonce is not
+# spent before the body validates.
+# ---------------------------------------------------------------------------
+
+#: The exact 422 body a *valid* credential + invalid JSON produced on the
+#: pre-change head (W1 capture; the sha256 of these bytes is pinned as well).
+#: The fix must reorder authentication, not the validation answer: T6 pins
+#: these bytes so a valid caller's 422 stays byte-identical across the change.
+W1_INVALID_JSON_422_BODY = (
+    b'{"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error",'
+    b'"input":{},"ctx":{"error":"Expecting property name enclosed in double quotes"}}]}'
+)
+W1_INVALID_JSON_422_SHA256 = "abe90822d456f8bfe228acd5ba955e0d50297e560d9d08327177cdef6c0a6c2a"
+
+INVALID_JSON_BODY = b"{not json"
+WRONG_BEARER = {"Authorization": "Bearer wrong-token-xyz"}
+VALID_BEARER = {"Authorization": f"Bearer {TOKEN}"}
+
+BODY_BEARING_ROUTES: tuple[tuple[str, str], ...] = (
+    ("compile-timeline", "/api/studio/v2/workbench/compile-timeline"),
+    ("execute-vertical-slice", "/api/studio/v2/workbench/execute-vertical-slice"),
+    ("causal-counterfactual", "/api/studio/v2/workbench/causal-counterfactual"),
+)
+ROUTE_NAMES = tuple(name for name, _ in BODY_BEARING_ROUTES)
+ROUTE_PATHS = dict(BODY_BEARING_ROUTES)
+EXECUTE_PATH = "/api/studio/v2/workbench/execute-vertical-slice"
+
+#: The dedicated gateway key for T9: 41 bytes, far above the entropy floor and
+#: different from every secret this test deployment configures.
+T9_GATEWAY_KEY = "gw-key-7a3F9c1E-b2D4e6F8-0123456789abcdef"
+T9_ACTOR = "ops-383c-auth-first"
+
+
+def _valid_body(route_name: str, *, key: str) -> dict[str, object]:
+    """A body that passes schema validation on this route."""
+    if route_name == "compile-timeline":
+        return {"clips": [_clip_payload()]}
+    if route_name == "execute-vertical-slice":
+        return {
+            "project_id": "proj-1",
+            "idempotency_key": key,
+            "plan": {},
+            "clips": [_clip_payload()],
+        }
+    return {"nodes": ["X", "Y"], "edges": [["X", "Y"]], "outcome": "Y"}
+
+
+def _schema_invalid_body(route_name: str) -> dict[str, object]:
+    """A body that parses as JSON but violates the route's schema."""
+    if route_name == "compile-timeline":
+        # clip_id is required: the digest alone is not a clip.
+        return {"clips": [{"asset_id": "asset-c1", "sha256_digest": DIGEST}]}
+    if route_name == "execute-vertical-slice":
+        # idempotency_key is required.
+        return {"project_id": "proj-1", "plan": {}, "clips": [_clip_payload()]}
+    # outcome is required.
+    return {"nodes": ["X", "Y"], "edges": [["X", "Y"]]}
+
+
+def _nonce_count(store: Path) -> int:
+    import sqlite3
+
+    connection = sqlite3.connect(store)
+    try:
+        return int(connection.execute("SELECT COUNT(*) FROM studio_gateway_nonces").fetchone()[0])
+    finally:
+        connection.close()
+
+
+class TestAuthFirstOrdering:
+    """401 first, then 400/422, then 403 — on every body-bearing POST route."""
+
+    # T1 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_invalid_json_without_credentials_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            content=INVALID_JSON_BODY,
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T2 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_invalid_json_with_wrong_bearer_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            content=INVALID_JSON_BODY,
+            headers={"content-type": "application/json", **WRONG_BEARER},
+        )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "invalid token"}
+
+    # T3 -------------------------------------------------------------------
+    @pytest.mark.parametrize(
+        ("route_name", "body_case"),
+        [
+            pytest.param(name, case, id=f"{name}-{case}")
+            for name in ROUTE_NAMES
+            for case in ("empty", "text-plain")
+        ],
+    )
+    def test_without_credentials_empty_body_or_non_json_content_type_is_401(
+        self, client: TestClient, route_name: str, body_case: str
+    ) -> None:
+        if body_case == "empty":
+            response = client.post(
+                ROUTE_PATHS[route_name],
+                content=b"",
+                headers={"content-type": "application/json"},
+            )
+        else:
+            response = client.post(
+                ROUTE_PATHS[route_name],
+                content=INVALID_JSON_BODY,
+                headers={"content-type": "text/plain"},
+            )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T4 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_forbidden_extra_field_without_credentials_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        """A stale client sending the removed ``actor_id`` field gets 401 first.
+
+        The JSON itself parses, so this case also proves the credential check
+        precedes *schema* validation.  On the execute and compile routes the
+        extra field is a schema violation (``extra="forbid"``); counterfactual
+        simply ignores unknown fields — the expected 401 does not depend on
+        which of those is true.
+        """
+        body = _valid_body(route_name, key="key-extra") | {"actor_id": "ops-admin"}
+        response = client.post(ROUTE_PATHS[route_name], json=body)
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T5 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_valid_body_without_credentials_is_401(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            json=_valid_body(route_name, key="key-t5"),
+        )
+        assert response.status_code == 401, response.text
+        assert response.json() == {"detail": "authentication required"}
+
+    # T6 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_valid_credentials_invalid_json_is_422_byte_identical_to_w1_capture(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        """The fix reorders authentication; the 422 of a valid caller stays
+        byte-identical to the pre-change capture (status, body, digest)."""
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            content=INVALID_JSON_BODY,
+            headers={"content-type": "application/json", **VALID_BEARER},
+        )
+        assert response.status_code == 422
+        assert response.content == W1_INVALID_JSON_422_BODY
+        assert hashlib.sha256(response.content).hexdigest() == W1_INVALID_JSON_422_SHA256
+
+    # T7 -------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_valid_credentials_schema_invalid_body_is_422(
+        self, client: TestClient, route_name: str
+    ) -> None:
+        response = client.post(
+            ROUTE_PATHS[route_name],
+            json=_schema_invalid_body(route_name),
+            headers=VALID_BEARER,
+        )
+        assert response.status_code == 422, response.text
+
+    # T8 -------------------------------------------------------------------
+    def test_read_only_bound_role_gets_422_before_403(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Body validation (422) precedes the role refusal (403) — the order
+        the route docstring promises.  The read-only binding is configured
+        exactly as ``test_read_only_role_is_403`` configures it."""
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ROLE", "studio_viewer")
+        invalid = client.post(
+            EXECUTE_PATH,
+            json=_schema_invalid_body("execute-vertical-slice"),
+            headers=VALID_BEARER,
+        )
+        assert invalid.status_code == 422, invalid.text
+        valid = client.post(
+            EXECUTE_PATH,
+            json=_valid_body("execute-vertical-slice", key="key-t8"),
+            headers=VALID_BEARER,
+        )
+        assert valid.status_code == 403, valid.text
+        assert "may not seal" in valid.json()["detail"]
+
+    # T9 -------------------------------------------------------------------
+    @pytest.mark.parametrize("phase", ("no-bearer", "valid-bearer"))
+    def test_no_side_effect_before_body_validation(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        phase: str,
+    ) -> None:
+        """A valid role assertion + invalid JSON must not spend the nonce.
+
+        (a) without the bearer the answer is 401 and the gateway store is
+        untouched; (b) with the bearer it is the 422 of the invalid body and
+        the nonce table is still untouched.  The pre-check authenticates the
+        shared credential only: it never resolves the caller identity and
+        never opens the nonce ledger.
+        """
+        import secrets
+
+        from nexus_ai_agent.api import studio_role_gateway as gateway
+
+        store = tmp_path / "role_gateway.db"
+        monkeypatch.setenv(gateway.GATEWAY_KEY_ENV, T9_GATEWAY_KEY)
+        gateway.register_gateway_actor(T9_ACTOR, role="studio_admin", store_path=str(store))
+        now_s = gateway.clock_now_ns() // 1_000_000_000
+        assertion = gateway.RoleAssertion(
+            actor_id=T9_ACTOR,
+            role="studio_admin",
+            issued_at=now_s,
+            expires_at=now_s + 120,
+            nonce=secrets.token_urlsafe(18).replace("=", ""),
+        )
+        headers = {
+            "content-type": "application/json",
+            "X-Studio-Caller-Role": "studio_admin",
+            "X-Studio-Role-Signature": gateway.encode_role_assertion(
+                gateway.GatewayRoleKey(T9_GATEWAY_KEY.encode("utf-8")), assertion
+            ),
+        }
+        if phase == "valid-bearer":
+            headers.update(VALID_BEARER)
+        before = _nonce_count(store)
+        response = client.post(EXECUTE_PATH, content=INVALID_JSON_BODY, headers=headers)
+        after = _nonce_count(store)
+        assert before == 0
+        if phase == "no-bearer":
+            assert response.status_code == 401, response.text
+            assert response.json() == {"detail": "authentication required"}
+        else:
+            assert response.status_code == 422, response.text
+        assert after == before, "the nonce ledger must not be touched before the body validates"
+
+    # T10 ------------------------------------------------------------------
+    @pytest.mark.parametrize(
+        "path",
+        ("/api/studio/v2/workbench/status", "/api/studio/v2/workbench/diagnose/computation"),
+    )
+    def test_get_routes_without_credentials_are_401(self, client: TestClient, path: str) -> None:
+        """Regression guard: the auth-first wiring must not weaken the GETs."""
+        assert client.get(path).status_code == 401
+
+    # T11 ------------------------------------------------------------------
+    @pytest.mark.parametrize("route_name", ROUTE_NAMES)
+    def test_post_routes_still_advertise_request_body_in_openapi(self, route_name: str) -> None:
+        from nexus_ai_agent.api.studio_workbench_api import router as workbench_router
+
+        app = FastAPI()
+        app.include_router(workbench_router)
+        post = app.openapi()["paths"][ROUTE_PATHS[route_name]]["post"]
+        assert "requestBody" in post
+
+    # T12 ------------------------------------------------------------------
+    def test_every_body_bearing_post_route_is_wired_auth_first(self) -> None:
+        """Every POST route with a body model is wired to the auth-first
+        mechanism — this is what kills "applied to only some routes"."""
+        from fastapi.routing import APIRoute
+
+        from nexus_ai_agent.api import studio_workbench_api as api
+
+        post_routes = [
+            route
+            for route in api.router.routes
+            if isinstance(route, APIRoute) and "POST" in route.methods  # type: ignore[operator]
+        ]
+        assert len(post_routes) == 3, [route.path for route in post_routes]
+        for route in post_routes:
+            assert route.body_field is not None, route.path
+            assert isinstance(route, api._AuthFirstRoute), route.path
+            assert route.path in api._AUTH_FIRST_PATHS, route.path

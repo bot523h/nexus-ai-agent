@@ -155,6 +155,7 @@ jobs:
             tests/unit/creative/studio_workbench \
             tests/unit/memory \
             tests/unit/test_studio_workbench_api.py \
+            tests/unit/test_studio_role_gateway.py \
             tests/integration/test_studio_workbench_vertical_slice_e2e.py \
             --cov=nexus_ai_agent.creative.studio_workbench.timeline_calculus \
             --cov=nexus_ai_agent.creative.studio_workbench.media_viewer_geometry \
@@ -165,6 +166,7 @@ jobs:
             --cov=nexus_ai_agent.creative.studio_workbench \
             --cov=nexus_ai_agent.memory \
             --cov=nexus_ai_agent.api.studio_workbench_api \
+            --cov=nexus_ai_agent.api.studio_role_gateway \
             --cov-config=constraints/coverage-stage5.rc \
             --cov-branch --cov-report=term-missing --cov-fail-under=99
       # Raw job logs and artifacts live on a blob store that is not reachable
@@ -639,9 +641,11 @@ jobs:
           NEXUS_RUN_MUTATION_CAMPAIGN: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: pytest -q tests/unit/creative/studio/test_wave6b_studio_mutation_campaign.py
-      - name: Stage 5 Workbench + Memory Mutation Campaign (75/75 must be killed)
+      - name: Stage 5 Workbench + Memory Mutation Campaign (101/101 must be killed)
         # Waves 1-5 ship 75 mutants (40 across creative/studio_workbench, 35
-        # across the Stage 5 memory suite).  The harness pins PYTHONPATH to the
+        # across the Stage 5 memory suite) and the Studio role-elevation
+        # gateway adds 26 (A01-A26, api/studio_role_gateway.py plus the
+        # resolver).  The harness pins PYTHONPATH to the
         # worktree it mutates and restores every file byte-for-byte, so the
         # cleanliness step below is the proof that nothing leaked.
         working-directory: ${{ runner.temp }}/mutation-worktree
