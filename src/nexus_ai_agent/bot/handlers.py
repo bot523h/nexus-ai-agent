@@ -50,6 +50,11 @@ from nexus_ai_agent.bot.feature_handlers import (
 
 # ── v3.1.0 imports ──
 from nexus_ai_agent.bot.knowledge_handlers import learn_cmd, search_cmd, wiki_cmd
+from nexus_ai_agent.bot.media_result import (
+    DeliveryKind,
+    route_image_result,
+    route_tts_result,
+)
 from nexus_ai_agent.bot.memory_handlers import (
     build_memory_handlers,
     ensure_consent_prompted,
@@ -572,17 +577,17 @@ def build_handlers(
                 style = parts[0].split(":")[1].lower()
                 prompt = parts[1]
         result = await image_engine.generate(prompt, style=style, user_id=user_id)
-        if result.get("error"):
-            await _reply(update, f"❌ {result['error']}")
-        elif result.get("file_path"):
+        decision = route_image_result(result)
+        if decision.kind is DeliveryKind.SEND_PHOTO:
             msg = _message(update)
             if msg is not None:
-                await msg.reply_photo(
-                    photo=open(result["file_path"], "rb"),
-                    caption=f"🎨 {prompt[:100]}",
-                )
+                # The handle is closed before the handler returns: an open file
+                # per /image is a descriptor leak, and ``with`` also covers the
+                # case where ``reply_photo`` itself raises.
+                with open(decision.require_path(), "rb") as photo:
+                    await msg.reply_photo(photo=photo, caption=f"🎨 {prompt[:100]}")
         else:
-            await _reply(update, "❌ Image generation failed.")
+            await _reply(update, decision.require_message())
 
     async def imagine_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         message = _message(update)
@@ -633,14 +638,14 @@ def build_handlers(
             await _reply(update, "❌ Provide text after language code.")
             return
         result = await speech_engine.text_to_speech(tts_text, lang=lang)
-        if result.get("error"):
-            await _reply(update, f"❌ {result['error']}")
-        elif result.get("file_path"):
+        decision = route_tts_result(result)
+        if decision.kind is DeliveryKind.SEND_VOICE:
             msg = _message(update)
             if msg is not None:
-                await msg.reply_voice(voice=open(result["file_path"], "rb"))
+                with open(decision.require_path(), "rb") as voice:
+                    await msg.reply_voice(voice=voice)
         else:
-            await _reply(update, "❌ TTS failed.")
+            await _reply(update, decision.require_message())
 
     # ── v2.0.0: /stt — Speech to Text ──
     async def stt_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
