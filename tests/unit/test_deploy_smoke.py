@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,11 +20,13 @@ _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-from deploy_smoke import (  # noqa: E402
+from deploy_smoke import (  # type: ignore[import-not-found]  # noqa: E402
     CheckResult,
+    _read_json_response,
     check_contract,
     check_healthz,
     check_manifest,
+    check_readyz,
     check_webhook_gate,
     main,
     run_smoke,
@@ -110,8 +113,7 @@ def test_manifest_rejects_missing_service(tmp_path: Path) -> None:
 
 
 def test_manifest_rejects_missing_postgres_persistence(tmp_path: Path) -> None:
-    # P0: a production manifest without the DB contract must FAIL, so a deploy
-    # that would silently fall back to SQLite is caught before it ships.
+    # Production manifests require both the DB URL and the fail-closed switch.
     text = "\n".join(
         line
         for line in VALID_MANIFEST.splitlines()
@@ -121,6 +123,14 @@ def test_manifest_rejects_missing_postgres_persistence(tmp_path: Path) -> None:
     detail = next(r.detail for r in results if r.status == "FAIL")
     assert "NEXUS_DATABASE_URL" in detail
     assert "NEXUS_REQUIRE_POSTGRES" in detail
+
+
+def test_manifest_rejects_disabled_postgres_requirement(tmp_path: Path) -> None:
+    text = VALID_MANIFEST.replace('value: "true"', 'value: "false"')
+    results = check_manifest(_write_manifest(tmp_path, text))
+    assert any(
+        result.status == "FAIL" and "NEXUS_REQUIRE_POSTGRES" in result.detail for result in results
+    )
 
 
 def test_real_repo_manifest_declares_postgres_persistence() -> None:
@@ -169,24 +179,23 @@ class _StubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_text(self, status: int, payload: str) -> None:
+        body = payload.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
         if self.path == "/healthz" and _StubHandler.mode == "healthy":
             self._send(200, {"status": "ok"})
         elif self.path == "/healthz":
             self._send(200, {"status": "broken"})
         elif self.path == "/readyz" and _StubHandler.mode == "healthy":
-            self._send(
-                200,
-                {
-                    "status": "ready",
-                    "version": "3.13.0",
-                    "deploy_git_sha": None,
-                    "db": {"ok": True, "backend": "sqlite", "detail": None},
-                    "startup": {"ok": True, "state": "ready", "detail": None},
-                },
-            )
+            self._send_text(200, "ok")
         elif self.path == "/readyz":
-            self._send(503, {"status": "not_ready", "db": {"ok": False, "detail": "db down"}})
+            self._send_text(503, "DATABASE_UNAVAILABLE")
         else:
             self._send(404, {})
 
@@ -200,7 +209,7 @@ class _StubHandler(BaseHTTPRequestHandler):
 
 
 @pytest.fixture()
-def stub_url() -> str:
+def stub_url() -> Generator[str, None, None]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
     _StubHandler.mode = "healthy"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -223,6 +232,14 @@ def test_healthz_probe_fails_on_wrong_payload(stub_url: str) -> None:
 def test_healthz_probe_fails_when_unreachable() -> None:
     result = check_healthz("http://127.0.0.1:1", timeout=1)
     assert result.status == "FAIL" and "unreachable" in result.detail
+
+
+def test_readyz_probe_passes(stub_url: str) -> None:
+    assert check_readyz(stub_url, timeout=5).status == "PASS"
+
+
+def test_json_reader_handles_plain_text_readiness(stub_url: str) -> None:
+    assert _read_json_response(f"{stub_url}/readyz", timeout=5) == (200, None)
 
 
 def test_webhook_gate_probe_passes(stub_url: str) -> None:
@@ -249,7 +266,7 @@ def test_run_smoke_offline_only_without_url() -> None:
 def test_run_smoke_includes_live_probes(stub_url: str) -> None:
     results = run_smoke(repo_root=REPO_ROOT, base_url=stub_url, timeout=5)
     names = {r.name for r in results}
-    assert {"manifest", "contract", "healthz", "webhook-gate"} <= names
+    assert {"manifest", "contract", "healthz", "readyz", "webhook-gate"} <= names
     assert "FAIL" not in _statuses(results)
 
 
@@ -267,3 +284,69 @@ def test_main_offline_green_on_real_repo(capsys: pytest.CaptureFixture[str]) -> 
 
 def test_main_rejects_bad_timeout() -> None:
     assert main(["--timeout", "0"]) == 2
+
+
+# ── coverage-driven edge cases (manifest/contract/entrypoint failure paths) ──
+
+
+def test_manifest_skips_validation_without_pyyaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    import deploy_smoke
+
+    monkeypatch.setattr(deploy_smoke, "yaml", None)
+    results = deploy_smoke.check_manifest(REPO_ROOT / "koyeb.yaml")
+    assert [r.status for r in results] == ["SKIP"]
+    assert "PyYAML" in results[0].detail
+
+
+def test_manifest_reports_unparseable_yaml(tmp_path: Path) -> None:
+    results = check_manifest(_write_manifest(tmp_path, "{unclosed: ["))
+    assert results[0].status == "FAIL"
+    assert "unparseable YAML" in results[0].detail
+
+
+def test_manifest_advisory_when_recommended_env_missing(tmp_path: Path) -> None:
+    text = "\n".join(line for line in VALID_MANIFEST.splitlines() if "GEMINI_API_KEY" not in line)
+    results = check_manifest(_write_manifest(tmp_path, text))
+    advisory = [r for r in results if r.status == "PASS" and "optional env vars" in r.detail]
+    assert advisory, results
+    assert "GEMINI_API_KEY" in advisory[0].detail
+
+
+def _fake_repo(tmp_path: Path, *, app_source: str, locales: int = 15) -> Path:
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    api = tmp_path / "src" / "nexus_ai_agent" / "api"
+    api.mkdir(parents=True)
+    (api / "app.py").write_text(app_source, encoding="utf-8")
+    loc = tmp_path / "src" / "nexus_ai_agent" / "i18n" / "locales"
+    loc.mkdir(parents=True)
+    for index in range(locales):
+        (loc / f"l{index:02d}.json").write_text('{"k": "v"}', encoding="utf-8")
+    return tmp_path
+
+
+def test_contract_flags_missing_route(tmp_path: Path) -> None:
+    repo = _fake_repo(tmp_path, app_source='routes = ["/healthz"]  # readyz/webhook absent\n')
+    results = check_contract(repo)
+    fails = [r.detail for r in results if r.status == "FAIL"]
+    assert any("webhook/telegram missing" in detail for detail in fails)
+    assert any("readyz missing" in detail for detail in fails)
+
+
+def test_contract_flags_empty_locale_file(tmp_path: Path) -> None:
+    repo = _fake_repo(
+        tmp_path,
+        app_source='x = "/healthz /webhook/telegram /readyz"\n',
+    )
+    loc = tmp_path / "src" / "nexus_ai_agent" / "i18n" / "locales"
+    (loc / "l03.json").write_text("{}", encoding="utf-8")
+    results = check_contract(repo)
+    assert any("l03 (empty)" in r.detail for r in results if r.status == "FAIL")
+
+
+def test_module_entrypoint_invokes_main(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runpy
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["deploy_smoke.py"])
+    with pytest.raises(SystemExit):
+        runpy.run_path(str(REPO_ROOT / "scripts" / "deploy_smoke.py"), run_name="__main__")

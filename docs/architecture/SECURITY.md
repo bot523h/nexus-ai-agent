@@ -105,6 +105,32 @@ credentials ([ADR 0006](adr/0006-capability-pack-trust-root.md)):
   `tests/architecture/test_pack_trust_boundary.py` fails if one appears,
   and `scripts/pack_trust_mutations.py` proves the guards kill 12 attacks.
 
+## 4c. Real-media slice actor identity (before/after)
+
+The Wave 9 real-media slice is authenticated by the **shared** Studio dashboard
+credential, so the `actor_id` is a client *claim*; the response states
+`identity_assurance = SHARED_CREDENTIAL_ASSERTED_ACTOR` (response body only, never
+inside the signed passport).
+
+- **Before:** the HTTP surface treated `X-Studio-Caller-Role` as the authority (it had
+  to be in an allow-list and equal the body `actor_role`), while the orchestrator read
+  `media_slice_actors` only to require `status = ACTIVE` and a DB role in
+  `ALLOWED_ROLES`. The passport recorded the *body* role, so a caller holding only the
+  shared token could seal a passport naming any allowed role, and a forged header+body
+  pair was accepted.
+- **After:** the durable `media_slice_actors` row is the single authority. The body role
+  and the header are claims compared with the DB role inside the claim's
+  `BEGIN IMMEDIATE`; a disagreement is `403` with the fixed code
+  `ACTOR_ROLE_MISMATCH` (the DB role is never echoed). The passport and the revision
+  decision use the DB role. The seal re-reads the row inside its own short transaction
+  (status `ACTIVE`, role equal to the role captured at the start of the run) and rolls
+  the claim back on failure. A replay is re-authorized, and a different actor reusing
+  the key is a `409` conflict.
+
+Enforcing tests: `tests/unit/creative/real_media_vertical_slice/test_actor_role_authority.py`,
+`tests/unit/api/test_studio_real_media_slice_actor_authority.py`, and mutants `M71`–`M77`
+in `scripts/run_wave9_real_media_slice_mutations.py`.
+
 ## 5. Secrets and configuration
 
 - No secret has a default value. Missing credentials disable the feature (for example: no `GEMINI_API_KEY` ⇒ the paid image path stays closed) rather than degrading silently.

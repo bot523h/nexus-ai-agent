@@ -337,6 +337,11 @@ def build_application(
     feature_engines = engines["feature_engines"]
 
     async def _post_init(application: Any) -> None:
+        # Publish the queue reference for the webhook cleanup boundary: when
+        # webhook mode serves PTB manually (initialize/start + uvicorn),
+        # PTB's ``post_shutdown`` never fires, so ``_shutdown_webhook_job_queue``
+        # is the only place that stops workers and releases the process lock.
+        application.bot_data["job_queue"] = job_queue
         application.bot_data["startup_status"] = {"state": "starting", "degraded": False}
         asset_service = application.bot_data.get("asset_library_service")
         asset_root = application.bot_data.get("asset_library_root")
@@ -482,6 +487,12 @@ def build_application(
         from nexus_ai_agent.api.app import app as api_app
 
         api_app.state.runtime_application = application
+        # Wave 7: the polling bot process serves the same FastAPI app; make
+        # sure the production-DR surface is mounted even if the app module
+        # was imported by an older entry point (idempotent, no duplicates).
+        from nexus_ai_agent.api.studio_production_dr_api import install_production_dr_routes
+
+        install_production_dr_routes(api_app)
     except Exception:  # noqa: BLE001 - API is optional for CLI-only callers
         logger.debug("api_runtime_state_unavailable", exc_info=True)
     application.bot_data["graph"] = graph

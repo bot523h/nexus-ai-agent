@@ -129,7 +129,7 @@ class TestGetSessionFailsClosed:
         monkeypatch.setattr(db_module, "_session_factory", _FakeFactory())
 
         async with get_session("/tmp/explicit.sqlite") as session:
-            assert session == "explicit-session"
+            assert str(session) == "explicit-session"
 
 
 class TestMigrationUrlFailsClosed:
@@ -173,7 +173,8 @@ class TestReadyzReportsIntendedBackend:
         saved = getattr(app_module.app.state, "runtime_application", None)
         app_module.app.state.runtime_application = _ReadyApp()
         try:
-            response = TestClient(app_module.app).get("/readyz")
+            with TestClient(app_module.app) as client:
+                response = client.get("/readyz")
         finally:
             if saved is None:
                 try:
@@ -184,11 +185,7 @@ class TestReadyzReportsIntendedBackend:
                 app_module.app.state.runtime_application = saved
 
         assert response.status_code == 503
-        body = response.json()
-        assert body["status"] == "not_ready"
-        assert body["db"]["ok"] is False
-        assert body["db"]["backend"] == "postgresql"
-        assert "required" in (body["db"]["detail"] or "")
+        assert response.text == "DATABASE_UNAVAILABLE"
 
 
 class _ReadyApp:

@@ -59,10 +59,14 @@ __all__ = [
     "EditorialTrimError",
     "JLSplitEditResult",
     "JLSplitKind",
+    "MissingCorrelationError",
     "ThreeFourPointEditSolution",
     "TrimEdge",
     "TrimOperationResult",
     "apply_jl_split_edit",
+    "compute_correlated_mixed_energy",
+    "compute_crossfade_mixed_power",
+    "estimate_pearson_correlation",
     "ripple_trim",
     "roll_trim",
     "slide_trim",
@@ -73,6 +77,10 @@ __all__ = [
 
 class EditorialTrimError(ValueError):
     """Raised when an editorial trim violates handle bounds, topology, or conservation laws."""
+
+
+class MissingCorrelationError(EditorialTrimError, TypeError):
+    """Raised when J/L crossfade correlation ``rho`` is omitted (Deliverable D12)."""
 
 
 class TrimEdge(str, Enum):
@@ -706,6 +714,120 @@ def solve_three_point_and_four_point_edit(
     )
 
 
+def _strict_finite_float(value: Any, *, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be numeric, got {type(value).__name__}")
+    try:
+        out = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} overflows IEEE-754 float") from exc
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite")
+    return out
+
+
+def compute_correlated_mixed_energy(
+    gain_left: float,
+    gain_right: float,
+    power_left: float,
+    power_right: float,
+    rho: float,
+) -> float:
+    """Compute correlated mixed power ``g_L^2 P_L + g_R^2 P_R + 2 g_L g_R rho sqrt(P_L P_R)`` (D12).
+
+    ``rho`` is strictly required (no default ``0.0``).
+    For ``(g_L=1, g_R=1, P_L=4, P_R=9)``:
+    - ``rho = +1.0`` -> ``4 + 9 + 12 = 25.0``
+    - ``rho = -1.0`` -> ``4 + 9 - 12 = 1.0``
+    - ``rho = 0.0``  -> ``4 + 9 + 0  = 13.0``
+    """
+    g_l = _strict_finite_float(gain_left, name="gain_left")
+    g_r = _strict_finite_float(gain_right, name="gain_right")
+    p_l = _strict_finite_float(power_left, name="power_left")
+    p_r = _strict_finite_float(power_right, name="power_right")
+    corr = _strict_finite_float(rho, name="rho")
+    if p_l < 0.0 or p_r < 0.0:
+        raise ValueError("power_left and power_right must be >= 0.0")
+    if not (-1.0 <= corr <= 1.0):
+        raise ValueError("rho must lie in [-1.0, 1.0]")
+    cross_term = 2.0 * g_l * g_r * corr * math.sqrt(p_l * p_r)
+    return max(0.0, kahan_neumaier_sum((g_l * g_l * p_l, g_r * g_r * p_r, cross_term)))
+
+
+def compute_crossfade_mixed_power(
+    theta: float,
+    left_power: float,
+    right_power: float,
+    correlation_coefficient: float | None = None,
+    *,
+    rho: float | None = None,
+) -> float:
+    """Compute instantaneous crossfade mixed power with explicit correlation ``rho in [-1, 1]``.
+
+    Supports both:
+    - 4-arg angle form: ``compute_crossfade_mixed_power(theta, left_power, right_power, rho)``
+    - explicit gain form: ``compute_crossfade_mixed_power(g_L, g_R, P_L, P_R, rho=...)``
+    Omitting ``correlation_coefficient``/``rho`` raises ``TypeError`` (no silent ``0.0`` default).
+    """
+    if rho is not None:
+        if correlation_coefficient is None:
+            raise TypeError(
+                "compute_crossfade_mixed_power(g_L, g_R, P_L, P_R, *, rho=...) "
+                "requires 4 positional arguments"
+            )
+        return compute_correlated_mixed_energy(
+            theta,
+            left_power,
+            right_power,
+            correlation_coefficient,
+            rho,
+        )
+    if correlation_coefficient is None:
+        raise MissingCorrelationError(
+            "compute_crossfade_mixed_power() missing required argument: "
+            "'correlation_coefficient' (or 'rho')"
+        )
+    th = _strict_finite_float(theta, name="theta")
+    pl = _strict_finite_float(left_power, name="left_power")
+    pr = _strict_finite_float(right_power, name="right_power")
+    corr = _strict_finite_float(correlation_coefficient, name="correlation_coefficient")
+    if pl < 0.0 or pr < 0.0:
+        raise ValueError("left_power and right_power must be >= 0.0")
+    if not (-1.0 <= corr <= 1.0):
+        raise ValueError("correlation_coefficient must lie in [-1.0, 1.0]")
+    g_l = math.cos(th)
+    g_r = math.sin(th)
+    cross_term = 2.0 * g_l * g_r * corr * math.sqrt(pl * pr)
+    return max(0.0, kahan_neumaier_sum((g_l * g_l * pl, g_r * g_r * pr, cross_term)))
+
+
+def estimate_pearson_correlation(
+    left_samples: Sequence[float],
+    right_samples: Sequence[float],
+) -> float:
+    """Compute Kahan-Neumaier empirical Pearson correlation ``rho_hat in [-1.0, 1.0]``."""
+    if len(left_samples) < 2 or len(left_samples) != len(right_samples):
+        raise EditorialTrimError("left_samples and right_samples must have equal length >= 2")
+    xs = [
+        _strict_finite_float(v, name=f"left_samples[{idx}]") for idx, v in enumerate(left_samples)
+    ]
+    ys = [
+        _strict_finite_float(v, name=f"right_samples[{idx}]") for idx, v in enumerate(right_samples)
+    ]
+    n = float(len(xs))
+    mean_x = kahan_neumaier_sum(xs) / n
+    mean_y = kahan_neumaier_sum(ys) / n
+    dx = [x - mean_x for x in xs]
+    dy = [y - mean_y for y in ys]
+    var_x = kahan_neumaier_sum(d * d for d in dx)
+    var_y = kahan_neumaier_sum(d * d for d in dy)
+    if var_x <= 0.0 or var_y <= 0.0:
+        return 0.0
+    cov_xy = kahan_neumaier_sum(a * b for a, b in zip(dx, dy, strict=True))
+    rho_hat = cov_xy / math.sqrt(var_x * var_y)
+    return min(1.0, max(-1.0, rho_hat))
+
+
 @dataclass(frozen=True)
 class JLSplitEditResult:
     """Immutable J/L split audio-video edit result with constant-power crossfade."""
@@ -722,6 +844,10 @@ class JLSplitEditResult:
     mixed_acoustic_energy: float
     energy_conserved: bool
     receipt_sha256: str
+    correlation_coefficient: float
+    mixed_signal_power: float
+    gain_power_normalized: bool = True
+    statistical_independence_assumed: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -734,6 +860,10 @@ class JLSplitEditResult:
             "left_envelope_gains": list(self.left_envelope_gains),
             "right_envelope_gains": list(self.right_envelope_gains),
             "constant_power_unity_max_error": self.constant_power_unity_max_error,
+            "gain_power_normalized": self.gain_power_normalized,
+            "statistical_independence_assumed": self.statistical_independence_assumed,
+            "correlation_coefficient": self.correlation_coefficient,
+            "mixed_signal_power": self.mixed_signal_power,
             "mixed_acoustic_energy": self.mixed_acoustic_energy,
             "energy_conserved": self.energy_conserved,
             "receipt_sha256": self.receipt_sha256,
@@ -747,6 +877,11 @@ def apply_jl_split_edit(
     crossfade_duration: RationalTime,
     left_rms_samples: Sequence[float],
     right_rms_samples: Sequence[float],
+    *,
+    correlation_coefficient: float | None = None,
+    rho: float | None = None,
+    left_samples: Sequence[float] | None = None,
+    right_samples: Sequence[float] | None = None,
 ) -> JLSplitEditResult:
     """Apply a J-Cut / L-Cut split edit with constant-power (cos, sin) crossfade."""
     if not isinstance(left_clip, EditorialClip) or not isinstance(right_clip, EditorialClip):
@@ -770,18 +905,39 @@ def apply_jl_split_edit(
     cleaned_left: list[float] = []
     cleaned_right: list[float] = []
     for idx, (lv, rv) in enumerate(zip(left_rms_samples, right_rms_samples, strict=True)):
-        if isinstance(lv, bool) or not isinstance(lv, (int, float)):
-            raise TypeError(f"left_rms_samples[{idx}] must be numeric")
-        if isinstance(rv, bool) or not isinstance(rv, (int, float)):
-            raise TypeError(f"right_rms_samples[{idx}] must be numeric")
-        lf = float(lv)
-        rf = float(rv)
-        if not math.isfinite(lf) or lf < 0.0:
+        lf = _strict_finite_float(lv, name=f"left_rms_samples[{idx}]")
+        rf = _strict_finite_float(rv, name=f"right_rms_samples[{idx}]")
+        if lf < 0.0:
             raise ValueError(f"left_rms_samples[{idx}] must be finite and >= 0.0")
-        if not math.isfinite(rf) or rf < 0.0:
+        if rf < 0.0:
             raise ValueError(f"right_rms_samples[{idx}] must be finite and >= 0.0")
         cleaned_left.append(lf)
         cleaned_right.append(rf)
+
+    if correlation_coefficient is not None and rho is not None:
+        raise EditorialTrimError("pass either correlation_coefficient or rho, not both")
+    explicit_rho = rho if rho is not None else correlation_coefficient
+
+    if (left_samples is None) != (right_samples is None):
+        raise EditorialTrimError("left_samples and right_samples must be provided together")
+    if left_samples is not None and right_samples is not None:
+        if explicit_rho is not None:
+            raise EditorialTrimError(
+                "specify either correlation_coefficient/rho or "
+                "(left_samples, right_samples), not both"
+            )
+        rho = estimate_pearson_correlation(left_samples, right_samples)
+        independence_assumed = False
+    elif explicit_rho is not None:
+        rho = _strict_finite_float(explicit_rho, name="correlation_coefficient")
+        if not (-1.0 <= rho <= 1.0):
+            raise ValueError("correlation_coefficient must lie in [-1.0, 1.0]")
+        independence_assumed = rho == 0.0
+    else:
+        raise MissingCorrelationError(
+            "correlation_coefficient (rho in [-1.0, 1.0]) or (left_samples, right_samples) "
+            "is required; silent rho=0.0 independence assumption is forbidden"
+        )
 
     if audio_cut_offset.seconds < 0:
         split_kind = JLSplitKind.J_CUT
@@ -826,7 +982,8 @@ def apply_jl_split_edit(
     right_gains: list[float] = []
     unity_errors: list[float] = []
     energy_terms: list[float] = []
-    weighted_reference_terms: list[float] = []
+    uncorrelated_power_terms: list[float] = []
+    max_interference_deviation = 0.0
 
     for idx in range(sample_count):
         theta = (0.5 * math.pi) * (float(idx) / float(sample_count - 1))
@@ -839,19 +996,23 @@ def apply_jl_split_edit(
 
         l_pow = cleaned_left[idx] * cleaned_left[idx]
         r_pow = cleaned_right[idx] * cleaned_right[idx]
-        energy_terms.append(g_left * g_left * l_pow)
-        energy_terms.append(g_right * g_right * r_pow)
-        # Convex combination bounded between min(L^2, R^2) and max(L^2, R^2)
-        weighted_reference_terms.append(
-            (1.0 - g_right * g_right) * l_pow + (g_right * g_right) * r_pow
-        )
+        uncorr_p = kahan_neumaier_sum((g_left * g_left * l_pow, g_right * g_right * r_pow))
+        cross_p = 2.0 * g_left * g_right * rho * math.sqrt(l_pow * r_pow)
+        inst_mix_p = max(0.0, kahan_neumaier_sum((uncorr_p, cross_p)))
+        energy_terms.append(inst_mix_p)
+        uncorrelated_power_terms.append(uncorr_p)
+        max_interference_deviation = max(max_interference_deviation, abs(inst_mix_p - uncorr_p))
 
     max_unity_err = max(unity_errors)
+    gain_power_normalized = max_unity_err <= 1.0e-12
     mixed_energy = kahan_neumaier_sum(energy_terms)
-    expected_convex_energy = kahan_neumaier_sum(weighted_reference_terms)
-    energy_conserved = max_unity_err <= 1.0e-12 and abs(
-        mixed_energy - expected_convex_energy
-    ) <= 1.0e-11 * max(1.0, expected_convex_energy)
+    mixed_signal_power = mixed_energy / float(sample_count)
+    uncorrelated_total = kahan_neumaier_sum(uncorrelated_power_terms)
+    energy_conserved = (
+        gain_power_normalized
+        and max_interference_deviation <= 1.0e-9
+        and abs(mixed_energy - uncorrelated_total) <= 1.0e-9
+    )
 
     updated_left = replace(left_clip, audio_lead_lag_offset=audio_cut_offset)
     neg_offset = RationalTime(0, audio_cut_offset.time_base) - audio_cut_offset
@@ -861,12 +1022,16 @@ def apply_jl_split_edit(
         {
             "audio_cut_time_s": _frac_str(audio_cut.seconds),
             "constant_power_unity_max_error": round(max_unity_err, 15),
+            "correlation_coefficient": round(rho, 12),
             "crossfade_span": cf_span.to_dict(),
             "energy_conserved": energy_conserved,
+            "gain_power_normalized": gain_power_normalized,
             "left_clip_id": left_clip.clip_id,
             "mixed_acoustic_energy": round(mixed_energy, 12),
+            "mixed_signal_power": round(mixed_signal_power, 12),
             "right_clip_id": right_clip.clip_id,
             "split_kind": split_kind.value,
+            "statistical_independence_assumed": independence_assumed,
             "video_cut_time_s": _frac_str(video_cut.seconds),
         }
     )
@@ -884,4 +1049,8 @@ def apply_jl_split_edit(
         mixed_acoustic_energy=mixed_energy,
         energy_conserved=energy_conserved,
         receipt_sha256=receipt,
+        gain_power_normalized=gain_power_normalized,
+        statistical_independence_assumed=independence_assumed,
+        correlation_coefficient=rho,
+        mixed_signal_power=mixed_signal_power,
     )

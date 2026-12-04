@@ -153,43 +153,47 @@ async def _serve_webhook(
     """Serve webhook mode on a running event loop (see :func:`run_webhook`)."""
     import uvicorn
 
-    initialization_attempted = False
     initialized = False
     started = False
+    bot_data = getattr(application, "bot_data", None)
+    if isinstance(bot_data, dict):
+        bot_data["startup_status"] = {"state": "starting", "degraded": False}
     try:
         # 1) Bring the application up.  No Updater is started, so nothing polls:
         #    Telegram POSTs updates to /webhook/telegram instead.
         # PTB may acquire bot/session resources before initialize() returns.
         # A failed attempt therefore still owns the legal shutdown boundary.
-        initialization_attempted = True
         await application.initialize()
         initialized = True
+        post_init = getattr(application, "post_init", None)
+        if not callable(post_init):
+            raise RuntimeError("webhook application has no post_init startup hook")
+        # Match PTB's polling lifecycle explicitly: initialize, then run the
+        # registered startup hook before the bot starts accepting work. This
+        # performs asset reconciliation, exclusive queue ownership/recovery,
+        # feature-engine binding, reminder restore, journal backfill, and
+        # optional self-vitals setup in one shared implementation.
+        await post_init(application)
         bot_data = getattr(application, "bot_data", {})
-        asset_service = bot_data.get("asset_library_service")
-        settings = get_settings()
-        asset_root = bot_data.get("asset_library_root")
-        asset_db = bot_data.get("asset_library_db_path")
-        if asset_root is None:
-            asset_root = settings.asset_library_root
-        if asset_db is None:
-            asset_db = settings.asset_library_db_path
-        if asset_service is not None or asset_root is not None or asset_db is not None:
-            from nexus_ai_agent.creative.assets.service import reconcile_configured_asset_library
-
-            bot_data["asset_library_startup_report"] = await reconcile_configured_asset_library(
-                service=asset_service, root=asset_root, db_path=asset_db
-            )
+        if not isinstance(bot_data, dict):
+            raise RuntimeError("webhook application bot_data is unavailable")
         job_queue = bot_data.get("job_queue")
         if job_queue is not None:
             # task-283: webhook mode must obey the same ownership contract as
-            # polling mode.  ``post_init`` normally already acquired the lock
-            # during ``initialize()`` above; re-asserting it here is an
-            # idempotent no-op for the owner and fails closed for a process that
-            # somehow reached this line without ownership.  Recovery must never
-            # run under uncertain ownership, so this precedes
-            # ``resume_pending`` — never the other way round.
-            await job_queue.acquire_ownership()
-            await job_queue.resume_pending()
+            # polling mode. When the shared startup hook ran (the production
+            # path), ``post_init`` already acquired the exclusive lock and
+            # completed recovery *before returning*; ``queue_ownership`` is
+            # the marker it leaves behind. Re-running recovery then would not
+            # be an idempotent no-op: a fast-failing freshly scheduled task
+            # could be re-listed and re-dispatched. So the re-assert only
+            # fires for applications whose ``post_init`` did not establish
+            # ownership (compositions built elsewhere) — it then acquires and
+            # recovers here, failing closed, before ``start`` admits work.
+            ownership = bot_data.get("queue_ownership")
+            established = isinstance(ownership, dict) and ownership.get("acquired") is True
+            if not established:
+                await job_queue.acquire_ownership()
+                await job_queue.resume_pending()
         await application.start()
         started = True
         # 2) Register the webhook.  Telegram will echo `webhook_secret` back
@@ -209,17 +213,28 @@ async def _serve_webhook(
         server = uvicorn.Server(config)
         await server.serve()
     except BaseException as primary:
+        if isinstance(bot_data, dict):
+            bot_data["startup_status"] = {
+                "state": "failed",
+                "phase": "webhook_startup",
+                "degraded": False,
+            }
         # Cleanup after a partial initialize is legal and required by PTB's
-        # lifecycle contract.  It is bounded and attempted once.  A cleanup
+        # lifecycle contract.  It is bounded and attempted once; reaching this
+        # handler already proves the attempt began (every statement in the try
+        # above runs after entry), so cleanup is unconditional. A cleanup
         # failure is attached to (and never replaces) the primary failure.
-        if initialization_attempted:
-            try:
-                await _cleanup_webhook_application(application, started=started, initialized=True)
-            except BaseException as cleanup_error:
-                log.exception("webhook_cleanup_failed_after_primary_error")
-                primary.add_note(
-                    f"webhook cleanup also failed: {type(cleanup_error).__name__}: {cleanup_error}"
-                )
+        try:
+            await _cleanup_webhook_application(application, started=started, initialized=True)
+        except BaseException as cleanup_error:
+            note = f"webhook cleanup also failed: {type(cleanup_error).__name__}: {cleanup_error}"
+            log.exception("webhook_cleanup_failed_after_primary_error")
+            # ``BaseException.add_note`` only exists on Python >= 3.11 while
+            # the package supports >= 3.10; the note would itself raise and
+            # mask the primary failure there. The log line above already
+            # carries the same diagnostic content on every supported version.
+            if hasattr(primary, "add_note"):  # pragma: no branch - add_note exists only on >= 3.11
+                primary.add_note(note)
         raise
     else:
         # Normal serving and webhook-registration failures use the same
