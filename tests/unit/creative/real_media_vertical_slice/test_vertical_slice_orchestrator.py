@@ -711,3 +711,131 @@ def test_the_cas_write_fsyncs_the_file_then_the_directory(
     pattern = ("fsync-file", "replace", "fsync-dir")
     windows = [tuple(events[i : i + 3]) for i in range(len(events) - 2)]
     assert pattern in windows, events
+
+
+# --------------------------------------------------------------------------- #
+# Coverage: the uncovered error branches of the orchestrator.
+# --------------------------------------------------------------------------- #
+def test_legacy_keyring_disagreement_refuses_to_choose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A keyring file that disagrees with the legacy row is a hard error."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        MediaSliceConfigurationError,
+    )
+
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    db_path = tmp_path / "disagree.db"
+    # Pre-create the database with the legacy keyring table and a key row.
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE media_slice_keyring (id INTEGER PRIMARY KEY, key_hex TEXT)")
+        conn.execute(
+            "INSERT INTO media_slice_keyring (id, key_hex) VALUES (1, ?)",
+            ("ab" * 32,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    # Write a *different* key into the keyring file before the migration runs.
+    keyfile = db_path.with_name(db_path.name + ".keyring")
+    keyfile.write_text("cd" * 32, encoding="utf-8")
+    with pytest.raises(MediaSliceConfigurationError, match="disagree"):
+        RealMediaVerticalSliceOrchestrator(db_path=db_path, cas_dir=tmp_path / "cas")
+
+
+def test_claim_epoch_stale_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A CAS UPDATE that matches no row means the claim was reclaimed."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ClaimEpochStaleError,
+    )
+
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    orchestrator = RealMediaVerticalSliceOrchestrator(
+        db_path=tmp_path / "cas.db", cas_dir=tmp_path / "cas"
+    )
+    try:
+        req = _request(tmp_path / "src.mp4", key="k1")
+        # No claim exists for this idempotency key, so the CAS UPDATE matches
+        # zero rows and the stale-epoch guard fires.
+        with pytest.raises(ClaimEpochStaleError):
+            orchestrator._record_claim_cas(req, tmp_path / "cas.bin", "sha", 1)
+    finally:
+        orchestrator.close()
+
+
+def test_seal_phase_three_rejects_unknown_actor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The seal re-verifies the actor inside the transaction; unknown = 403."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorNotAuthorizedError,
+    )
+
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    orchestrator = RealMediaVerticalSliceOrchestrator(
+        db_path=tmp_path / "seal.db", cas_dir=tmp_path / "cas"
+    )
+    try:
+        with pytest.raises(ActorNotAuthorizedError, match="unknown actor"):
+            orchestrator._seal_phase_three(
+                _request(tmp_path / "src.mp4"),
+                _actor("ghost"),
+                "sha",
+                object(),  # type: ignore[arg-type]
+                None,  # type: ignore[arg-type]
+                object(),  # type: ignore[arg-type]
+                None,
+                "studio_admin",
+                1,
+            )
+    finally:
+        orchestrator.close()
+
+
+def test_seal_phase_three_rejects_actor_with_no_render_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An actor whose DB role is not a render role is refused at the seal."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorNotAuthorizedError,
+    )
+
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    orchestrator = RealMediaVerticalSliceOrchestrator(
+        db_path=tmp_path / "role.db", cas_dir=tmp_path / "cas"
+    )
+    try:
+        # Register an actor with a role that is not in ALLOWED_ROLES.
+        connection = orchestrator._connection()
+        try:
+            connection.execute(
+                "INSERT INTO media_slice_actors (actor_id, role, status) VALUES (?, ?, 'ACTIVE')",
+                ("bad-role-actor", "viewer"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        # The SliceActor is constructed without a role so __post_init__ does not
+        # reject it; the DB role "viewer" is not in ALLOWED_ROLES.
+        with pytest.raises(ActorNotAuthorizedError, match="no render role"):
+            orchestrator._seal_phase_three(
+                _request(tmp_path / "src.mp4"),
+                SliceActor(actor_id="bad-role-actor"),
+                "sha",
+                object(),  # type: ignore[arg-type]
+                None,  # type: ignore[arg-type]
+                object(),  # type: ignore[arg-type]
+                None,
+                "viewer",
+                1,
+            )
+    finally:
+        orchestrator.close()

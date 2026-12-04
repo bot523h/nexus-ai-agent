@@ -3307,3 +3307,44 @@ re-reported against the guard they actually target (the AST leak guard) after th
   evidence. The git blobs are unchanged on `origin/main`
   (`cd400feb0e2039cb9a1483f5d0a5bc7420490f19`, `7f6e016bc9ff649cb13ed8781173ced8672f7d07`) and remain
   retrievable from history, so the deletion is a worktree purge, not a loss of auditable evidence.
+
+- **r21 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part C, owner-directed):** the **D8
+  determinism test** is committed under `tests/verification/l4_canary_and_replay/test_d8_bridge_determinism.py`.
+  It runs **K=5** trials of the same canonical input through `StudioUnifiedAuthorityBridge` with an
+  **ACTIVE** channel binding (one tenant, one project, one OWNER), each trial resolving
+  `verify_worker_execution_authority` and reducing the proof's canonical tuple to a JCS (RFC 8785)
+  SHA-256 digest. All five 64-hex digests are printed and asserted **identical** (deterministic).
+  Two negative controls prove the gate is not vacuously satisfied: a **synthetic probe** with a
+  foreign `binding_ref` makes the bridge fail closed (`StudioAuthorityBridgeError`) and never mints a
+  proof, and a hand-built canonical tuple with a tampered `binding_ref`/`principal_id`/`project_id`/
+  `role` hashes to a **different** digest. A fixed injected clock makes `verified_at_utc` deterministic
+  across trials, so the digest equality is a property of the bridge, not of the clock.
+
+- **r22 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part B/A5, owner-directed):** the
+  remediation mutation harness `scripts/run_remediation_guard_mutations.py` was **reworked to mutate a
+  full-tree copy** rather than the live working tree. It now copies the repository into a
+  `mktemp -d` sandbox, mutates and tests **only the copy**, purges bytecode after each mutant and in a
+  `finally` block, and `shutil.rmtree`s the sandbox. Re-run **ALONE**: **18 mutants · 18 VALID_KILL ·
+  114.8 s**, with the live tree left clean (no commit created while mutated). This satisfies the
+  ADDENDUM-6 prohibition on running the mutation harness against the live working tree; the restore
+  command for the single previously-mutated file is
+  `git checkout -- src/nexus_ai_agent/creative/real_media_vertical_slice/vertical_slice_orchestrator.py`.
+
+- **r23 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part D1, owner-directed):** the two
+  known-limitations registers were **merged into ONE**. `docs/engineering/KNOWN_LIMITATIONS.md` was
+  folded into `docs/KNOWN_LIMITATIONS.md` (the engineering & operation-reality facts — the
+  `OPERATION_MATRIX.json` header discrepancy and the dated S1–S6 engine-census entries — now sit under
+  a single "Engineering & operation-reality facts" section), and the engineering file was deleted.
+  Relative links were re-rooted (`../../` → `../`). `docs/README.md` was updated: the
+  `KNOWN_LIMITATIONS.md` row now describes the merged single register, and the now-dangling
+  `engineering/KNOWN_LIMITATIONS.md` row was removed. No `src/` file and no `OPERATION_MATRIX.json`
+  was edited; no nagar-generated file was hand-edited.
+
+- **r24 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part D, owner-directed):** **D9 is
+  PARTIAL.** `WindowPolicy` **never existed in any reference**: `git log --all -S "WindowPolicy"`
+  returns **0** commits, and `grep -rn WindowPolicy src/` returns nothing. The repository instead
+  defines **`SLOWindow`** in `src/nexus_ai_agent/observability/slo_burn_calculus.py` (line 34, an
+  exported dataclass used by the SLO burn calculus). The **meaning of the value `900`** referenced
+  under D9 is **unknown** — no `WindowPolicy` symbol or `900` window constant exists to anchor it, so
+  the D9 item cannot be resolved to a concrete code object and is recorded as PARTIAL rather than
+  claimed resolved.

@@ -66,6 +66,20 @@ def test_absolute_path_outside_the_root_is_rejected(tmp_path: Path) -> None:
     _rejects(_stage(root, str(outside)), MediaSourceRejectCode.REJECTED)
 
 
+def test_a_nul_bearing_path_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A path containing a NUL byte must refuse before any filesystem call.
+
+    The containment helper refuses NUL-bearing paths at the top of the function
+    (the ``if not user_path or ``\x00`` in user_path`` arm), before ``os.path``
+    is ever touched, so a NUL can never reach ``open`` or ``sqlite3``.
+    """
+    from nexus_ai_agent.creative.real_media_vertical_slice import media_source_staging as mss
+
+    with pytest.raises(MediaSourceRejectedError) as exc:
+        mss._contained_candidate(str(tmp_path / "root"), "clip\x00.mp4")
+    _rejects(exc.value, MediaSourceRejectCode.REJECTED)
+
+
 def test_parent_escape_is_rejected(tmp_path: Path) -> None:
     """``../`` is normalised first, so it cannot climb out of the root."""
     root = tmp_path / "root"

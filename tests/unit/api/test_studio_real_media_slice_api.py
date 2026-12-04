@@ -374,3 +374,60 @@ def test_decision_reraises_http_exceptions_untouched(
         headers=AUTH,
     )
     assert response.status_code == 418
+
+
+# --------------------------------------------------------------------------- #
+# Coverage: every typed staging refusal maps to its own fixed code, and the
+# ActorRoleMismatchError branch of _http_exception is exercised (these branches
+# were uncovered because the happy path never raises them).
+# --------------------------------------------------------------------------- #
+def test_staging_refusal_codes_map_to_their_fixed_http_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    from nexus_ai_agent.api import studio_real_media_slice_api as api_mod
+    from nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging import (
+        MediaSourceRejectCode,
+        MediaSourceRejectedError,
+    )
+
+    cases = [
+        (MediaSourceRejectCode.TOO_LARGE, 400, "SOURCE_TOO_LARGE"),
+        (MediaSourceRejectCode.CHANGED_DURING_READ, 409, "SOURCE_CHANGED_DURING_READ"),
+        (MediaSourceRejectCode.ROOT_UNSET, 503, "MEDIA_INPUT_ROOT_NOT_CONFIGURED"),
+        (MediaSourceRejectCode.REJECTED, 422, "SOURCE_REJECTED"),
+    ]
+
+    def _make_raise(reject_code: MediaSourceRejectCode) -> object:
+        def _raise(_root: str, _path: str, **_kw: object) -> object:
+            raise MediaSourceRejectedError(reject_code, "refused")
+
+        return _raise
+
+    for code, status, fixed in cases:
+        monkeypatch.setattr(
+            "nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging.stage_media_source",
+            _make_raise(code),
+        )
+        try:
+            api_mod._stage_source("/some/root", "clip.mp4")
+        except HTTPException as http_exc:
+            assert http_exc.status_code == status, (code, http_exc.status_code)
+            assert http_exc.detail["code"] == fixed, (code, http_exc.detail)
+        else:  # pragma: no cover - the helper must raise for a refusal
+            raise AssertionError(f"{code} did not raise HTTPException")
+
+
+def test_actor_role_mismatch_maps_to_a_fixed_403() -> None:
+    from nexus_ai_agent.api import studio_real_media_slice_api as api_mod
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorRoleMismatchError,
+    )
+
+    exc = api_mod._http_exception(ActorRoleMismatchError("role changed"))
+    assert exc.status_code == 403
+    assert exc.detail == {
+        "code": "ACTOR_ROLE_MISMATCH",
+        "message": "actor role does not match the durable record",
+    }

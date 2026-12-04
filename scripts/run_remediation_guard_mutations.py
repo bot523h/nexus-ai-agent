@@ -21,9 +21,14 @@ adds:
 * **dirty-tree refusal** -- the campaign is meaningless if the bytes it mutates
   are not the committed bytes, so a modified or untracked target aborts before
   the first mutant.
+* **sandbox copy, never the live tree** -- the whole working tree is copied into
+  a ``mktemp -d`` sandbox and every baseline and mutant runs against that copy.
+  The live checkout is never written to, so an interrupted or crashed campaign
+  cannot leave the tree mutated.
 * **SHA-256 restoration** -- original bytes are kept in memory, restored in a
-  ``finally`` block, and re-hashed; the working tree is byte-identical after the
-  run even if a mutant crashes the interpreter.
+  ``finally`` block inside the sandbox, and re-hashed; the sandbox is byte-identical
+  after each mutant even if a mutant crashes the interpreter, and the sandbox is
+  deleted at the end.
 
 A mutant is ``VALID_KILL`` when the focused suite exits non-zero.  ``SURVIVED``
 is a real finding: the guard is not load-bearing for any committed assertion,
@@ -34,8 +39,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from importlib.util import module_from_spec, spec_from_file_location
@@ -44,6 +53,58 @@ from typing import Any, Final
 
 _SCRIPT: Final[Path] = Path(__file__).resolve()
 ROOT: Final[Path] = _SCRIPT.parents[1]
+
+# Directories that must never be copied into the mutant sandbox: they are either
+# the live VCS state, generated caches, or the editable-install location, and
+# copying them would either bloat the sandbox or shadow the mutated tree.
+_COPY_IGNORE: Final[set[str]] = {
+    ".git",
+    ".github",
+    "__pycache__",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    ".tox",
+    ".nox",
+    "node_modules",
+    ".next",
+    ".venv",
+    "venv",
+    ".coverage",
+    "htmlcov",
+    "data",
+}
+
+
+def _make_copy() -> Path:
+    """Copy the whole working tree into a fresh ``mktemp -d`` sandbox.
+
+    The campaign mutates *this* copy, never the live tree.  The copy is a full
+    tree (``src``, ``tests``, ``scripts``, ``pyproject.toml`` and the repo
+    ``conftest.py``) so the focused suites and imports resolve exactly as they
+    do in the checkout, with ``PYTHONPATH`` pinned to the copy's ``src``.
+    """
+    dest = Path(tempfile.mkdtemp(prefix="nx-guard-mutants-"))
+    # ``shutil.copytree`` with an ignore-set function copies the tracked tree
+    # minus the entries above; ``symlinks=True`` keeps any symlinked fixture
+    # material intact rather than dereferencing it.
+    shutil.copytree(
+        ROOT,
+        dest,
+        ignore=lambda _dir, names: {n for n in names if n in _COPY_IGNORE},
+        symlinks=True,
+        dirs_exist_ok=True,
+    )
+    return dest
+
+
+def _copy_env(copy: Path) -> dict[str, str]:
+    """``test_env`` but with ``PYTHONPATH`` pinned to the sandbox copy's src."""
+    environment = test_env()
+    source = str(copy / "src")
+    existing = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
+    return environment
 
 
 def _load_wave9() -> Any:
@@ -63,8 +124,6 @@ def _load_wave9() -> Any:
 wave9: Any = _load_wave9()
 Mutation: Any = wave9.Mutation
 apply_mutation: Any = wave9.apply_mutation
-purge_caches: Any = wave9.purge_caches
-extension_digests: Any = wave9.extension_digests
 test_env: Any = wave9._test_env
 
 MODULES: Final[dict[str, str]] = {
@@ -343,7 +402,7 @@ def _require_clean_targets() -> None:
         raise SystemExit(2)
 
 
-def _run_suite(suite: str, timeout: float) -> tuple[int, str]:
+def _run_suite(suite: str, timeout: float, copy: Path) -> tuple[int, str]:
     command = [
         sys.executable,
         "-m",
@@ -362,8 +421,8 @@ def _run_suite(suite: str, timeout: float) -> tuple[int, str]:
     try:
         completed = subprocess.run(
             command,
-            cwd=ROOT,
-            env=test_env(),
+            cwd=copy,
+            env=_copy_env(copy),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -374,9 +433,9 @@ def _run_suite(suite: str, timeout: float) -> tuple[int, str]:
     return completed.returncode, " | ".join(tail)
 
 
-def _baselines(timeout: float) -> None:
+def _baselines(timeout: float, copy: Path) -> None:
     for suite in sorted({mutant.suite for mutant in MUTANTS}):
-        code, summary = _run_suite(suite, timeout)
+        code, summary = _run_suite(suite, timeout, copy)
         print(f"baseline {suite:10} exit={code}  {summary[:100]}")
         if code != 0:
             print(
@@ -384,6 +443,30 @@ def _baselines(timeout: float) -> None:
                 "no kill from it would be meaningful"
             )
             raise SystemExit(2)
+
+
+def _purge_copy_caches(copy: Path) -> None:
+    """Purge ``__pycache__`` under the sandbox copy (bytecode purge).
+
+    ``PYTHONDONTWRITEBYTECODE=1`` already suppresses new bytecode in the
+    subprocess, but a stale ``__pycache__`` copied in from the checkout would
+    still be importable, so every mutant is followed by an explicit purge of
+    the copy's caches, and the whole copy is purged again in ``finally``.
+    """
+    for base in (copy / "src", copy / "tests"):
+        if base.exists():
+            for cache in base.rglob("__pycache__"):
+                shutil.rmtree(cache, ignore_errors=True)
+    importlib.invalidate_caches()
+
+
+def _extension_digests(copy: Path) -> dict[str, str]:
+    """SHA-256 of every compiled extension under the sandbox copy's src."""
+    digests: dict[str, str] = {}
+    for suffix in ("*.so", "*.pyd"):
+        for path in (copy / "src").rglob(suffix):
+            digests[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return digests
 
 
 def main() -> int:
@@ -398,72 +481,83 @@ def main() -> int:
         print("no mutants selected")
         return 2
     _require_clean_targets()
-    if not args.skip_baseline:
-        _baselines(args.timeout)
 
-    originals: dict[Path, bytes] = {}
-    digests: dict[Path, str] = {}
-    for relative in MODULES.values():
-        path = ROOT / relative
-        payload = path.read_bytes()
-        originals[path] = payload
-        digests[path] = hashlib.sha256(payload).hexdigest()
-    extensions_before = extension_digests()
-
-    results: list[tuple[Mutant, str, str]] = []
-    started = time.monotonic()
+    # The live tree is never mutated: copy the whole tree into a mktemp sandbox
+    # and run every baseline and mutant against that copy.
+    copy = _make_copy()
+    print(f"sandbox copy: {copy}")
     try:
-        for mutant in selected:
-            path = ROOT / MODULES[mutant.module]
-            original = originals[path]
-            try:
-                changed = apply_mutation(original.decode("utf-8"), mutant.as_mutation())
-            except Exception as exc:  # noqa: BLE001 - a broken mutant is reported, not fatal
-                results.append((mutant, "INVALID", f"{type(exc).__name__}: {exc}"))
-                continue
-            if changed.encode("utf-8") == original:
-                results.append((mutant, "INVALID", "mutation produced identical source"))
-                continue
-            try:
-                path.write_text(changed, encoding="utf-8")
-                purge_caches()
-                code, tail = _run_suite(mutant.suite, args.timeout)
-                if code != 0:
-                    status = "VALID_KILL"
-                elif mutant.equivalent:
-                    status = "EQUIVALENT"
-                else:
-                    status = "SURVIVED"
-                results.append((mutant, status, tail))
-            finally:
-                path.write_bytes(original)
-                purge_caches()
-                if hashlib.sha256(path.read_bytes()).hexdigest() != digests[path]:
-                    raise SystemExit(f"restoration failed for {path}")
+        if not args.skip_baseline:
+            _baselines(args.timeout, copy)
+
+        originals: dict[Path, bytes] = {}
+        digests: dict[Path, str] = {}
+        for relative in MODULES.values():
+            path = copy / relative
+            payload = path.read_bytes()
+            originals[path] = payload
+            digests[path] = hashlib.sha256(payload).hexdigest()
+        extensions_before = _extension_digests(copy)
+
+        results: list[tuple[Mutant, str, str]] = []
+        started = time.monotonic()
+        try:
+            for mutant in selected:
+                path = copy / MODULES[mutant.module]
+                original = originals[path]
+                try:
+                    changed = apply_mutation(original.decode("utf-8"), mutant.as_mutation())
+                except Exception as exc:  # noqa: BLE001 - a broken mutant is reported, not fatal
+                    results.append((mutant, "INVALID", f"{type(exc).__name__}: {exc}"))
+                    continue
+                if changed.encode("utf-8") == original:
+                    results.append((mutant, "INVALID", "mutation produced identical source"))
+                    continue
+                try:
+                    path.write_text(changed, encoding="utf-8")
+                    _purge_copy_caches(copy)
+                    code, tail = _run_suite(mutant.suite, args.timeout, copy)
+                    if code != 0:
+                        status = "VALID_KILL"
+                    elif mutant.equivalent:
+                        status = "EQUIVALENT"
+                    else:
+                        status = "SURVIVED"
+                    results.append((mutant, status, tail))
+                finally:
+                    path.write_bytes(original)
+                    _purge_copy_caches(copy)
+                    if hashlib.sha256(path.read_bytes()).hexdigest() != digests[path]:
+                        raise SystemExit(f"restoration failed for {path}")
+        finally:
+            for path, payload in originals.items():
+                if path.read_bytes() != payload:
+                    path.write_bytes(payload)
+            _purge_copy_caches(copy)
+
+        if _extension_digests(copy) != extensions_before:
+            print("C-extension digests changed during the campaign")
+            return 3
+
+        killed = sum(1 for _, status, _ in results if status == "VALID_KILL")
+        survived = [m.id for m, status, _ in results if status == "SURVIVED"]
+        equivalent = [m.id for m, status, _ in results if status == "EQUIVALENT"]
+        invalid = [m.id for m, status, _ in results if status == "INVALID"]
+        for mutant, status, detail in results:
+            print(f"{mutant.id} {status:10} {mutant.guard} {mutant.description}  [{detail[:110]}]")
+            if status == "EQUIVALENT":
+                print(f"   why equivalent: {mutant.why}")
+        elapsed = time.monotonic() - started
+        print(
+            f"\n{len(results)} mutants · {killed} VALID_KILL "
+            f"({100.0 * killed / max(len(results), 1):.1f}%) · "
+            f"survived={survived} · equivalent={equivalent} · invalid={invalid} · {elapsed:.1f}s"
+        )
+        return 0 if killed == len(results) else 1
     finally:
-        for path, payload in originals.items():
-            if path.read_bytes() != payload:
-                path.write_bytes(payload)
-
-    if extension_digests() != extensions_before:
-        print("C-extension digests changed during the campaign")
-        return 3
-
-    killed = sum(1 for _, status, _ in results if status == "VALID_KILL")
-    survived = [m.id for m, status, _ in results if status == "SURVIVED"]
-    equivalent = [m.id for m, status, _ in results if status == "EQUIVALENT"]
-    invalid = [m.id for m, status, _ in results if status == "INVALID"]
-    for mutant, status, detail in results:
-        print(f"{mutant.id} {status:10} {mutant.guard} {mutant.description}  [{detail[:110]}]")
-        if status == "EQUIVALENT":
-            print(f"   why equivalent: {mutant.why}")
-    elapsed = time.monotonic() - started
-    print(
-        f"\n{len(results)} mutants · {killed} VALID_KILL "
-        f"({100.0 * killed / max(len(results), 1):.1f}%) · "
-        f"survived={survived} · equivalent={equivalent} · invalid={invalid} · {elapsed:.1f}s"
-    )
-    return 0 if killed == len(results) else 1
+        # The sandbox copy is throwaway: remove it whether the campaign
+        # completed, raised, or returned early.  The live tree is untouched.
+        shutil.rmtree(copy, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -166,3 +166,56 @@ def test_the_wavefront_ram_basis_is_labelled_analytic() -> None:
     assert CompiledFederationDAG.__dataclass_fields__["peak_wavefront_ram_basis"].default == (
         "ANALYTIC_MODEL"
     )
+
+
+def test_a_module_imported_but_not_resident_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Import must actually leave the module resident, else the guard is hollow."""
+    import importlib
+    import sys
+
+    class _FakeModule:
+        pass
+
+    def _fake_import(name: str, *_args: object, **_kwargs: object) -> object:
+        # Import "succeeds" but never registers the module in sys.modules.
+        return _FakeModule()
+
+    monkeypatch.setattr(importlib, "import_module", _fake_import)
+    try:
+        with pytest.raises(BenchmarkProvenanceError, match="not in sys.modules after import"):
+            warm_up(("nexus_ai_agent.anything",))
+    finally:
+        sys.modules.pop("nexus_ai_agent.anything", None)
+
+
+def test_a_tree_moving_under_a_fixed_head_aborts(tmp_path: Path) -> None:
+    """The same HEAD hash resolving to a different tree is still an unstable tree.
+
+    ``git replace`` substitutes the committed tree without moving the ref, so
+    ``HEAD`` is byte-identical while ``HEAD^{tree}`` differs: the guard must
+    catch it and not just the HEAD-moved case.
+    """
+    repo = _repo(tmp_path / "tree-moved")
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    with pytest.raises(BenchmarkProvenanceError, match="the tree moved"):
+        with ImmutableWorktree(str(repo), require_clean=True):
+            before_tree = _git(repo, "rev-parse", "HEAD^{tree}").strip()
+            # Build a throwaway commit with a different tree, then substitute it
+            # for HEAD's commit via a replace ref: HEAD stays byte-identical
+            # while HEAD^{tree} resolves to a different object.
+            _git(repo, "checkout", "-q", "-b", "replace-src")
+            (repo / "src" / "module.py").write_text("VALUE = 999\n", encoding="utf-8")
+            _git(repo, "add", "src/module.py")
+            _git(repo, "commit", "-q", "-m", "different tree")
+            replacement = _git(repo, "rev-parse", "HEAD").strip()
+            _git(repo, "checkout", "-q", "-B", "replace-src", head)
+            _git(repo, "replace", head, replacement)
+            assert before_tree != _git(repo, "rev-parse", "HEAD^{tree}").strip()
+
+
+def test_a_dirty_worktree_mid_run_aborts_on_the_porcelain_change(tmp_path: Path) -> None:
+    """HEAD and tree unchanged, but an untracked file appears mid-run."""
+    repo = _repo(tmp_path / "porcelain")
+    with pytest.raises(BenchmarkProvenanceError, match="worktree status changed"):
+        with ImmutableWorktree(str(repo), require_clean=True):
+            (repo / "mid_run_noise.txt").write_text("surprise\n", encoding="utf-8")
