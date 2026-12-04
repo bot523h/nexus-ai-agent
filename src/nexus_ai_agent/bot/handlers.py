@@ -295,12 +295,6 @@ async def _reply(update: Update, text: str, **kwargs: Any) -> None:
         await msg.reply_text(text, **kwargs)
 
 
-#: One fixed text for every /image failure the user is told about.  The engine's
-#: own message is already user-safe (fixed, no exception detail); this covers the
-#: "engine said success but produced no file" shape.
-_IMAGE_FAILED_TEXT = "Image generation failed."
-
-
 def _base_state(update: Update, text: str) -> NexusState:
     return {
         "thread_id": f"tg:{_chat_id(update)}",
@@ -579,24 +573,16 @@ def build_handlers(
                 prompt = parts[1]
         result = await image_engine.generate(prompt, style=style, user_id=user_id)
         if result.get("error"):
-            # Engine messages already carry their own decoration ("⏳ ...",
-            # "❌ خطای API: ..."); prefixing again printed "❌ ❌".
-            await _reply(update, str(result["error"]))
-        elif result.get("path"):
+            await _reply(update, f"❌ {result['error']}")
+        elif result.get("file_path"):
             msg = _message(update)
             if msg is not None:
-                # The engine's key is ``path`` (see ImageGenEngine.generate's
-                # docstring); reading ``file_path`` here answered every
-                # successful generation with "Image generation failed.".
-                # The handle is closed on every path, including a reply_photo
-                # that raises: an unclosed file per /image is a descriptor leak.
-                with open(result["path"], "rb") as photo:
-                    try:
-                        await msg.reply_photo(photo=photo, caption=f"🎨 {prompt[:100]}")
-                    finally:
-                        photo.close()
+                await msg.reply_photo(
+                    photo=open(result["file_path"], "rb"),
+                    caption=f"🎨 {prompt[:100]}",
+                )
         else:
-            await _reply(update, f"❌ {_IMAGE_FAILED_TEXT}")
+            await _reply(update, "❌ Image generation failed.")
 
     async def imagine_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         message = _message(update)
