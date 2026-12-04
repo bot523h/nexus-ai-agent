@@ -1,5 +1,7 @@
 # Product Frame — NEXUS is an app; Telegram is one channel
 
+> SNAPSHOT as of 2026-12-04; authoritative counts: OPERATION_TRUTH.json
+
 **Status:** Owner direction stated 2026-10-20 (Majid); the matching `DECISION_LOG.md` entry (proposed D-0029) is **not yet recorded** and waits for explicit owner acceptance.
 **Verified against:** `main` @ `14861ba` — every number below is reproducible with the commands in §3.
 **Owner zone:** `docs-architecture` · **Builds on:** [OVERVIEW.md](OVERVIEW.md), [LIVING_INTELLIGENCE_ROADMAP.md](LIVING_INTELLIGENCE_ROADMAP.md), [MODULE_MAP.md](MODULE_MAP.md)
@@ -27,11 +29,11 @@ Reproduce on `main`:
 grep -rln "from telegram\|import telegram" src --include=*.py | grep -v "/bot/"
 # Files outside bot/ that carry a Telegram identity     -> 21
 grep -rlE "telegram_user_id|chat_id" src --include=*.py | grep -v "/bot/"
-# HTTP surface: root page, /healthz, 2 deprecated creative routes, 1 webhook, 2 dashboard and 1 read-only studio route
+# HTTP surface: 97 OpenAPI paths total (37 under /api/studio); historical snapshot at 14861ba had 1 read-only studio route
 grep -nE "@(app|router)\.(get|post)" src/nexus_ai_agent/api/*.py
 ```
 
-The five importers are `agent/self_monitor.py`, `agent/approval.py`, `features/force_join.py`, `features/onboarding.py` and `features/channel_manager.py`. Identity leaks into `storage/models.py`, `orchestration/state.py` and `creative/render_jobs.py`. There is no frontend or mobile directory.
+The five importers are `agent/self_monitor.py`, `agent/approval.py`, `features/force_join.py`, `features/onboarding.py` and `features/channel_manager.py`. Identity leaks into `storage/models.py`, `orchestration/state.py` and `creative/render_jobs.py`. There is no separate SPA/Node frontend or mobile directory; `src/nexus_ai_agent/web/` ships static, dependency-free PWA assets served by FastAPI (`/studio/` and `/studio/app`).
 
 ## 4. Target shape and migration ladder
 
