@@ -370,3 +370,95 @@ def test_max_bytes_must_be_a_positive_int(tmp_path: Path) -> None:
     for bad in (0, -1, True, 1.5):
         with pytest.raises(ValueError):
             stage_media_source(str(root), "x.bin", max_bytes=bad)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- #
+# Refusals that must fail closed (added for the 98% line-and-branch gate)
+# --------------------------------------------------------------------------- #
+
+
+def test_removing_a_staging_dir_never_touches_anything_else(tmp_path: Path) -> None:
+    """The belt-and-braces guards on the cleanup path are load-bearing."""
+    import nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging as staging
+
+    staging._remove_staging_dir("")  # nothing to do, no exception
+    victim = tmp_path / "not-a-staging-dir"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("keep")
+    staging._remove_staging_dir(str(victim))
+    assert (victim / "keep.txt").exists(), "only ever a directory this module created"
+    staging._remove_staging_dir(str(tmp_path / "nx-media-stage-does-not-exist"))
+    prefixed = tmp_path / "nx-media-stage-prefixed"
+    prefixed.write_text("a file, not a directory")
+    staging._remove_staging_dir(str(prefixed))
+    assert prefixed.exists(), "a name is not a directory"
+
+
+def test_an_unrelated_root_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """``commonpath`` raising ``ValueError`` (different drives) is a refusal, not a crash."""
+    import nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging as staging
+
+    def _raise(*args: object) -> str:
+        raise ValueError("different drives")
+
+    _write(tmp_path / "clip.bin", b"payload")  # the file must exist to get this far
+    monkeypatch.setattr(staging.os.path, "commonpath", _raise)
+    _rejects(_stage(tmp_path, "clip.bin"), MediaSourceRejectCode.REJECTED)
+
+
+def test_the_root_itself_is_not_a_file_below_the_root(tmp_path: Path) -> None:
+    _rejects(_stage(tmp_path, "."), MediaSourceRejectCode.REJECTED)
+    _rejects(_stage(tmp_path, ".."), MediaSourceRejectCode.REJECTED)
+
+
+def test_an_unstatable_component_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging as staging
+
+    _write(tmp_path / "clip.bin", b"payload")
+    real_lstat = os.lstat
+
+    def _lstat(path: object) -> os.stat_result:
+        if str(path).endswith("clip.bin"):
+            raise PermissionError("denied")
+        return real_lstat(path)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(staging.os, "lstat", _lstat)
+    _rejects(_stage(tmp_path, "clip.bin"), MediaSourceRejectCode.REJECTED)
+
+
+def test_a_missing_file_is_refused_without_naming_it(tmp_path: Path) -> None:
+    _rejects(_stage(tmp_path, "nope.bin"), MediaSourceRejectCode.REJECTED)
+
+
+def test_an_empty_file_is_refused(tmp_path: Path) -> None:
+    _write(tmp_path / "empty.bin", b"")
+    _rejects(_stage(tmp_path, "empty.bin"), MediaSourceRejectCode.REJECTED)
+
+
+def test_a_fifo_is_refused(tmp_path: Path) -> None:
+    fifo = tmp_path / "pipe.bin"
+    os.mkfifo(fifo)
+    _rejects(_stage(tmp_path, "pipe.bin"), MediaSourceRejectCode.REJECTED)
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, "1024"])
+def test_the_budget_must_be_a_positive_int(bad: object, tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        stage_media_source(str(tmp_path), "clip.bin", max_bytes=bad)  # type: ignore[arg-type]
+
+
+def test_the_user_path_must_be_a_str(tmp_path: Path) -> None:
+    with pytest.raises(TypeError):
+        stage_media_source(str(tmp_path), 123, max_bytes=1024)  # type: ignore[arg-type]
+
+
+def test_a_file_that_cannot_be_opened_is_refused(tmp_path: Path) -> None:
+    """``EACCES`` is one answer, not a traceback (and not an existence oracle)."""
+    source = _write(tmp_path / "closed.bin", b"payload")
+    os.chmod(source, 0o000)
+    try:
+        _rejects(_stage(tmp_path, "closed.bin"), MediaSourceRejectCode.REJECTED)
+    finally:
+        os.chmod(source, 0o600)

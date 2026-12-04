@@ -262,7 +262,9 @@ def stage_media_source(
         if _identity(after) != _identity(before):
             raise _reject(MediaSourceRejectCode.CHANGED_DURING_READ, "source changed")
     except BaseException:
-        if staging_dir:
+        # ``staging_dir`` is set before the first statement that can raise inside
+        # the block, so the empty case is unreachable by construction.
+        if staging_dir:  # pragma: no cover - defensive, see above
             _remove_staging_dir(staging_dir)
         raise
     finally:
