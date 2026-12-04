@@ -253,7 +253,9 @@ class TestPreviewReadbackEndpoint:
             headers=_headers(),
         )
         assert response.status_code == 400, response.text[:300]
-        assert "invalid_operation" in response.json()["detail"]
+        # G4 / LK-1: the body carries a fixed machine code, never the
+        # exception's own text (which could name a path or an internal value).
+        assert response.json()["detail"] == {"code": "INVALID_OPERATION"}
 
     def test_an_empty_operation_list_is_rejected_by_the_schema(self, deployment: Any) -> None:
         client = deployment["client"]

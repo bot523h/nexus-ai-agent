@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.adapters.studio_principal_auth import (
     PrincipalAuthenticationError,
     ProjectMembershipAuthorizer,
@@ -897,7 +898,8 @@ async def register_studio_principal(
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            log_api_failure("INVALID_REQUEST", exc)
+            raise HTTPException(status_code=400, detail=safe_detail("INVALID_REQUEST")) from exc
         return {
             "principal_id": pid,
             "tenant_id": actor_tenant,
@@ -1121,7 +1123,10 @@ async def preview_readback(
                 )
             except (TypeError, ValueError) as exc:
                 # A malformed operation is the caller's payload, not ours.
-                raise HTTPException(status_code=400, detail=f"invalid_operation: {exc}") from exc
+                log_api_failure("INVALID_OPERATION", exc)
+                raise HTTPException(
+                    status_code=400, detail=safe_detail("INVALID_OPERATION")
+                ) from exc
             verified = runtime.verify_readback(readback, expected_digest=body.expected_digest)
             if not verified:
                 raise HTTPException(
@@ -1369,7 +1374,10 @@ async def verify_disaster_recovery_bundle(
             except ValueError as exc:
                 # A bundle *name* that cannot be a name (a traversal, a blank)
                 # is the caller's error and is caught before any I/O.
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+                log_api_failure("INVALID_REQUEST", exc)
+                raise HTTPException(
+                    status_code=400, detail=safe_detail("INVALID_REQUEST")
+                ) from exc
             payload: dict[str, Any] = dict(report.to_dict())
             payload["project_id"] = project_id
             payload["bundle"] = body.bundle

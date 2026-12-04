@@ -28,6 +28,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
 
+from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
@@ -147,9 +148,16 @@ async def execute_golden_pipeline(
             ),
         )
     except GoldenPipelineError as error:
-        raise HTTPException(status_code=409, detail=f"golden_pipeline_failed:{error}") from error
+        log_api_failure("GOLDEN_PIPELINE_FAILED", error)
+        raise HTTPException(
+            status_code=409, detail=safe_detail("GOLDEN_PIPELINE_FAILED")
+        ) from error
     except (ValueError, OSError) as error:
-        raise HTTPException(status_code=400, detail=f"invalid_request:{error}") from error
+        # OSError here names a workspace path; the body must not.
+        log_api_failure("INVALID_REQUEST", error)
+        raise HTTPException(
+            status_code=400, detail=safe_detail("INVALID_REQUEST")
+        ) from error
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
     return {

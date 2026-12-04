@@ -41,6 +41,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.responses import Response
 
+from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.studio_editorial_trim_api import (
     _float_sequence,
     _non_empty_str,
@@ -603,9 +604,10 @@ def _verify_bound_actor(
         try:
             secret = resolve_actor_binding_secret(store)
         except ValueError as exc:
+            log_api_failure("INVALID_ACTOR_BINDING_CONFIGURATION", exc)
             raise HTTPException(
                 status_code=503,
-                detail=f"invalid_actor_binding_secret_configuration:{exc}",
+                detail=safe_detail("INVALID_ACTOR_BINDING_CONFIGURATION"),
             ) from exc
         if not verify_actor_binding_signature(
             caller_id,
@@ -726,7 +728,8 @@ async def replay_verify(
     try:
         return await asyncio.to_thread(_run_replay)
     except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"replay_error:{exc}") from exc
+        log_api_failure("REPLAY_ERROR", exc)
+        raise HTTPException(status_code=400, detail=safe_detail("REPLAY_ERROR")) from exc
 
 
 @router.post("/canary-evaluate", dependencies=[Depends(require_studio_caller)], response_model=None)
@@ -888,7 +891,10 @@ async def canary_evaluate(
             gate = _build_gate()
             gate.evaluate(**_gate_kwargs(), telemetry_signature=None)
         except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"canary_config_error:{exc}") from exc
+            log_api_failure("CANARY_CONFIGURATION_ERROR", exc)
+            raise HTTPException(
+                status_code=400, detail=safe_detail("CANARY_CONFIGURATION_ERROR")
+            ) from exc
 
         eff_sw_fail, eff_sw_obs, eff_lw_fail, eff_lw_obs = fold_window_counts(
             canary_observations=observations,
@@ -926,7 +932,10 @@ async def canary_evaluate(
         try:
             return _evaluate(gate)
         except (TypeError, ValueError) as exc:  # pragma: no cover - replay of a passed check
-            raise HTTPException(status_code=400, detail=f"canary_config_error:{exc}") from exc
+            log_api_failure("CANARY_CONFIGURATION_ERROR", exc)
+            raise HTTPException(
+                status_code=400, detail=safe_detail("CANARY_CONFIGURATION_ERROR")
+            ) from exc
 
     return await asyncio.to_thread(_validate_then_sign)
 
@@ -1201,7 +1210,12 @@ async def l4_certification_readiness(request: Request) -> dict[str, object] | JS
     try:
         return await asyncio.to_thread(_probe)
     except L4CertificationError as exc:
-        raise HTTPException(status_code=503, detail=f"ledger_integrity_error:{exc}") from exc
+        # The message can name a keyring path or a ledger invariant; the body
+        # carries the fixed code and the log carries the exception.
+        log_api_failure("LEDGER_INTEGRITY_ERROR", exc)
+        raise HTTPException(
+            status_code=503, detail=safe_detail("LEDGER_INTEGRITY_ERROR")
+        ) from exc
     except (OSError, sqlite3.Error) as exc:
         # W4: a keyring or ledger on a vanished/unreadable volume raises
         # OSError (or sqlite3.Error) from the read path.  That is "not ready",
