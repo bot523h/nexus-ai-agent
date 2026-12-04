@@ -40,6 +40,26 @@ PUBLIC_POST_ROUTES: dict[str, tuple[int, str]] = {
         "its own header check answers 401 and its CSRF-style marker answers 403",
     ),
     "/creative/video-edit": (503, "answers 503 until the creative executor is configured"),
+    # The PWA lane (studio_surface / studio_web ``/studio/app/api/*``) has its
+    # own *ordered* gate: an unsigned-CSRF 403 is checked before the session, and
+    # the session before the body.  Wrapping it with the bearer-first route class
+    # would move the 401 ahead of the 403 and destroy that ordering, so the lane
+    # keeps its own order and is pinned here instead.
+    "/studio/app/api/projects/{project_id}/ibpc/sessions": (
+        403,
+        "the PWA lane answers 403 for the missing CSRF marker before any session or body check",
+    ),
+    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/close": (403, "CSRF marker first"),
+    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns": (403, "CSRF marker first"),
+    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns/{turn_id}/approve": (
+        403,
+        "CSRF marker first",
+    ),
+    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns/{turn_id}/execute": (
+        403,
+        "CSRF marker first",
+    ),
+    "/studio/app/api/logout": (403, "CSRF marker first"),
 }
 
 
@@ -143,7 +163,6 @@ REPRESENTATIVE_PROTECTED_POST_ROUTES: tuple[str, ...] = (
     "/api/studio/v2/federation/execute-golden-pipeline",
     "/api/studio/v2/production-dr/execute-catalog-op",
     "/api/playground-marketplace/evaluate",
-    "/studio/app/api/projects/{project_id}/ibpc/sessions",
 )
 
 
