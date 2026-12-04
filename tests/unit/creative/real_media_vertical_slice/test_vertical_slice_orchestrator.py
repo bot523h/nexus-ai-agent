@@ -106,22 +106,34 @@ def _one_slice(
 # --------------------------------------------------------------------------- #
 
 
-def test_engine_uses_wal_and_persists_a_durable_key(
+def test_engine_uses_wal_and_records_only_a_key_fingerprint(
     engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path],
 ) -> None:
+    """KY-1: the ledger holds a key_id and a fingerprint - never key bytes."""
     orchestrator, db_path, _ = engine
     connection = sqlite3.connect(db_path)
     try:
         mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-        row = connection.execute("SELECT key_hex FROM media_slice_keyring WHERE id = 1").fetchone()
+        row = connection.execute(
+            "SELECT key_id, fingerprint FROM media_slice_keyring_v2 WHERE id = 1"
+        ).fetchone()
+        legacy = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'media_slice_keyring'"
+        ).fetchone()
     finally:
         connection.close()
     assert mode == "wal"
+    assert legacy is None
     assert row is not None
-    assert len(bytes.fromhex(row[0])) == 32
+    key_id, fingerprint = row
+    assert key_id == "media-slice-key-1"
+    assert len(fingerprint) == 64 and int(fingerprint, 16) >= 0
+    # The fingerprint names the key; it must not *be* the key.
+    assert fingerprint != orchestrator._signing_key.hex()
     keyfile = db_path.with_name(db_path.name + ".keyring")
     assert keyfile.exists()
     assert stat.S_IMODE(os.stat(keyfile).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(keyfile.parent).st_mode) == 0o700
     assert orchestrator.allowed_projects == {"proj-a", "proj-b"}
     with orchestrator:
         assert orchestrator.cas_dir.exists()
@@ -166,7 +178,7 @@ def test_keyfile_is_reused_when_the_database_key_row_is_absent(
     key = first._signing_key
     connection = sqlite3.connect(db_path)
     try:
-        connection.execute("DELETE FROM media_slice_keyring")
+        connection.execute("DELETE FROM media_slice_keyring_v2")
         connection.commit()
     finally:
         connection.close()

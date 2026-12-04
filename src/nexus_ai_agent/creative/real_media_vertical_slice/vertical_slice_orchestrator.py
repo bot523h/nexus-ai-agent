@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import hmac as hmac_mod
 import json
 import math
 import os
@@ -432,6 +433,33 @@ def _decode_key(configured: str) -> bytes:
     return key
 
 
+#: The single key identity the media slice uses.  A rotation would add an id and
+#: keep the old one readable; this round introduces the mechanism, not a policy.
+MEDIA_SLICE_KEY_ID: Final[str] = "media-slice-key-1"
+#: Domain separator for the fingerprint, so the digest cannot be reused as a MAC.
+_KEY_FINGERPRINT_CONTEXT: Final[bytes] = b"nexus-media-slice-key-id-v1"
+
+
+def media_slice_key_fingerprint(key: bytes) -> str:
+    """``hex(HMAC-SHA256(key, b"nexus-media-slice-key-id-v1"))`` (64 hex chars).
+
+    A fingerprint is not a key: it identifies *which* key sealed a passport and
+    lets the orchestrator notice a swapped keyring, and it reveals nothing usable
+    to someone who reads the database.
+    """
+    _require_key_length(key)
+    return hmac_mod.new(key, _KEY_FINGERPRINT_CONTEXT, hashlib.sha256).hexdigest()
+
+
+def _fsync_directory(path: Path) -> None:
+    """``fsync`` a directory so a rename/create inside it is durable (FS-1/Inv 14)."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _require_key_length(key: bytes) -> None:
     if len(key) < 32:
         raise MediaSliceConfigurationError("signing key must be at least 32 bytes")
@@ -512,9 +540,10 @@ _SCHEMA = (
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS media_slice_keyring (
+    CREATE TABLE IF NOT EXISTS media_slice_keyring_v2 (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        key_hex TEXT NOT NULL,
+        key_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
         created_at TEXT NOT NULL
     )
     """,
@@ -559,15 +588,23 @@ class RealMediaVerticalSliceOrchestrator:
         self._closed = False
         connection = self._connection()
         try:
+            # The legacy key migration runs first and in autocommit: it needs
+            # ``VACUUM``, which SQLite refuses inside an explicit transaction.
+            self._migrate_legacy_keyring(connection)
             connection.execute("BEGIN IMMEDIATE")
-            for statement in _SCHEMA:
-                connection.execute(statement)
-            self._signing_key = self._load_or_create_key(
-                connection, require_configured_key=require_configured_key
-            )
-            connection.execute("COMMIT")
+            try:
+                for statement in _SCHEMA:
+                    connection.execute(statement)
+                self._signing_key = self._load_or_create_key(
+                    connection, require_configured_key=require_configured_key
+                )
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
         finally:
             connection.close()
+            self._secure_database_files()
 
     # -- lifecycle --------------------------------------------------------- #
 
@@ -580,9 +617,29 @@ class RealMediaVerticalSliceOrchestrator:
     def close(self) -> None:
         self._closed = True
 
+    def _secure_database_files(self) -> None:
+        """Make the ledger, its WAL and its SHM sides owner-only (KY-1).
+
+        SQLite creates the ``-wal``/``-shm`` sides with the permissions of the
+        main database file, so securing the main file first is what makes the
+        other two private; any side file that already exists is re-moded too.
+        """
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(str(self._db_path) + suffix)
+            if candidate.exists():
+                try:
+                    os.chmod(candidate, 0o600)
+                except OSError:  # pragma: no cover - not our file after all
+                    continue
+
     def _connection(self) -> sqlite3.Connection:
         if self._closed:
             raise SliceStateError("orchestrator is closed")
+        # Create the file ourselves at 0600 so the umask can never widen it.
+        if not self._db_path.exists():
+            descriptor = os.open(self._db_path, os.O_WRONLY | os.O_CREAT, 0o600)
+            os.close(descriptor)
+        os.chmod(self._db_path, 0o600)
         connection = sqlite3.connect(
             self._db_path, timeout=5.0, isolation_level=None, check_same_thread=False
         )
@@ -610,43 +667,125 @@ class RealMediaVerticalSliceOrchestrator:
     def _load_or_create_key(
         self, connection: sqlite3.Connection, *, require_configured_key: bool
     ) -> bytes:
+        """Resolve the signing key; **key bytes never enter the database** (KY-1).
+
+        The key lives in exactly one place: the keyring file beside the database
+        (``0600`` inside a ``0700`` directory).  The database carries only a
+        ``key_id`` and a fingerprint, which is enough to notice a swapped keyring
+        and useless to anyone who reads the file.
+
+        Order of authority:
+
+        1. ``NEXUS_MEDIA_SLICE_SIGNING_KEY`` when configured;
+        2. otherwise the keyring file, refused in production when absent (an
+           ephemeral per-instance key would silently break every earlier
+           passport);
+        3. otherwise a freshly generated key, persisted to the keyring file.
+
+        A legacy database that still holds ``key_hex`` is migrated first, so no
+        plaintext survives the upgrade.
+        """
         configured = os.getenv("NEXUS_MEDIA_SLICE_SIGNING_KEY")
         if configured:
-            return _decode_key(configured)
+            key = _decode_key(configured)
+            self._require_matching_fingerprint(connection, key)
+            self._record_key_identity(connection, key)
+            return key
         production = os.getenv("NEXUS_ENV", "").strip().lower() == "production"
-        if require_configured_key or production:
-            raise MediaSliceConfigurationError(
-                "NEXUS_MEDIA_SLICE_SIGNING_KEY must be configured when "
-                "require_configured_key=True or NEXUS_ENV=production"
-            )
-        row = connection.execute("SELECT key_hex FROM media_slice_keyring WHERE id = 1").fetchone()
-        if row is not None:
-            return bytes.fromhex(str(row["key_hex"]))
         keyfile = self._keyfile_path()
         if keyfile.exists():
             key = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
             _require_key_length(key)
+        elif require_configured_key or production:
+            raise MediaSliceConfigurationError(
+                "the media-slice keyring file is missing and "
+                "NEXUS_MEDIA_SLICE_SIGNING_KEY is not configured"
+            )
         else:
-            # Generated once and persisted (keyfile + keyring row) so a later
-            # instance verifies the same passports: never an ephemeral per-instance key.
             key = secrets.token_bytes(32)
             self._persist_keyfile(key)
-        connection.execute(
-            "INSERT INTO media_slice_keyring (id, key_hex, created_at) VALUES (1, ?, ?)",
-            (key.hex(), _now()),
-        )
+        self._require_matching_fingerprint(connection, key)
+        self._record_key_identity(connection, key)
         return key
+
+    def _require_matching_fingerprint(self, connection: sqlite3.Connection, key: bytes) -> None:
+        """Refuse a key that disagrees with the identity the ledger recorded.
+
+        A keyring restored from the wrong snapshot, a rotated file dropped in by
+        hand, or a ``NEXUS_MEDIA_SLICE_SIGNING_KEY`` that does not match: all of
+        those would silently re-sign the chain.  Fail closed instead.
+        """
+        row = connection.execute(
+            "SELECT key_id, fingerprint FROM media_slice_keyring_v2 WHERE id = 1"
+        ).fetchone()
+        if row is None:
+            return
+        if str(row["fingerprint"]) != media_slice_key_fingerprint(key):
+            raise MediaSliceConfigurationError(
+                "the media-slice keyring does not match the fingerprint recorded in the ledger"
+            )
+
+    def _record_key_identity(self, connection: sqlite3.Connection, key: bytes) -> None:
+        """Persist ``key_id`` + fingerprint only; never key bytes (KY-1)."""
+        connection.execute(
+            "INSERT INTO media_slice_keyring_v2 (id, key_id, fingerprint, created_at) "
+            "VALUES (1, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+            (MEDIA_SLICE_KEY_ID, media_slice_key_fingerprint(key), _now()),
+        )
+
+    def _migrate_legacy_keyring(self, connection: sqlite3.Connection) -> None:
+        """Move a legacy ``key_hex`` column into the keyring file, then scrub it.
+
+        Idempotent: it does nothing once the legacy table is gone.  After the
+        move the plaintext is overwritten, the WAL is truncated and the database
+        is ``VACUUM``-ed, so no earlier page image can still contain the key.
+        """
+        legacy = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'media_slice_keyring'"
+        ).fetchone()
+        if legacy is None:
+            return
+        # The v2 identity table must exist before the migrated key can be
+        # recorded; creating it here is idempotent and orders the migration
+        # before the schema transaction that would otherwise create it later.
+        for statement in _SCHEMA:
+            if "media_slice_keyring_v2" in statement:
+                connection.execute(statement)
+        row = connection.execute("SELECT key_hex FROM media_slice_keyring WHERE id = 1").fetchone()
+        if row is not None:
+            key = bytes.fromhex(str(row["key_hex"]))
+            _require_key_length(key)
+            keyfile = self._keyfile_path()
+            if keyfile.exists():
+                existing = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
+                if existing != key:
+                    raise MediaSliceConfigurationError(
+                        "legacy keyring row and keyring file disagree; refusing to choose"
+                    )
+            else:
+                self._persist_keyfile(key)
+            self._record_key_identity(connection, key)
+        connection.execute("DROP TABLE media_slice_keyring")
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.execute("VACUUM")
 
     def _keyfile_path(self) -> Path:
         return self._db_path.with_name(self._db_path.name + ".keyring")
 
     def _persist_keyfile(self, key: bytes) -> None:
-        descriptor = os.open(self._keyfile_path(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        """Create the keyring file ``0600`` inside a ``0700`` directory, durably."""
+        keyfile = self._keyfile_path()
+        parent = keyfile.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(parent, 0o700)
+        descriptor = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             os.write(descriptor, key.hex().encode("ascii"))
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
+        os.chmod(keyfile, 0o600)
+        _fsync_directory(parent)
 
     # -- actor directory ---------------------------------------------------- #
 
