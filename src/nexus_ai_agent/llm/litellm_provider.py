@@ -317,7 +317,16 @@ def build_llm_provider(settings: Settings) -> tuple[LLMProvider, str]:
         except ImportError:
             log.warning("litellm_not_installed", hint="pip install 'litellm>=1.74,<2'")
         except ValueError:
-            log.info("no_providers_configured_for_routing_chain")
+            # A deployment with no provider configured is a CONFIGURATION
+            # defect, not a routine event: the bot still answers (with the fake
+            # provider) and the user is told the AI is unconfigured, so the only
+            # way an operator learns is this record.  Event name kept verbatim
+            # (operators grep for it); the level and the hint are the fix.
+            log.warning(
+                "no_providers_configured_for_routing_chain",
+                hint="set at least one of GROQ_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY",
+                keys_checked=("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"),
+            )
         else:
             outer = FallbackProvider(primary=routing, fallback=FakeLLMProvider())
             label = f"litellm routing chain ({' → '.join(routing.chain_names)}) + FakeLLM outer"
