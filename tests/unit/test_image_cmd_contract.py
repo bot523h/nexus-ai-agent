@@ -258,6 +258,40 @@ def test_engine_result_keys_are_the_documented_contract(
     assert failed["error"] == ENGINE_ERROR_TEXT
 
 
+def test_an_error_result_wins_over_a_stale_path(
+    image_callback: Callback,
+    engine: image_gen.ImageGenEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """An error result must never be delivered as a photo, even beside a path.
+
+    The engine only ever sets one of the two today, so this pins the ordering
+    itself: a future branch that reports a failure while a previous file is
+    still on disk must not turn into a delivered image.
+    """
+    stale = tmp_path / "stale.png"
+    stale.write_bytes(PNG_BYTES)
+
+    async def failing_generate(*args: object, **kwargs: object) -> dict[str, object]:
+        return {
+            "success": False,
+            "path": str(stale),
+            "prompt": PROMPT,
+            "style": "realistic",
+            "size": "1024x1024",
+            "error": ENGINE_ERROR_TEXT,
+        }
+
+    monkeypatch.setattr(engine, "generate", failing_generate)
+    update = _update()
+
+    asyncio.run(image_callback(update, _context("a", "cat", "samurai")))
+
+    assert update.message.photos == [], "an error result must not be delivered as a photo"
+    assert update.message.replies == [ENGINE_ERROR_TEXT]
+
+
 def test_engine_refuses_to_follow_redirects_and_validates_every_hop() -> None:
     """A redirect is only safe if the transport re-validates the target."""
     source = textwrap.dedent(inspect.getsource(image_gen.ImageGenEngine.generate))
