@@ -216,38 +216,47 @@ def test_a_symlink_swapped_in_after_the_check_is_refused(tmp_path: Path) -> None
 def test_a_file_modified_during_the_copy_is_changed_during_read(tmp_path: Path) -> None:
     """A real concurrent writer makes the before/after ``fstat`` disagree.
 
-    A 12 MiB file is staged while a second thread appends to it in a tight loop;
-    the reader must either see a stable identity or refuse with
-    ``CHANGED_DURING_READ`` — never return a digest that does not match the bytes
-    it copied.
+    The writer is deliberately *throttled and bounded*: a tight unbounded append
+    loop can push the file past ``max_bytes`` before the copy finishes, and then
+    the refusal is ``TOO_LARGE`` -- an earlier, also-correct check that never
+    reaches the before/after comparison.  That is what this test used to assert
+    on, which made it fail roughly one run in ten under load and, worse, made the
+    comparison look untested whenever the budget got there first.
+
+    With a 32 MiB source, a 128 MiB budget, and one 4 KiB append per millisecond,
+    the budget cannot be reached during the copy while the identity provably
+    changes during it.  The refusal must therefore be ``CHANGED_DURING_READ``;
+    the digest assertion stays as the fallback statement of the same invariant --
+    a returned digest always describes the bytes that were actually copied.
     """
     import hashlib
 
     root = tmp_path / "root"
-    source = _write(root / "grow.bin", b"a" * (12 * 1024 * 1024))
+    source = _write(root / "grow.bin", b"a" * (32 * 1024 * 1024))
     stop = threading.Event()
 
     def _append() -> None:
         while not stop.is_set():
             try:
                 with open(source, "ab") as handle:
-                    handle.write(b"b" * 65536)
+                    handle.write(b"b" * 4096)
                     handle.flush()
                     os.fsync(handle.fileno())
             except OSError:  # pragma: no cover - writer race with cleanup
                 return
+            time.sleep(0.001)
 
     writer = threading.Thread(target=_append, daemon=True)
     writer.start()
     try:
         time.sleep(0.01)
         try:
-            staged = stage_media_source(str(root), "grow.bin", max_bytes=64 * 1024 * 1024)
+            staged = stage_media_source(str(root), "grow.bin", max_bytes=128 * 1024 * 1024)
         except MediaSourceRejectedError as exc:
             assert exc.code is MediaSourceRejectCode.CHANGED_DURING_READ, exc.code
         else:
+            # If it succeeded, the digest must describe the staged bytes.
             try:
-                # If it succeeded, the digest must describe the staged bytes.
                 data = Path(staged.staged_path).read_bytes()
                 assert staged.sha256_hex == hashlib.sha256(data).hexdigest()
                 assert staged.size == len(data)
@@ -256,6 +265,72 @@ def test_a_file_modified_during_the_copy_is_changed_during_read(tmp_path: Path) 
     finally:
         stop.set()
         writer.join(timeout=10.0)
+
+
+def _append_once_during_the_copy(
+    monkeypatch: pytest.MonkeyPatch, source: Path, *, payload: bytes
+) -> None:
+    """Make the source grow *deterministically* on the first read of the copy.
+
+    A real writer thread races the copier, so a test built on one can pass
+    without the before/after ``fstat`` ever disagreeing.  Interposing on the
+    first ``os.read`` puts the growth exactly between the two comparisons, which
+    is the window the guard exists for.  The append must happen exactly once:
+    appending on every chunk makes the file grow as fast as it is read, and then
+    the size budget (correctly) refuses first and hides the comparison.
+    """
+    real_read = os.read
+    fired = False
+
+    def _reading_read(descriptor: int, count: int) -> bytes:
+        nonlocal fired
+        chunk = real_read(descriptor, count)
+        if chunk and not fired:
+            fired = True
+            with open(source, "ab") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+        return chunk
+
+    monkeypatch.setattr(os, "read", _reading_read)
+
+
+def test_a_source_changing_mid_copy_is_refused_even_though_the_digest_would_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The staged digest always describes the bytes copied, so it cannot be the check.
+
+    A torn snapshot -- the first half of the old file plus the first half of the
+    new one -- hashes perfectly consistently and is still the wrong file.  The
+    only thing that separates the two is the before/after identity comparison,
+    so this test asserts the *refusal*, not the digest.
+    """
+    root = tmp_path / "root"
+    source = _write(root / "grow.bin", b"a" * 4096)
+    _append_once_during_the_copy(monkeypatch, source, payload=b"b" * 4096)
+    with pytest.raises(MediaSourceRejectedError) as caught:
+        stage_media_source(str(root), "grow.bin", max_bytes=1024 * 1024)
+    assert caught.value.code is MediaSourceRejectCode.CHANGED_DURING_READ
+
+
+def test_a_source_growing_past_the_budget_mid_copy_is_too_large(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The in-copy budget is its own bound, not a second opinion on identity.
+
+    Without it the copy keeps reading until the file stops growing, so the
+    refusal arrives only after an unbounded number of bytes have been written to
+    the staging directory.  The code has to be ``TOO_LARGE``: the growth check
+    fires first, and a caller that gets ``CHANGED_DURING_READ`` would be told the
+    wrong thing about what happened.
+    """
+    root = tmp_path / "root"
+    source = _write(root / "grow.bin", b"a" * 4096)
+    _append_once_during_the_copy(monkeypatch, source, payload=b"b" * 65536)
+    with pytest.raises(MediaSourceRejectedError) as caught:
+        stage_media_source(str(root), "grow.bin", max_bytes=4096)
+    assert caught.value.code is MediaSourceRejectCode.TOO_LARGE
 
 
 def test_the_staging_dir_is_removed_when_the_copy_fails(

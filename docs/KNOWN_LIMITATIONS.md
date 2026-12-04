@@ -36,6 +36,18 @@ harness has a per-mutant timeout. It is not a substitute for an adversarial
 review: a mutant that survives is a statement about the *tests*, not about the
 code, and the campaigns cover the modules they name — not the whole package.
 
+The remediation campaign (`scripts/run_remediation_guard_mutations.py`) adds two
+honest caveats of its own. First, one of its twelve mutants is **equivalent** and
+is labelled as such rather than tuned until it dies: dropping the open-time size
+budget in the staging helper changes *when* an oversize source is refused, not
+*whether*, because the in-copy budget raises the identical `SOURCE_TOO_LARGE`
+code for the same input. A campaign that reported "12/12 killed" here would be
+reporting a number it had engineered. Second, the campaign proves the eleven
+guards it removes are load-bearing *for the assertions in this repository*; it
+does not prove the assertions are the complete set. Two of them were not, and
+were found this way: the before/after `fstat` comparison and the in-copy budget
+each had a test that a *different* check could satisfy.
+
 ## 4. N=3 statistics
 
 Every benchmark in `docs/audits/benchmarks/` runs three trials. With N=3, `p95`
