@@ -104,8 +104,11 @@ jobs:
     runs-on: ubuntu-latest
     # Waves 2-3 added ~700 media-spine tests that encode real MP4s; the suite
     # no longer fits a 30-minute cap on the runner (it hit the cap with zero
-    # failing tests). 75 keeps headroom without masking a genuine hang.
-    timeout-minutes: 75
+    # failing tests). 75 kept headroom until the v3.13.0 remediation round: run
+    # 47239511618 and its siblings were cancelled at exactly 75 minutes with
+    # zero failing tests (CI-1). 110 is a raise only - the cap still catches a
+    # genuine hang, and no test, shard or retry was added.
+    timeout-minutes: 110
     # task-113: deliberately NOT `needs: lint`.  A broken-lint push must never be able to
     # turn the test suite red, and the `lint-fast` rail below already reports lint and
     # version drift in seconds.  tests/unit/test_ci_lint_parity.py enforces this.
@@ -281,7 +284,8 @@ jobs:
   python-parity:
     name: python-parity (${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 75  # see the test job: the integrated suite outgrew 30
+    # see the test job: the integrated suite outgrew 30, then outgrew 75 (CI-1).
+    timeout-minutes: 110
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     strategy:
