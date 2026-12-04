@@ -396,13 +396,13 @@ def test_removing_a_staging_dir_never_touches_anything_else(tmp_path: Path) -> N
 
 def test_an_unrelated_root_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """``commonpath`` raising ``ValueError`` (different drives) is a refusal, not a crash."""
-    import nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging as staging
 
     def _raise(*args: object) -> str:
         raise ValueError("different drives")
 
     _write(tmp_path / "clip.bin", b"payload")  # the file must exist to get this far
-    monkeypatch.setattr(staging.os.path, "commonpath", _raise)
+    # ``os.path`` is the very object the module calls into; monkeypatch restores it.
+    monkeypatch.setattr(os.path, "commonpath", _raise)
     _rejects(_stage(tmp_path, "clip.bin"), MediaSourceRejectCode.REJECTED)
 
 
@@ -414,8 +414,6 @@ def test_the_root_itself_is_not_a_file_below_the_root(tmp_path: Path) -> None:
 def test_an_unstatable_component_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging as staging
-
     _write(tmp_path / "clip.bin", b"payload")
     real_lstat = os.lstat
 
@@ -424,7 +422,7 @@ def test_an_unstatable_component_is_refused(
             raise PermissionError("denied")
         return real_lstat(path)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(staging.os, "lstat", _lstat)
+    monkeypatch.setattr(os, "lstat", _lstat)
     _rejects(_stage(tmp_path, "clip.bin"), MediaSourceRejectCode.REJECTED)
 
 
@@ -462,3 +460,61 @@ def test_a_file_that_cannot_be_opened_is_refused(tmp_path: Path) -> None:
         _rejects(_stage(tmp_path, "closed.bin"), MediaSourceRejectCode.REJECTED)
     finally:
         os.chmod(source, 0o600)
+
+
+def _reading_probe(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """[SEAM: recording wrapper] Count the bytes ``os.read`` hands to the staging copy.
+
+    Only reads whose bytes begin with the payload prefix are counted, so the
+    pytest machinery's own reads (if any) cannot inflate the number.  The wrapper
+    calls the real ``os.read``; nothing about the kernel path is replaced.
+    """
+    reads: list[int] = []
+    real_read = os.read
+    marker = b"budget-probe-"
+    source_fds: set[int] = set()
+
+    def _counting_read(fd: int, length: int) -> bytes:
+        data = real_read(fd, length)
+        # Recognise the source descriptor on its first read (the marker), then
+        # count every later read on that descriptor -- including a short tail.
+        if fd in source_fds or data[: len(marker)] == marker:
+            source_fds.add(fd)
+            reads.append(len(data))
+        return data
+
+    monkeypatch.setattr(os, "read", _counting_read)
+    return reads
+
+
+def test_an_oversize_source_is_refused_without_reading_a_byte(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The 98% gate's hardest case: the budget is enforced *before* the copy.
+
+    ``R07`` deletes the open-time size check, and the copy loop still refuses the
+    same input with the same code -- but only after reading.  So the caller-visible
+    status is not the observable that distinguishes the guard; **bytes read** is:
+    zero with the check, one chunk without it.  (The weaker bound "budget + one
+    chunk" is guaranteed by the in-copy check by construction and cannot tell the
+    two apart.)
+    """
+    payload = b"budget-probe-" + b"x" * (3 * 1024 * 1024)
+    _write(tmp_path / "oversize.bin", payload)
+    reads = _reading_probe(monkeypatch)
+    _rejects(_stage(tmp_path, "oversize.bin", max_bytes=64 * 1024), MediaSourceRejectCode.TOO_LARGE)
+    assert sum(reads) == 0, f"the refusal must not read the source, read {sum(reads)} bytes"
+
+
+def test_a_source_within_the_budget_is_read_exactly_once_and_completely(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = b"budget-probe-" + bytes(range(256)) * 4096
+    _write(tmp_path / "within.bin", payload)
+    reads = _reading_probe(monkeypatch)
+    staged = stage_media_source(str(tmp_path), "within.bin", max_bytes=len(payload))
+    try:
+        assert staged.size == len(payload)
+    finally:
+        staged.cleanup()
+    assert sum(reads) == len(payload), f"read {sum(reads)} of {len(payload)} bytes"
