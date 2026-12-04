@@ -146,20 +146,31 @@ class SliceRevisionDecisionError(MediaSliceError):
 class SliceActor:
     """The authenticated Law R31 actor bound to an operation.
 
-    ``role`` is the role the caller *claims* and ``caller_header_role`` is the
-    optional ``X-Studio-Caller-Role`` value; both are consistency claims only.
-    The durable ``media_slice_actors`` row decides the effective role.
+    Neither field is a client claim (G1 / ID-1).  ``actor_id`` is the principal
+    the deployment binds to its credential -- resolved server-side by
+    :func:`nexus_ai_agent.api.studio_workbench_api.resolve_caller_identity` --
+    and ``role`` is an *optional* server-side assertion.  The durable
+    ``media_slice_actors`` row is the single authority for the media-slice role:
+    ``_require_actor`` re-reads it inside ``BEGIN IMMEDIATE``, refuses any
+    disagreement with a non-``None`` ``role``, and otherwise returns the row's
+    role.  The HTTP surface passes ``role=None`` because the Studio role scale
+    (``studio_viewer``/``studio_operator``/``studio_admin``) is a different
+    vocabulary from the render scale (``studio_admin``/``renderer``); conflating
+    them would silently widen one of the two.
+
+    There is deliberately no caller-role-header field: the header is ignored on
+    this surface, so there is no channel through which a request could assert a
+    role.
     """
 
     actor_id: str
-    role: str
+    role: str | None = None
     status: str = "ACTIVE"
-    caller_header_role: str | None = None
 
     def __post_init__(self) -> None:
         if not self.actor_id:
             raise SliceRequestValidationError("actor_id must be non-empty")
-        if self.role not in ALLOWED_ROLES:
+        if self.role is not None and self.role not in ALLOWED_ROLES:
             raise ActorNotAuthorizedError(f"role {self.role!r} is not permitted")
 
 
@@ -654,8 +665,10 @@ class RealMediaVerticalSliceOrchestrator:
     def _require_actor(self, connection: sqlite3.Connection, actor: SliceActor) -> str:
         """Law R31: the durable row is the authority; return its role.
 
-        The claimed ``role`` and the optional caller-role header must both agree
-        with the row; any disagreement is an :class:`ActorRoleMismatchError`.
+        The server-bound ``role`` must agree with the row; any disagreement is an
+        :class:`ActorRoleMismatchError`.  The check runs inside the caller's
+        ``BEGIN IMMEDIATE`` transaction, so a concurrent revocation cannot slip
+        between the read and the write it authorises.
         """
         row = connection.execute(
             "SELECT role, status FROM media_slice_actors WHERE actor_id = ?",
@@ -668,10 +681,8 @@ class RealMediaVerticalSliceOrchestrator:
         db_role = str(row["role"])
         if db_role not in ALLOWED_ROLES:
             raise ActorNotAuthorizedError(f"actor {actor.actor_id} has no render role")
-        if actor.role != db_role:
-            raise ActorRoleMismatchError("claimed actor role does not match the durable actor role")
-        if actor.caller_header_role is not None and actor.caller_header_role != db_role:
-            raise ActorRoleMismatchError("caller-role header does not match the durable actor role")
+        if actor.role is not None and actor.role != db_role:
+            raise ActorRoleMismatchError("server-bound actor role does not match the durable actor role")
         return db_role
 
     def _transaction(self) -> _ImmediateTransaction:
