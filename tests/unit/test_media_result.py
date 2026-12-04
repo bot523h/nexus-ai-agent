@@ -9,6 +9,7 @@ or has vanished, and an engine message that carries something it should not.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from pathlib import Path
 from typing import Any
@@ -194,7 +195,7 @@ def test_the_gtts_install_hint_keeps_its_single_glyph() -> None:
     [
         "❌ خطای TTS: [Errno 2] No such file: '/srv/app/data/tts/x.mp3'",
         "❌ خطای TTS: https://internal.example/v1/tts failed",
-        "❌ Traceback (most recent call last):\n  File \"x.py\"",
+        '❌ Traceback (most recent call last):\n  File "x.py"',
         "❌ " + "x" * 500,
         "   ",
         "❌",
@@ -235,15 +236,25 @@ def test_require_message_raises_on_a_delivery(tmp_path: Path) -> None:
 
 
 def test_the_decision_is_frozen() -> None:
+    """A caller cannot mutate a decision after it was made."""
     decision = route_image_result({})
 
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         decision.kind = DeliveryKind.SEND_PHOTO  # type: ignore[misc]
 
 
 def test_delivery_kind_is_a_string_enum() -> None:
-    """``class X(str, Enum)`` keeps these usable as plain strings (3.10-safe)."""
-    assert DeliveryKind.SEND_PHOTO == "send_photo"
+    """``class X(str, Enum)`` keeps these usable as plain strings (3.10-safe).
+
+    Compared through ``.value``: the member is a ``str`` subclass, so it
+    compares equal to the plain string, and stating it this way avoids mypy's
+    non-overlapping-equality check on the member's own literal type.
+    ``str(member)`` is NOT the value on 3.11 -- it renders as
+    ``"DeliveryKind.SEND_PHOTO"`` -- which is exactly why the enum must be
+    passed around as the enum and only unwrapped at the edge.
+    """
+    assert DeliveryKind.SEND_PHOTO.value == "send_photo"
+    assert DeliveryKind.SEND_PHOTO == DeliveryKind("send_photo")
     assert isinstance(DeliveryKind.FAILURE, str)
     assert isinstance(route_image_result({}), MediaDelivery)
 

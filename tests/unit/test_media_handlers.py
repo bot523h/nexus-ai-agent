@@ -36,11 +36,15 @@ MP3_BYTES = b"ID3\x04\x00\x00" + b"0" * 64
 
 
 def _drain(handle: object) -> bytes:
-    """The bytes a bound file object holds, read without closing it."""
-    if not hasattr(handle, "read"):
+    """The bytes a sent file object holds, read without closing it.
+
+    Telegram would read the handle at this point; by the time the handler
+    returns it is deliberately closed, so the bytes have to be taken here.
+    """
+    if not isinstance(handle, io.IOBase):
         return b""
     position = handle.tell()
-    data = handle.read()
+    data: bytes = handle.read()
     handle.seek(position)
     return data
 
