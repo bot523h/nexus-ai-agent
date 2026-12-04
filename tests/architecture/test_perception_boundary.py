@@ -166,10 +166,19 @@ def test_manifest_is_data_only_and_offline() -> None:
 def test_the_loudness_model_is_dependency_free() -> None:
     """The budget the pack is gated on must not drag the FFmpeg adapter.
 
-    ``verification/loudness.py`` is imported by the gate *and* by the adapter; it
-    must stay stdlib + ``uncertainty_gum`` so the pure pack lane can reach the
-    same number the engine reports.
+    ``verification/loudness.py`` is imported by exactly two callers:
+    ``verification/perception_gate.py`` and ``verification/adapters.py`` (the
+    verification adapter, not the federation one).  It must stay stdlib +
+    ``uncertainty_gum`` so the pure pack lane can reach the same number the
+    gate reports.
+
+    It is NOT shared with ``creative/federation/adapters.py``, which carries its
+    own BS.1770 implementation (no import of this module exists there); the
+    equality of that implementation with
+    ``creative/audio_engine/loudness_bs1770.py`` is held by
+    ``tests/unit/creative/federation/test_loudness_pair.py``.
     """
+    # Comment-only correction: no assertion below changed.
     path = CREATIVE / "verification" / "loudness.py"
     imports = _imports(path)
     # ``uncertainty_gum`` is the sibling pure module (stdlib + dataclasses only).

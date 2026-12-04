@@ -56,6 +56,10 @@ class FederationSelfCheckReport:
     verdict: str
     dag_digest: str
     passport_digest: str
+    #: Number of engine MANIFESTS in the registry -- not the number of engines
+    #: this self-check executed (it executes exactly one golden pipeline and
+    #: reports which stages the registry declared).  See
+    #: :func:`run_federation_self_check`.
     engine_count: int
     operation_count: int
     checks: tuple[str, ...] = ()
@@ -92,6 +96,13 @@ def run_federation_self_check(
 
     ``workspace_root`` is created if missing; when it is ``None`` a temporary
     directory is used and removed afterwards unless ``keep_workspace`` is set.
+
+    ``engine_count`` in the returned report counts the engine **manifests** the
+    registry declares (``registry.manifests()``); it is NOT the number of
+    engines this self-check executed.  The self-check executes one golden
+    pipeline (``NAGAR-GOLDEN-MEDIA-PIPELINE-V1``) and records which stages that
+    pipeline reports in ``checks``; no field in this report is a per-engine
+    execution count.
     """
     if workspace_root is None:
         owned = True
