@@ -3198,3 +3198,72 @@ Compose's dashboard service runs the full `nexus_ai_agent.api.app:app` in a sepa
 **What the campaign found.** Three defects in this round's own tests, all fixed in the same change. (1) The G2 concurrent-writer test asserted a refusal code while a tight unbounded append loop could push the source past `max_bytes`, so the refusal arrived as `SOURCE_TOO_LARGE` from a different check — measured roughly one failure in ten under load, and it meant the identity comparison was never exercised whenever the budget got there first; the writer is now throttled and bounded. (2) Neither the before/after `fstat` comparison nor the in-copy budget had an assertion that only it could satisfy: a staged copy's digest always describes the bytes actually copied, so "digest matches" proves nothing about a torn snapshot, and an identical refusal code from a second check hides the first. Both are now pinned by deterministically interposing on the first `os.read` of the copy (`test_a_source_changing_mid_copy_is_refused_even_though_the_digest_would_verify`, `test_a_source_growing_past_the_budget_mid_copy_is_too_large`). (3) Two mutants were initially `INVALID` because the matcher compares against `ast.unparse` output, which renders string literals with single quotes; the harness reported that rather than silently accepting a zero-kill result.
 
 **Evidence.** `scripts/run_remediation_guard_mutations.py` (73 s, 12 mutants, three baselines: 244 + 7 + 7 tests); `.github/workflows/ci.yml` job `remediation-guard-mutations` (isolated worktree, `git diff --exit-code` on both trees after the run); `tests/unit/creative/real_media_vertical_slice/test_media_source_staging.py` (19 tests).
+
+## D-0046 — The remediation branch is the platform-bound session branch
+
+**Date:** 2026-12-04. **Status:** accepted clarification (no code change).
+
+**Decision.** The remediation work for v3.13.0 is carried on the branch the platform bound to the authoring
+session (`arena/42cf7335-nexus-ai-agent`). That branch **is** the remediation branch. The branch name is not a
+constitutional requirement: no invariant in `docs/CONSTITUTION.md`, no law and no gate in `nexus_ai_agent.nagar`
+refers to a branch name, and none is added here. A work item is identified by its commit subject, its tests and
+its evidence, not by the ref it happens to sit on. Renaming, re-cutting or rebasing onto a differently named ref
+would invalidate every head-bound artifact in `docs/audits/benchmarks/` for a cosmetic reason, so it is not done.
+
+**Evidence.** `docs/CONSTITUTION.md` (twenty invariants, none of which mentions a branch); `git rev-parse
+--abbrev-ref HEAD` in the authoring session; `docs/audits/benchmarks/*` (each artifact names a 40-hex
+`source_revision`, never a ref).
+
+## D-0047 — LK-1: the claim is a lease, and the lease is fenced by an epoch
+
+**Date:** 2026-12-04. **Status:** accepted; implemented in this round.
+
+**Decision.** A reservation of `(project_id, idempotency_key)` is a **lease**, not a lock. The claims row carries
+`claim_epoch` and `lease_expires_ns`; `NEXUS_MEDIA_SLICE_CLAIM_TTL_S` sets the length, is validated to
+`[60, 86400]` and defaults to `900` (a typo is a configuration error, never a silent clamp). A **live** lease
+refuses a second worker with `409` and says how long is left; an **expired** lease is reclaimed with
+`claim_epoch + 1` and the render runs; every later write (the CAS record, the seal, the rollback) is conditioned
+on the epoch, so the worker that lost its lease gets `ClaimEpochStaleError` (a `409`) instead of sealing a
+passport over the new owner's work. A database written before this change gains both columns on open, and its
+undated `IN_PROGRESS` rows are reclaimable, because nothing is known about whether that worker is alive.
+
+This supersedes the earlier statement in `docs/KNOWN_LIMITATIONS.md` that `IN_PROGRESS` leases are advisory: the
+lease now has a deadline and a fence. What remains true is the operational note — an operator can still see a
+stuck claim, and the reclaim happens on the next attempt rather than on a timer.
+
+**Evidence.** `tests/unit/creative/real_media_vertical_slice/test_claim_lease.py` (24 tests: TTL parsing and
+bounds, live-lease refusal, reclaim with `epoch + 1`, stale-epoch seal refused with no passport written, stale
+worker cannot delete the new owner's row, legacy table migration); mutation mutants `R13`-`R16` in
+`scripts/run_remediation_guard_mutations.py` (all `VALID_KILL`); `src/nexus_ai_agent/creative/
+real_media_vertical_slice/vertical_slice_orchestrator.py` (`_claim_phase_one`, `_record_claim_cas`,
+`_seal_phase_three`, `_abandon_claim`).
+
+## D-0048 — The guard-mutation campaign: 18 mutants, 17 kills, 1 documented equivalent
+
+**Date:** 2026-12-04. **Status:** accepted evidence rule; CI job `remediation-guard-mutations`, `timeout-minutes: 20`.
+
+**Decision.** `scripts/run_remediation_guard_mutations.py` grew from 12 to **18** mutants and now covers the
+remaining load-bearing guards: the lease (`R13`-`R16`: live-lease refusal, the epoch fence at seal, the epoch
+increment on reclaim, the TTL bounds), the request fingerprint's `rational_source_out` field (`R17`, via a new
+`dict_drop` mutation kind -- `dict_set` cannot express "this field is no longer hashed") and the directory
+`fsync` after the CAS rename (`R18`). Result: **17 `VALID_KILL`, 0 survivors, 1 `EQUIVALENT` (`R07`), 0
+`INVALID`**, 142.6 s including three baselines (269 + 7 + 7 tests).
+
+`R07` (the open-time size budget) stays `EQUIVALENT`, with the experiment rather than an assertion: for a source
+larger than the budget, the unmutated module refuses with `SOURCE_TOO_LARGE` after reading **0** bytes and the
+mutant refuses with the **same status and code** after reading **2 097 152** bytes. No caller-visible value
+differs; the check is kept because refusing without copying an oversize file is the point, and a campaign that
+reported `18/18` would be reporting a number it had engineered.
+
+Two gaps were found by mutants that would have been survivors, and were closed before this decision was written:
+nothing proved that `source_out` alone changes the request fingerprint (`R17`), and nothing proved
+`fsync(file) -> os.replace -> fsync(parent)` for the CAS publish (`R18`).
+
+The campaign's shared AST machinery also gained a correctness fix: `replace_stmt` matched the *unparse text* of a
+statement, and a compound statement's text contains its children, so the first hit was the enclosing `try`/`with`
+-- a different mutation from the one written down. It now only replaces leaf statements. Mutants `R11`/`R12` were
+re-reported against the guard they actually target (the AST leak guard) after the fix.
+
+**Evidence.** `scripts/run_remediation_guard_mutations.py`; `scripts/run_wave9_real_media_slice_mutations.py`
+(`dict_drop`, `_is_compound`); `.github/workflows/ci.yml` (`remediation-guard-mutations`, 20 minutes).
+

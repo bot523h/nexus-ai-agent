@@ -775,10 +775,10 @@ jobs:
   # ordering, fixed error codes) and requires the focused suite to go RED.  One
   # mutant is documented as equivalent on its own entry; a survivor fails the job.
   remediation-guard-mutations:
-    name: remediation-guard-mutations (G1/G2/G3/G4 guards, 11 + 1 equivalent)
+    name: remediation-guard-mutations (G1/G2/G3/G4/LK-1/X8/X9 guards, 17 + 1 equivalent)
     runs-on: ubuntu-latest
-    # Measured 73 s locally for 12 mutants including three baseline runs
-    # (244 + 7 + 7 tests).  The budget leaves room for a cold pip install and a
+    # Measured 142.6 s locally for 18 mutants including three baseline runs
+    # (269 + 7 + 7 tests).  The budget leaves room for a cold pip install and a
     # slower runner without borrowing from another job.
     timeout-minutes: 20
     env:

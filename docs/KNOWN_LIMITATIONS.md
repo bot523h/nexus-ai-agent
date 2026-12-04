@@ -20,13 +20,22 @@ was corrected to "Local" because the store is exactly that.
 *What would change it:* a single ledger absorbing the slice's passports, which is
 a design change, not a patch.
 
-## 2. `IN_PROGRESS` claim leases are advisory
+## 2. `IN_PROGRESS` claim leases have a deadline, not a reaper
 
-A crashed worker leaves a claim in `IN_PROGRESS`. The lease semantics and the
-reclaim path are described in `docs/DECISION_LOG.md`; until a lease-expiry
-reclaim exists, the honest statement is that a claim can be stuck and an operator
-may have to intervene. This is tracked as MS-2 and was **not** delivered in this
-round — see the DEFERRED list in the remediation report.
+A crashed worker used to leave a claim in `IN_PROGRESS` forever: the retry got a
+permanent `409`. Since LK-1 (D-0047) the row carries `claim_epoch` and
+`lease_expires_ns`, `NEXUS_MEDIA_SLICE_CLAIM_TTL_S` ([60, 86400], default 900)
+sets the length, an expired lease is reclaimed with `claim_epoch + 1`, and every
+later write is fenced on the epoch, so the worker that lost the lease cannot seal
+or delete. What is still true — and this is the limitation — is that the reclaim
+happens *on the next attempt*, not on a timer: nothing sweeps expired claims, no
+metric reports them, and a key nobody retries stays claimed with an expired lease
+until someone does. An operator looking at a stuck slice still has to intervene.
+
+*What would change it:* a sweeper (or a lease index and a dashboard query) that
+reclaims or reports expired claims without a retry, plus a test that a reclaim by
+the sweeper and a reclaim by a retry cannot both win — that is the epoch fence's
+job, and it would need its own negative control.
 
 ## 3. Mutation-harness limits
 
