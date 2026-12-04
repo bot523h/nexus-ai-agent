@@ -18,8 +18,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.dashboard import router as dashboard_router
+from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.studio import router as studio_router
 from nexus_ai_agent.api.studio_ibpc import router as studio_ibpc_router
 from nexus_ai_agent.api.studio_production_dr_api import install_production_dr_routes
@@ -707,9 +707,7 @@ async def create_video_edit_job(
             await asyncio.to_thread(validate_url, normalized_url)
         except SSRFBlockError as exc:
             log_api_failure("VIDEO_URL_REJECTED", exc)
-            raise HTTPException(
-                status_code=400, detail=safe_detail("VIDEO_URL_REJECTED")
-            ) from exc
+            raise HTTPException(status_code=400, detail=safe_detail("VIDEO_URL_REJECTED")) from exc
         source = normalized_url
         input_data = {
             "source_type": "url",

@@ -49,8 +49,14 @@ PUBLIC_POST_ROUTES: dict[str, tuple[int, str]] = {
         403,
         "the PWA lane answers 403 for the missing CSRF marker before any session or body check",
     ),
-    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/close": (403, "CSRF marker first"),
-    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns": (403, "CSRF marker first"),
+    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/close": (
+        403,
+        "CSRF marker first",
+    ),
+    "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns": (
+        403,
+        "CSRF marker first",
+    ),
     "/studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns/{turn_id}/approve": (
         403,
         "CSRF marker first",

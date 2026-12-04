@@ -11,7 +11,6 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.adapters.studio_principal_auth import (
     PrincipalAuthenticationError,
     ProjectMembershipAuthorizer,
@@ -19,6 +18,7 @@ from nexus_ai_agent.adapters.studio_principal_auth import (
     durable_studio_auth_path,
 )
 from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
+from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.studio_session import require_studio_caller
 from nexus_ai_agent.creative.packs.runtime import build_runtime_registry
 from nexus_ai_agent.creative.studio.production_dr import DisasterRecoveryError
@@ -1375,9 +1375,7 @@ async def verify_disaster_recovery_bundle(
                 # A bundle *name* that cannot be a name (a traversal, a blank)
                 # is the caller's error and is caught before any I/O.
                 log_api_failure("INVALID_REQUEST", exc)
-                raise HTTPException(
-                    status_code=400, detail=safe_detail("INVALID_REQUEST")
-                ) from exc
+                raise HTTPException(status_code=400, detail=safe_detail("INVALID_REQUEST")) from exc
             payload: dict[str, Any] = dict(report.to_dict())
             payload["project_id"] = project_id
             payload["bundle"] = body.bundle

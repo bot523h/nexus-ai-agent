@@ -1213,9 +1213,7 @@ async def l4_certification_readiness(request: Request) -> dict[str, object] | JS
         # The message can name a keyring path or a ledger invariant; the body
         # carries the fixed code and the log carries the exception.
         log_api_failure("LEDGER_INTEGRITY_ERROR", exc)
-        raise HTTPException(
-            status_code=503, detail=safe_detail("LEDGER_INTEGRITY_ERROR")
-        ) from exc
+        raise HTTPException(status_code=503, detail=safe_detail("LEDGER_INTEGRITY_ERROR")) from exc
     except (OSError, sqlite3.Error) as exc:
         # W4: a keyring or ledger on a vanished/unreadable volume raises
         # OSError (or sqlite3.Error) from the read path.  That is "not ready",
