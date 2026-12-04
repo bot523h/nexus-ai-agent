@@ -337,7 +337,7 @@ source of truth. **Real** = wired to a working engine with tests.
 | ⚠️ Simulated | — none. The last ten canned replies (`/vision`, `/leaderboard`, `/mod_config`, `/warn`, `/mute`, `/unmute`, `/reputation`, `/viral_preview`, `/viral_stats`, `/viral_post`) were replaced by real surfaces in the 2026-10-15 full-audit remediation (`bot/surface/moderation.py`, `bot/surface/viral.py`). |
 | ❌ Not registered | `/companion`, `/analyze` — listed in older READMEs, never registered as handlers; the personas are reached through auto-routing of ordinary messages. |
 
-Every registered command resolves to a real engine; the
+Every registered command resolves to a real engine (scope: Telegram commands; creative engine status: see docs known-limitations register); the
 `tests/unit/test_surface_registration.py` guard fails CI if a stub string
 reappears. Moderation and viral commands are owner-only except `/reputation`
 for your own score (see `bot/surface/moderation.py`, `bot/surface/viral.py`).

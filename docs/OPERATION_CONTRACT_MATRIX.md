@@ -1,5 +1,7 @@
 # Operation Contract Matrix & Truth Table
 
+> SNAPSHOT as of 2026-12-04; authoritative counts: OPERATION_TRUTH.json
+
 > **Dated record — not the live view.** This page is the 2026-09-24 Mission-B
 > snapshot (anchor `035a896`, runtime registry 57, 80-operation universe). The
 > **live** matrix is the generated [`OPERATION_CONTRACT_MATRIX.md`](../OPERATION_CONTRACT_MATRIX.md)
@@ -8,7 +10,7 @@
 > byte by `python -m nexus_ai_agent.nagar --check`. Numbers below are historical.
 >
 > **Amendment 2026-11-30:** the universe is 114 operations (catalogue 70,
-> runtime registry 94, executable surface 9), and `color.white_balance`,
+> runtime registry 94, executable surface 12), and `color.white_balance`,
 > `color.hdr_tonemap`, `color.deband_denoise` became registered delivery-pack
 > operations, so their rows here record a pre-closure state.
 
