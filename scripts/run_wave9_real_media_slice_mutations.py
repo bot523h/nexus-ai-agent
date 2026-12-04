@@ -145,9 +145,27 @@ def _drop_if(node: ast.AST, match: str, index: int) -> None:
     block.remove(statement)
 
 
+def _is_compound(statement: ast.stmt) -> bool:
+    """True when the statement owns a body, so its unparse contains its children.
+
+    Matching a compound statement would replace the *enclosing* ``try``/``with``
+    (whose unparse text contains the target as a substring), which is a different
+    mutation from the one described.  A replacement is only ever applied to a
+    leaf statement; the search then has to look inside the compound bodies, which
+    :func:`_statement_blocks` already visits.
+    """
+    for field in ("body", "orelse", "finalbody", "handlers"):
+        value = getattr(statement, field, None)
+        if isinstance(value, list) and value:
+            return True
+    return False
+
+
 def _replace_stmt(node: ast.AST, match: str, replacement: str) -> None:
     for block in _statement_blocks(node):
         for position, statement in enumerate(block):
+            if _is_compound(statement):
+                continue
             if match in ast.unparse(statement):
                 block[position : position + 1] = ast.parse(replacement).body
                 return
