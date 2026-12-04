@@ -3348,3 +3348,14 @@ re-reported against the guard they actually target (the AST leak guard) after th
   under D9 is **unknown** — no `WindowPolicy` symbol or `900` window constant exists to anchor it, so
   the D9 item cannot be resolved to a concrete code object and is recorded as PARTIAL rather than
   claimed resolved.
+
+- **r25 (2026-12-04, v3.13.0 remediation round — ADDENDUM-7 STEP 1, owner-directed):** PR #385
+  (`arena/master-v3-13-l4-remediation-closure`, head `cd4e8eb10b7efc017a2cd3705cc7316132792656`,
+  5 commits, 6 files) was **merged into `origin/main`** by `bot523h` at
+  **2026-12-04T16:13:56Z**, merge commit `3c7c85474a76cd31adf1dd371da4ca05feb7465f`. This moves
+  `origin/main` from `f463a9f66c3af53ec4063ef81a3145838c97b6b0` to `3c7c85474a76cd31adf1dd371da4ca05feb7465f`.
+  The branch merged `origin/main` with a plain `git merge --no-ff` (no rebase). The only conflict was
+  `docs/README.md` (a head-bound benchmark index table); resolved by taking main's version per the
+  merge rules for generated/head-bound files. Main's only changes vs the old base were docs and
+  benchmark artifacts (no `src/` changes); `.github/workflows/ci.yml` is a strict superset (main did
+  not touch it), so no CI step is lost.
