@@ -67,6 +67,22 @@ FORBIDDEN_PROVIDER_SDKS = frozenset(
 )
 
 
+#: The Wave 7 multi-host DR package is the one reviewed ``sqlite3`` user inside
+#: ``execution/``: the mission mandates a SQLite WAL ledger (``BEGIN IMMEDIATE``
+#: fencing tokens, Chandy-Lamport consistent cuts) plus a read-only relational
+#: integrity check of the restored backup — with no ORM, no adapter and no
+#: service, stdlib ``sqlite3`` only. Every other module in the package stays
+#: database-free; the allowlist is exact (see
+#: ``test_sqlite_ledger_allowlist_is_exact``), so a new ledger must be reviewed.
+SQLITE_LEDGER_MODULES = frozenset(
+    {
+        "multihost_fencing_and_dr/fenced_lease_consensus.py",
+        "multihost_fencing_and_dr/chandy_lamport_snapshot.py",
+        "multihost_fencing_and_dr/remote_cas_dr_verifier.py",
+    }
+)
+
+
 def _imports(path: Path) -> tuple[set[str], set[str]]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     roots: set[str] = set()
@@ -105,8 +121,24 @@ def _imported_names(path: Path, module: str) -> set[str]:
 def test_whole_execution_package_is_provider_neutral() -> None:
     for path in EXECUTION.rglob("*.py"):
         roots, _ = _imports(path)
-        offending = roots & FORBIDDEN_PROVIDER_SDKS
+        forbidden = FORBIDDEN_PROVIDER_SDKS
+        if path.relative_to(EXECUTION).as_posix() in SQLITE_LEDGER_MODULES:
+            forbidden = forbidden - {"sqlite3"}
+        offending = roots & forbidden
         assert not offending, f"{path.name} imports a forbidden dependency: {offending}"
+
+
+def test_sqlite_ledger_allowlist_is_exact() -> None:
+    """Only the reviewed Wave 7 ledgers touch ``sqlite3``; each of them really does."""
+    importers = {
+        path.relative_to(EXECUTION).as_posix()
+        for path in EXECUTION.rglob("*.py")
+        if "sqlite3" in _imports(path)[0]
+    }
+    assert importers == SQLITE_LEDGER_MODULES, (
+        f"sqlite3 importers under execution/: {sorted(importers)}; "
+        f"reviewed allowlist: {sorted(SQLITE_LEDGER_MODULES)}"
+    )
 
 
 def test_execution_package_imports_no_adapter() -> None:

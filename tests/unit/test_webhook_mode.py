@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Generator
 from types import SimpleNamespace
 from typing import Any
 
@@ -39,11 +40,11 @@ class StubApplication:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_api_state():
+def _isolate_api_state() -> Generator[None, None, None]:
     """Remove state keys set by a test so tests never leak into each other."""
     yield
     for key in ("webhook_application", "webhook_secret"):
-        api_app.state._state.pop(key, None)  # type: ignore[attr-defined]
+        api_app.state._state.pop(key, None)
 
 
 # ── run-mode selection priority ───────────────────────────────────────
@@ -341,13 +342,18 @@ def test_webhook_failure_cleans_acquired_resources(
     class FakeApp:
         def __init__(self) -> None:
             self.events: list[str] = []
-            self.bot_data = {"job_queue": FakeQueue(self.events)}
+            self.bot_data: dict[str, Any] = {"job_queue": FakeQueue(self.events)}
             self.bot = self
 
         async def initialize(self) -> None:
             self.events.append("initialize")
             if failure_phase == "initialize":
                 raise RuntimeError("initialize boom")
+
+        async def post_init(self, application: Any) -> None:
+            queue = self.bot_data["job_queue"]
+            await queue.acquire_ownership()
+            await queue.resume_pending()
 
         async def start(self) -> None:
             self.events.append("start")
@@ -393,6 +399,11 @@ def test_webhook_failure_cleans_acquired_resources(
                 log_level="info",
             )
         )
+    assert application.bot_data["startup_status"] == {
+        "state": "failed",
+        "phase": "webhook_startup",
+        "degraded": False,
+    }
     assert application.events.count("shutdown") == 1
     assert application.events.count("queue_shutdown") == 1, (
         "every cleanup path must release queue ownership exactly once"
@@ -438,11 +449,17 @@ def test_webhook_acquires_ownership_before_recovery(
     class Recorder:
         def __init__(self) -> None:
             self.events: list[str] = []
-            self.bot_data = {"job_queue": RecorderQueue(self.events)}
+            self.bot_data: dict[str, Any] = {"job_queue": RecorderQueue(self.events)}
             self.bot = self
 
         async def initialize(self) -> None:
             self.events.append("initialize")
+
+        async def post_init(self, application: Any) -> None:
+            queue = self.bot_data["job_queue"]
+            await queue.acquire_ownership()
+            await queue.resume_pending()
+            self.bot_data["startup_status"] = {"state": "ready", "degraded": False}
 
         async def start(self) -> None:
             self.events.append("start")
@@ -633,3 +650,268 @@ def test_cleanup_without_a_queue_is_a_no_op() -> None:
     _cleanup(app)
 
     assert app.events == ["app_shutdown"]
+
+
+# ── task-283 follow-up: backstop ownership decisions + cleanup failure paths ──
+
+
+def _install_uvicorn_double(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeConfig:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+    class FakeServer:
+        def __init__(self, _config: Any) -> None:
+            pass
+
+        async def serve(self) -> None:
+            return None
+
+    monkeypatch.setitem(
+        sys.modules, "uvicorn", SimpleNamespace(Config=FakeConfig, Server=FakeServer)
+    )
+
+
+def _backstop_application(*, establish: bool, with_queue: bool = True) -> Any:
+    """Composition double whose post_init optionally establishes ownership."""
+
+    class Queue:
+        def __init__(self, events: list[str]) -> None:
+            self.events = events
+
+        async def acquire_ownership(self) -> None:
+            self.events.append("acquire_ownership")
+
+        async def resume_pending(self) -> None:
+            self.events.append("resume")
+
+        async def shutdown(self) -> None:
+            self.events.append("queue_shutdown")
+
+    class App:
+        def __init__(self) -> None:
+            self.events: list[str] = []
+            self.bot_data: dict[str, Any] = {}
+            if with_queue:
+                self.bot_data["job_queue"] = Queue(self.events)
+            self.bot = self
+
+        async def initialize(self) -> None:
+            self.events.append("initialize")
+
+        async def post_init(self, application: Any) -> None:
+            self.events.append("post_init")
+            if establish:
+                queue = application.bot_data.get("job_queue")
+                if queue is not None:
+                    await queue.acquire_ownership()
+                application.bot_data["queue_ownership"] = {"acquired": True}
+                if queue is not None:
+                    await queue.resume_pending()
+
+        async def start(self) -> None:
+            self.events.append("start")
+
+        async def set_webhook(self, **_: Any) -> None:
+            self.events.append("webhook")
+
+        async def stop(self) -> None:
+            self.events.append("stop")
+
+        async def shutdown(self) -> None:
+            self.events.append("shutdown")
+
+    return App()
+
+
+def test_backstop_skips_when_post_init_established_ownership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Production path: ownership+recovery run once inside post_init only."""
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    _install_uvicorn_double(monkeypatch)
+    app = _backstop_application(establish=True)
+    asyncio.run(
+        webhook_module._serve_webhook(
+            application=app,
+            api_app=object(),
+            webhook_url="https://example.test/webhook",
+            webhook_secret=SECRET,
+            host="127.0.0.1",
+            port=8000,
+            log_level="info",
+        )
+    )
+    assert app.events.count("acquire_ownership") == 1
+    assert app.events.count("resume") == 1
+    assert app.events.index("resume") < app.events.index("start")
+
+
+def test_backstop_fires_when_post_init_did_not_establish_ownership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fail closed: no ownership marker -> the webhook root acquires and recovers."""
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    _install_uvicorn_double(monkeypatch)
+    app = _backstop_application(establish=False)
+    asyncio.run(
+        webhook_module._serve_webhook(
+            application=app,
+            api_app=object(),
+            webhook_url="https://example.test/webhook",
+            webhook_secret=SECRET,
+            host="127.0.0.1",
+            port=8000,
+            log_level="info",
+        )
+    )
+    assert app.events.count("acquire_ownership") == 1
+    assert app.events.count("resume") == 1
+    assert app.events.index("acquire_ownership") < app.events.index("resume")
+    assert app.events.index("resume") < app.events.index("start")
+
+
+def test_backstop_tolerates_composition_without_job_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compositions that expose no queue must still serve and shut down cleanly."""
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    _install_uvicorn_double(monkeypatch)
+    app = _backstop_application(establish=True, with_queue=False)
+    asyncio.run(
+        webhook_module._serve_webhook(
+            application=app,
+            api_app=object(),
+            webhook_url="https://example.test/webhook",
+            webhook_secret=SECRET,
+            host="127.0.0.1",
+            port=8000,
+            log_level="info",
+        )
+    )
+    assert "start" in app.events
+    assert app.events.index("start") < app.events.index("stop")
+
+
+def test_webhook_startup_failure_attaches_cleanup_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Primary startup failure + failing cleanup -> note attached, primary raised."""
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    _install_uvicorn_double(monkeypatch)
+
+    class FailingQueue:
+        def __init__(self, events: list[str]) -> None:
+            self.events = events
+
+        async def acquire_ownership(self) -> None:
+            self.events.append("acquire_ownership")
+
+        async def resume_pending(self) -> None:
+            self.events.append("resume")
+
+        async def shutdown(self) -> None:
+            raise RuntimeError("queue boom")
+
+    class App:
+        def __init__(self) -> None:
+            self.events: list[str] = []
+            self.bot_data: dict[str, Any] = {"job_queue": FailingQueue(self.events)}
+            self.bot = self
+
+        async def initialize(self) -> None:
+            self.events.append("initialize")
+
+        async def post_init(self, application: Any) -> None:
+            queue = application.bot_data["job_queue"]
+            await queue.acquire_ownership()
+            application.bot_data["queue_ownership"] = {"acquired": True}
+            await queue.resume_pending()
+            raise RuntimeError("primary boom")
+
+        async def start(self) -> None:  # pragma: no cover - startup never reaches it
+            self.events.append("start")
+
+        async def set_webhook(self, **_: Any) -> None:  # pragma: no cover
+            self.events.append("webhook")
+
+        async def stop(self) -> None:
+            self.events.append("stop")
+
+        async def shutdown(self) -> None:
+            self.events.append("app_shutdown")
+
+    app = App()
+    with pytest.raises(RuntimeError, match="primary boom") as excinfo:
+        asyncio.run(
+            webhook_module._serve_webhook(
+                application=app,
+                api_app=object(),
+                webhook_url="https://example.test/webhook",
+                webhook_secret=SECRET,
+                host="127.0.0.1",
+                port=8000,
+                log_level="info",
+            )
+        )
+    notes = getattr(excinfo.value, "__notes__", [])
+    if hasattr(excinfo.value, "add_note"):
+        assert any("webhook cleanup also failed" in note for note in notes), notes
+    assert app.events == ["initialize", "acquire_ownership", "resume", "app_shutdown"]
+
+
+def test_cleanup_raises_when_application_shutdown_fails() -> None:
+    """An application.shutdown() failure surfaces, after the queue still stops."""
+    queue = _CleanupQueue([])
+    app = _CleanupApp(queue=queue)
+    app.initialized = True
+    app.started = True
+    app.shutdown_fails = True
+
+    with pytest.raises(RuntimeError, match="shutdown boom"):
+        _cleanup(app)
+
+    assert queue.events == ["queue_shutdown"]
+    assert queue.lock_held is False
+
+
+def test_webhook_job_queue_returns_none_when_probe_raises() -> None:
+    """A bot_data probe that raises must not take the cleanup boundary down."""
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    class BadApplication:
+        @property
+        def bot_data(self) -> dict[str, Any]:
+            raise RuntimeError("probe boom")
+
+    assert webhook_module._webhook_job_queue(BadApplication()) is None
+
+
+def test_run_webhook_publishes_application_and_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_webhook registers the app/secret on api_app state, then serves."""
+    from nexus_ai_agent.bot import webhook as webhook_module
+
+    calls: list[Any] = []
+
+    def fake_run(coro: Any) -> None:
+        calls.append(coro)
+        coro.close()  # never awaited: avoid 'coroutine was never awaited' noise
+
+    monkeypatch.setattr("asyncio.run", fake_run)
+    settings = SimpleNamespace(
+        webhook_url="https://example.org/webhook/telegram",
+        webhook_secret="stripe-secret",
+        log_level="INFO",
+    )
+    application = StubApplication()
+    webhook_module.run_webhook(application, settings=settings)  # type: ignore[arg-type]
+
+    assert len(calls) == 1
+    assert api_app.state.webhook_application is application
+    assert api_app.state.webhook_secret == "stripe-secret"

@@ -105,12 +105,129 @@ credentials ([ADR 0006](adr/0006-capability-pack-trust-root.md)):
   `tests/architecture/test_pack_trust_boundary.py` fails if one appears,
   and `scripts/pack_trust_mutations.py` proves the guards kill 12 attacks.
 
+## 4c. Real-media slice actor identity (before/after)
+
+The Wave 9 real-media slice is authenticated by the **shared** Studio dashboard
+credential, so the `actor_id` is a client *claim*; the response states
+`identity_assurance = SHARED_CREDENTIAL_ASSERTED_ACTOR` (response body only, never
+inside the signed passport).
+
+- **Before:** the HTTP surface treated `X-Studio-Caller-Role` as the authority (it had
+  to be in an allow-list and equal the body `actor_role`), while the orchestrator read
+  `media_slice_actors` only to require `status = ACTIVE` and a DB role in
+  `ALLOWED_ROLES`. The passport recorded the *body* role, so a caller holding only the
+  shared token could seal a passport naming any allowed role, and a forged header+body
+  pair was accepted.
+- **After:** the durable `media_slice_actors` row is the single authority. The body role
+  and the header are claims compared with the DB role inside the claim's
+  `BEGIN IMMEDIATE`; a disagreement is `403` with the fixed code
+  `ACTOR_ROLE_MISMATCH` (the DB role is never echoed). The passport and the revision
+  decision use the DB role. The seal re-reads the row inside its own short transaction
+  (status `ACTIVE`, role equal to the role captured at the start of the run) and rolls
+  the claim back on failure. A replay is re-authorized, and a different actor reusing
+  the key is a `409` conflict.
+
+Enforcing tests: `tests/unit/creative/real_media_vertical_slice/test_actor_role_authority.py`,
+`tests/unit/api/test_studio_real_media_slice_actor_authority.py`, and mutants `M71`–`M77`
+in `scripts/run_wave9_real_media_slice_mutations.py`.
+
 ## 5. Secrets and configuration
 
 - No secret has a default value. Missing credentials disable the feature (for example: no `GEMINI_API_KEY` ⇒ the paid image path stays closed) rather than degrading silently.
 - `.env.example` documents all 78 settings; the deployment runbook documents rotation ([`../ops/DEPLOY_RUNBOOK.md`](../ops/DEPLOY_RUNBOOK.md)).
 - Consent flags that widen the boundary (`NEXUS_LLM_STRICT_PRIVACY`, `slideshow_allow_image_upload`, `ai_memory_enabled`) are opt-in and fail closed.
 - The bot is private by construction: an empty allow-list means *nobody*, not *everybody*.
+
+## 5a. Studio role elevation — the gateway key trust model
+
+Boundary law: **R32** in [`MODULE_MAP.md` §3](MODULE_MAP.md#3-boundary-laws--enforcement),
+which names every enforcing test for the rules below.
+
+**Default: operator-only.** A Studio caller's role comes from the deployment, not
+from the request: `NEXUS_STUDIO_ACTOR_ROLES_JSON` (per-actor) or
+`NEXUS_STUDIO_CALLER_ROLE` (default `studio_operator`), for the actor named by
+`NEXUS_STUDIO_CALLER_ACTOR_ID` (default `studio-session`). The request body
+carries **no** identity at all — `actor_id` and `actor_role` are not fields of
+the vertical-slice request, and a stale client that sends them gets `422`. An
+unsigned `X-Studio-Caller-Role` may only *restate* the bound role. With no
+gateway key configured, an `X-Studio-Role-Signature` is ignored outright and
+elevation is impossible — `src/nexus_ai_agent/api/studio_role_gateway.py`,
+`tests/unit/test_studio_role_gateway.py::TestOperatorOnlyDefault`.
+
+**Why the previous scheme was removed.** `NEXUS_STUDIO_ROLE_SIGNING_KEY` fell back
+to `NEXUS_DASHBOARD_TOKEN`, the one credential every Studio client already holds,
+and the signed payload was `f"{actor_id}:{role}"` — no audience, no expiry, no
+nonce. Every token holder could mint `studio_admin` and replay it forever, so the
+privilege boundary was fictional. That path is gone;
+`TestServerBoundRoleAuthority::test_the_legacy_role_signing_key_no_longer_elevates`
+is the regression.
+
+**Opt-in elevation.** `NEXUS_STUDIO_GATEWAY_ROLE_KEY` is a *separate* secret held by
+one trusted gateway (a reverse proxy or an identity broker), never by a browser or
+an API client. It must be ≥ 32 bytes with ≥ 16 distinct byte values and is compared
+constant-time (`hmac.compare_digest`) against every other configured secret; a key
+that is short, uniform or shared answers `503` with a stable code
+(`studio_role_gateway_key_*`) and serves nothing. The gateway signs an assertion —
+HMAC-SHA256 over the RFC 8785 (JCS) bytes of
+`{"actor_id", "aud": "nexus-studio", "exp", "iat", "nonce", "role"}` — valid for at
+most 300 s, with at most 30 s of clock lead, bound to the request's actor, and
+spendable exactly once. Its two segments are decoded with a strict base64url
+decoder (one spelling per byte string), so the signed bytes are a function of the
+wire text.
+
+The nonce ledger is a SQLite table in an operator-configured file
+(`NEXUS_STUDIO_ROLE_GATEWAY_DB`): there is no temporary-directory default and
+`:memory:` is refused, because a replay cache a restart or a second worker can
+forget is not a replay cache. Acceptance and pruning share one skew constant, so
+a row always outlives the last instant its assertion is acceptable: a row is kept
+at most `30 s` (clock lead) `+ 300 s` (lifetime) `+ 30 s` (prune skew) `= 360 s`
+after the validation that created it —
+`TestReplayBoundary::test_the_documented_retention_bound_is_the_arithmetic_of_the_constants`.
+
+**Inside the write lock.** A valid assertion elevates one request. Waiting for that
+lock is unbounded, so *everything that decides the outcome is read after it is
+held*: the clock, the persisted clock high-water mark (a clock wound backwards past
+it answers `503` instead of re-opening a window whose nonces were already pruned),
+the validity window re-checked against that post-lock instant, and only then the
+actor's directory row, which must be `ACTIVE` and already hold the asserted role
+(Invariant 17). The nonce is looked up last, so a refused request never burns it. An
+actor revoked between request parsing and the transaction is refused and keeps its
+nonce unspent.
+
+**And once more before the seal.** The transaction proves the grant at the instant
+the nonce is spent, which is not the instant the passport is sealed. An elevated
+request asks the directory again, as late as it can
+(`verify_actor_authority()`), so a revocation that lands in between still wins:
+`403` for a withdrawn grant, `404` for a row that is gone. The whole resolution —
+it opens SQLite and can wait on another worker's lock — runs in a worker thread,
+never on the event loop.
+
+**If the key leaks.** Assume elevation to the roles the directory grants, for at most
+300 s per assertion, for actors that are `ACTIVE` — nothing the directory does not
+already allow, and nothing replayable. Response: set the affected actors to `REVOKED`
+(instant, enforced in-transaction), then rotate: generate a new key
+(`python -c "import secrets; print(secrets.token_urlsafe(32))"`), update the gateway
+and the deployment together, and restart. Removing the variable entirely is always a
+safe state — the surface falls back to operator-only. Key material is never logged:
+`GatewayRoleKey` renders a truncated fingerprint and `'[redacted]'`.
+
+**Auth first, then the body.** FastAPI parses the request body *before* it solves
+dependencies, so a router that relies on `Depends(require_studio_caller)` alone
+answers an unauthenticated caller's syntactically invalid JSON with
+`422 json_invalid` — schema information leaked ahead of any credential check.
+The Studio workbench router therefore pins the required response order with a
+route class (`_AuthFirstRoute` in `src/nexus_ai_agent/api/studio_workbench_api.py`):
+on every body-bearing POST route the shared Studio credential is verified *before*
+the body is read or parsed, so the answers come in the order `401` first, then
+`400`/`422`, then `403` — a misconfiguration `503` also lands after the `401`.
+The pre-check is side-effect free (it never resolves the caller identity, never
+opens the gateway nonce store) and the dependency check stays in place as defence
+in depth; the OpenAPI schema is byte-identical. The ordering is pinned by
+`tests/unit/test_studio_workbench_api.py::TestAuthFirstOrdering` and attacked by
+mutants `A24`-`A26`.
+
+Mutation evidence: `A01`-`A26` in `scripts/run_stage5_workbench_memory_mutations.py`
+(CI runs the whole campaign and requires 101/101 `VALID_KILL`).
 
 ## 6. Review checklist for a boundary-touching PR
 

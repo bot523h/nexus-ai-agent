@@ -176,4 +176,70 @@ key = message identity) → worker ``creative_render`` → packs runtime registr
   two-second clips through the whole chain with the imageio-ffmpeg binary;
   `tests/architecture/test_creative_channels.py` ratchets the wiring.
 
+## 10. Role authority on the Workbench HTTP surface (2026-11-30)
+
+The Stage 5 vertical slice is reachable over HTTP at
+`/api/studio/v2/workbench/*` (`api/studio_workbench_api.py`). That surface seals
+provenance passports, so *who the caller is* is a capability decision, not a
+presentation detail — and the request is the one place that answer may never come
+from.
+
+**The ladder.** `studio_viewer` < `studio_operator` < `studio_admin`
+(`api/studio_role_gateway.py::STUDIO_ROLES`, ordered least → most authority;
+`ROLE_ALIASES` accepts the bare spellings `viewer`/`operator`/`admin`). Only
+`studio_operator` and `studio_admin` may seal a passport; `studio_viewer` is
+refused with 403 at the surface *and* again by Law R31 inside the orchestrator's
+write lock.
+
+**Where a role comes from.** The server binds it: `NEXUS_STUDIO_ACTOR_ROLES_JSON`
+(per-actor map) falling back to `NEXUS_STUDIO_CALLER_ROLE`, default
+`studio_operator`, for the actor named by `NEXUS_STUDIO_CALLER_ACTOR_ID` (default
+`studio-session`). `X-Studio-Caller-Role` is an unsigned client header — it may
+only *restate* the bound role, never raise it. The request body names **no**
+identity whatsoever: `actor_id` and `actor_role` are not fields of
+`VerticalSliceRequest`, and a client that still sends them is refused with `422`
+by the strict model rather than quietly ignored. Nothing in a request can promote
+its own sender, because a request can no longer say who sent it.
+
+**The one elevation path, and it is off by default.** With no
+`NEXUS_STUDIO_GATEWAY_ROLE_KEY` configured, `authorize_role_elevation()` returns
+`None`, the `X-Studio-Role-Signature` header is never parsed, and no request can be
+elevated — the deployment is *operator-only* and that is the posture we expect most
+deployments to keep. A deployment that genuinely needs elevation provisions a
+dedicated gateway key held by **one** trusted gateway (a reverse proxy or identity
+broker, never a browser or an API client), and that gateway issues a
+single-use assertion:
+
+| Property | Rule |
+|---|---|
+| Key | ≥ 32 bytes, ≥ 16 distinct byte values, constant-time-proven different from every other configured secret — otherwise 503, never a weaker mode |
+| Wire format | `X-Studio-Role-Signature: v2.<base64url(payload)>.<hex HMAC-SHA256>`, decoded with a strict base64url decoder (exactly one spelling per byte string) |
+| Payload | RFC 8785 (JCS) canonical bytes of exactly `{actor_id, aud, exp, iat, nonce, role}`, `aud == "nexus-studio"` |
+| Lifetime | `exp - iat` ≤ 300 s, `iat` ≤ 30 s ahead of the server; every instant is an `int` of nanoseconds from `time.time_ns()`, so no boundary is ever decided in binary64 |
+| Binding | the assertion names the actor making the request and a role that actor already holds in the gateway directory |
+| Store | an operator-configured SQLite file (`NEXUS_STUDIO_ROLE_GATEWAY_DB`) — no temporary-directory default, `:memory:` refused, otherwise 503 |
+| Single use | the nonce is spent in that durable ledger under `BEGIN IMMEDIATE` and pruned once it can no longer be accepted (at most 360 s after validation: 30 s lead + 300 s lifetime + 30 s prune skew), so a restart or a second worker cannot re-open the window |
+| Post-lock reads | waiting for the write lock is unbounded, so the clock, the persisted clock high-water mark (a backwards clock answers 503), the validity window and the directory grant are all read *after* the lock is held; the nonce is touched last, so a refused request never burns it |
+| Scope | exactly one request — elevation is never cached, the actor's `ACTIVE` row is re-read inside the write lock *before* the nonce is spent (Invariant 17), and the grant is proven **once more** immediately before the passport is sealed, so a revocation mid-flight refuses the call (403 withdrawn, 404 vanished) and leaves nothing sealed |
+
+The predecessor scheme (an HMAC over `f"{actor_id}:{role}"` keyed by the shared
+dashboard token) is **removed, not deprecated**: its key was the credential every
+Studio client already held, so any client could mint `studio_admin`, and the payload
+carried no audience, expiry or nonce. Same anti-silent-degradation rule as §7 and
+ADR 0006 — a boundary that cannot be enforced is refused, never approximated. The
+key trust model, blast radius and the revoke-then-rotate procedure live in
+[`SECURITY.md`](SECURITY.md) §5a; the decision is in
+[`../DECISION_LOG.md`](../DECISION_LOG.md) (2026-11-30).
+
+**Verification**
+
+```bash
+# 130 gateway tests (real SQLite, real HMAC, a real contended write lock) + the
+# 79-test Workbench API suite
+pytest -q tests/unit/test_studio_role_gateway.py tests/unit/test_studio_workbench_api.py   # 209 passed
+# both modules are held at 100% line+branch by the Stage 5 floor step in CI
+# the A-family mutants (A01-A26) in the campaign below must all report VALID_KILL
+python scripts/run_stage5_workbench_memory_mutations.py   # expect 101/101
+```
+
 If a number here disagrees with the output, the document is wrong — fix it in the same PR that changed the code (rule in [`../README.md`](../README.md)).

@@ -27,8 +27,9 @@ import hmac
 import ipaddress
 import socket
 import time
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import httpcore
@@ -45,14 +46,14 @@ from nexus_ai_agent.core.ssrf_guard import SafeAsyncTransport, SSRFBlockError, v
 
 
 @pytest.fixture()
-def _fresh_settings_cache():
+def _fresh_settings_cache() -> Iterator[None]:
     settings_module.get_settings.cache_clear()
     yield
     settings_module.get_settings.cache_clear()
 
 
 @pytest.fixture()
-def api_client(_fresh_settings_cache) -> TestClient:
+def api_client(_fresh_settings_cache: Iterator[None]) -> TestClient:
     from nexus_ai_agent.api.app import app
 
     return TestClient(app)
@@ -65,7 +66,7 @@ def temp_download_dir(
     """Point creative_temp_dir at a scratch dir so we can inspect litter."""
     import nexus_ai_agent.api.app as app_module
 
-    target = tmp_path / "creative-tmp"
+    target = Path(tmp_path / "creative-tmp")
     monkeypatch.setattr(
         app_module,
         "get_settings",
@@ -177,6 +178,111 @@ async def test_download_refuses_private_url_before_temp_file(temp_download_dir: 
     assert not list(temp_download_dir.glob("creative-url-*"))
 
 
+@pytest.mark.parametrize(
+    "oversize_mode",
+    [
+        "declared",
+        "invalid-length",
+        "negative-length",
+        "streamed",
+        "timeout",
+        "cancelled",
+        "terminal",
+        "success",
+    ],
+)
+async def test_download_rejects_over_limit_and_cleans_temp_file(
+    temp_download_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    oversize_mode: str,
+) -> None:
+    """Both an oversized Content-Length and an unannounced oversized stream fail closed."""
+    from fastapi import HTTPException
+
+    import nexus_ai_agent.api.app as app_module
+
+    monkeypatch.setattr(socket, "getaddrinfo", _public_getaddrinfo)
+
+    class OversizedChunk(bytes):
+        def __len__(self) -> int:
+            # Represent an oversized chunk without allocating hundreds of MiB.
+            return 512 * 1024 * 1024 + 1
+
+    class FakeResponse:
+        headers = {
+            "declared": {"content-length": str(512 * 1024 * 1024 + 1)},
+            "invalid-length": {"content-length": "unknown"},
+            "negative-length": {"content-length": "-1"},
+            "success": {"content-length": "7"},
+        }.get(oversize_mode, {})
+
+        async def __aenter__(self) -> FakeResponse:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            if oversize_mode == "terminal":
+                raise RuntimeError("upstream returned a terminal failure")
+
+        async def aiter_bytes(self) -> AsyncIterator[bytes]:
+            if oversize_mode in {"timeout", "cancelled"}:
+                await asyncio.sleep(10)
+            if oversize_mode == "success":
+                yield b"payload"
+            else:
+                yield OversizedChunk(b"x")
+
+    class FakeClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def stream(self, method: str, url: str) -> FakeResponse:
+            return FakeResponse()
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    if oversize_mode == "timeout":
+        original_wait_for = asyncio.wait_for
+
+        async def short_deadline(awaitable: Any, timeout: float) -> Any:
+            assert timeout == 300.0
+            return await original_wait_for(awaitable, timeout=0.01)
+
+        monkeypatch.setattr(asyncio, "wait_for", short_deadline)
+        with pytest.raises(asyncio.TimeoutError):
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+    elif oversize_mode == "cancelled":
+        task = asyncio.create_task(
+            app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+        )
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    elif oversize_mode == "terminal":
+        with pytest.raises(RuntimeError, match="terminal failure"):
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+    elif oversize_mode == "success":
+        downloaded = Path(
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+        )
+        assert downloaded.read_bytes() == b"payload"
+        downloaded.unlink()
+    else:
+        with pytest.raises(HTTPException) as excinfo:
+            await app_module._download_video_to_temp("https://cdn.example.com/large.mp4")
+        expected_status = 502 if oversize_mode in {"invalid-length", "negative-length"} else 413
+        assert excinfo.value.status_code == expected_status
+    assert not list(temp_download_dir.glob("creative-url-*"))
+
+
 async def test_download_cleans_temp_file_when_connect_is_refused(
     temp_download_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -231,7 +337,12 @@ class _ScriptedStream(httpcore.AsyncNetworkStream):
     async def aclose(self) -> None:
         return None
 
-    async def start_tls(self, server_hostname: str, ssl_context: Any, timeout: Any = None) -> Any:
+    async def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.AsyncNetworkStream:
         return self  # "TLS" already established in fake-land
 
     def get_extra_info(self, info: str) -> Any:
@@ -412,7 +523,7 @@ async def test_https_to_http_redirect_is_refused_not_followed(
     )
     backend = _ClosureScriptedBackend([hop1, hop2])
     transport = SafeAsyncTransport()
-    transport._pool._network_backend._inner = backend
+    cast(Any, transport)._pool._network_backend._inner = backend
     monkeypatch.setattr(socket, "getaddrinfo", _closure_getaddrinfo)
     try:
         async with httpx.AsyncClient(transport=transport, follow_redirects=True) as client:
@@ -421,7 +532,7 @@ async def test_https_to_http_redirect_is_refused_not_followed(
         assert "Only https" in str(excinfo.value)
         # hop 1 only — the http hop never even attempted a TCP connect
         assert backend.connects == ["93.184.216.34:443"]
-        assert hop2_payload not in (str(excinfo.value),)
+        assert hop2_payload.decode() not in str(excinfo.value)
     finally:
         await transport.aclose()
 
@@ -437,7 +548,7 @@ def test_transport_refuses_plain_http_at_request_time() -> None:
             raise AssertionError("no connection may be attempted for http scheme")
 
     transport = SafeAsyncTransport()
-    transport._pool._network_backend._inner = _Never()
+    cast(Any, transport)._pool._network_backend._inner = _Never()
 
     async def _run() -> None:
         try:

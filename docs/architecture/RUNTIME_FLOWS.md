@@ -200,7 +200,7 @@ sequenceDiagram
     end
 ```
 
-- `GET /healthz` is deliberately **DB-free**: 200 means "process is up and accepting requests", which is exactly what a platform health gate should ask before routing traffic.
+- `GET /healthz` is deliberately **DB-free** liveness: 200 means "process is up and accepting requests". Koyeb's configured health check is `GET /readyz`, which gates traffic on database usability and bot startup readiness.
 - Dashboard traffic is bearer-token gated (`api/dashboard.py::require_dashboard_token`, constant-time compare); responses are PII-free.
 
 ## 7. Image generation (with consent)

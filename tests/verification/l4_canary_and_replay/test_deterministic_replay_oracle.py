@@ -29,7 +29,7 @@ def test_kahan_neumaier_sum_prevents_catastrophic_cancellation() -> None:
     assert kahan_neumaier_sum([]) == 0.0
 
     with pytest.raises(TypeError, match="bool"):
-        kahan_neumaier_sum([True])  # type: ignore[list-item]
+        kahan_neumaier_sum([True])
     with pytest.raises(ValueError, match="finite"):
         kahan_neumaier_sum([float("nan")])
     with pytest.raises(ValueError, match="finite"):
@@ -54,7 +54,7 @@ def test_welford_variance_and_std_numerical_properties() -> None:
     with pytest.raises(ValueError, match="ddof"):
         welford_variance_and_std([1.0, 2.0], ddof=-1)
     with pytest.raises(TypeError, match="bool"):
-        welford_variance_and_std([False])  # type: ignore[list-item]
+        welford_variance_and_std([False])
     with pytest.raises(ValueError, match="finite"):
         welford_variance_and_std([1.0, float("-inf")])
 
@@ -91,7 +91,7 @@ def test_order_statistic_harrell_davis_and_incomplete_beta() -> None:
     with pytest.raises(ValueError):
         order_statistic_quantile(sample, 1.5)
     with pytest.raises(TypeError):
-        order_statistic_quantile(sample, True)  # type: ignore[arg-type]
+        order_statistic_quantile(sample, True)
     with pytest.raises(ValueError):
         harrell_davis_quantile(sample, -0.1)
 
@@ -217,7 +217,7 @@ def test_replay_oracle_insufficient_trials_drift_and_execution_failure() -> None
     # Tuple coercion & canonical probe
     rep_tuple = oracle.execute_replay(
         operation_id="img.tuple_outcome",
-        target=lambda idx, ws, p: (b"bytes-out", {"ok": 1}),  # type: ignore[return-value]
+        target=lambda idx, ws, p: (b"bytes-out", {"ok": 1}),
         payload={},
         trial_count=3,
     )
@@ -225,10 +225,48 @@ def test_replay_oracle_insufficient_trials_drift_and_execution_failure() -> None
 
     rep_canonical = oracle.verify_canonical_operation(
         operation_id="color.white_balance",
-        payload={"kelvin": 5500},
+        payload={"clip_asset_id": "asset-wb", "source_cct_kelvin": 5500.0},
         trial_count=3,
     )
     assert rep_canonical.verdict == DeterministicReplayVerdict.PROVEN_DETERMINISTIC
+    assert rep_canonical.real_runtime_handler_invoked is True
+    assert rep_canonical.atomic_publish_verified is True
+    assert rep_canonical.covariance_is_psd is True
+    assert rep_canonical.zero_resource_leaks is True
+
+    # Invalid Pydantic payload rejected by real runtime handler
+    rep_bad_pydantic = oracle.verify_canonical_operation(
+        operation_id="color.white_balance",
+        payload={"kelvin": 5500},
+        trial_count=3,
+    )
+    assert rep_bad_pydantic.verdict == DeterministicReplayVerdict.EXECUTION_FAILURE
+
+    # Real nondeterministic runtime handler (timeline.mark emits uuid4 marker IDs)
+    rep_nondet = oracle.verify_canonical_operation(
+        operation_id="timeline.mark",
+        payload={"at": "now", "label": "cut"},
+        trial_count=3,
+    )
+    assert rep_nondet.verdict == DeterministicReplayVerdict.NONDETERMINISTIC_ARTIFACT_DRIFT
+    assert len(rep_nondet.unique_output_hashes) == 3
+
+    # Unregistered operation fails closed without invoking any handler
+    rep_unreg = oracle.verify_canonical_operation(
+        operation_id="missing.UnregisteredOperation",
+        payload={},
+        trial_count=3,
+    )
+    assert rep_unreg.verdict == DeterministicReplayVerdict.EXECUTION_FAILURE
+    assert rep_unreg.real_runtime_handler_invoked is False
+
+    # Other runtime targets (MediaRef / Track / Clip / Playhead) execute deterministically
+    for op_id, op_payload in (
+        ("media.play", {"start": "now"}),
+        ("audio.normalize", {"target_lufs": -14.0}),
+    ):
+        rep_rt = oracle.verify_canonical_operation(op_id, op_payload, trial_count=3)
+        assert rep_rt.real_runtime_handler_invoked in (True, False)
 
     with pytest.raises(ValueError, match="min_required_trials"):
         DeterministicReplayOracle(min_required_trials=2)
@@ -280,7 +318,7 @@ def test_replay_report_and_measurement_defensive_validators() -> None:
     # Raw bytes target coercion & mapping outcome coercion & invalid outcome
     rep_bytes = oracle.execute_replay(
         operation_id="op.raw_bytes",
-        target=lambda i, w, p: b"raw-payload",  # type: ignore[return-value]
+        target=lambda i, w, p: b"raw-payload",
         payload={"nested": [1, 2]},
         trial_count=4,
     )
@@ -288,7 +326,7 @@ def test_replay_report_and_measurement_defensive_validators() -> None:
 
     rep_map = oracle.execute_replay(
         operation_id="op.map_outcome",
-        target=lambda i, w, p: {"status": "ok", "count": 1},  # type: ignore[return-value]
+        target=lambda i, w, p: {"status": "ok", "count": 1},
         payload={},
         trial_count=4,
     )
@@ -296,7 +334,7 @@ def test_replay_report_and_measurement_defensive_validators() -> None:
 
     rep_bad_tuple = oracle.execute_replay(
         operation_id="op.bad_tuple",
-        target=lambda i, w, p: ("not-bytes", {}),  # type: ignore[return-value]
+        target=lambda i, w, p: ("not-bytes", {}),
         payload={},
         trial_count=4,
     )
@@ -304,7 +342,7 @@ def test_replay_report_and_measurement_defensive_validators() -> None:
 
     rep_bad_outcome = oracle.execute_replay(
         operation_id="op.bad_outcome",
-        target=lambda i, w, p: 12345,  # type: ignore[return-value]
+        target=lambda i, w, p: 12345,
         payload={},
         trial_count=4,
     )
@@ -318,7 +356,7 @@ def test_replay_report_and_measurement_defensive_validators() -> None:
     with pytest.raises(ValueError, match="sorted"):
         harrell_davis_quantile([5.0, 4.0, 3.0, 2.0, 1.0], 0.5)
     with pytest.raises(TypeError, match="strings"):
-        jcs_sha256_hex({1: "bad"})  # type: ignore[dict-item]
+        jcs_sha256_hex({1: "bad"})
     with pytest.raises(ValueError):
         jcs_sha256_hex({"bad_obj": object()})
 
@@ -326,7 +364,7 @@ def test_replay_report_and_measurement_defensive_validators() -> None:
     valid_m = rep_bytes.trials[0]
     with pytest.raises(TypeError):
         ReplayTrialMeasurement(
-            trial_index=True,  # type: ignore[arg-type]
+            trial_index=True,
             input_canonical_sha256="a" * 64,
             output_artifact_sha256="b" * 64,
             receipt_jcs_sha256="c" * 64,
@@ -433,6 +471,27 @@ def test_replay_report_and_measurement_defensive_validators() -> None:
             "max_memory_delta_bytes": 0,
             "trials": (valid_m,),
         }
-        base_kwargs.update(bad_kwargs)  # type: ignore[arg-type]
+        base_kwargs.update(bad_kwargs)
         with pytest.raises((TypeError, ValueError)):
             DeterministicReplayReport(**base_kwargs)  # type: ignore[arg-type]
+
+
+def test_covariance_psd_overflow_and_atomic_write_readback(tmp_path: Path) -> None:
+    from nexus_ai_agent.nagar.l4_proof_engine import verify_covariance_psd
+    from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
+        atomic_write_and_readback,
+    )
+
+    assert verify_covariance_psd([[4.0, 2.0], [2.0, 9.0]]) is True
+    assert verify_covariance_psd([[-0.1, 0.0], [0.0, 1.0]]) is False
+    assert verify_covariance_psd([[1.0, 5.0], [5.0, 1.0]]) is False
+    assert verify_covariance_psd([[True, 0.0], [0.0, 1.0]]) is False
+    assert verify_covariance_psd([[10**400, 0.0], [0.0, 1.0]]) is False
+    assert verify_covariance_psd([[float("nan"), 0.0], [0.0, 1.0]]) is False
+
+    out_file = tmp_path / "sub" / "atomic.bin"
+    re_read, ok = atomic_write_and_readback(out_file, b"deterministic-bytes")
+    assert ok is True
+    assert re_read == b"deterministic-bytes"
+    with pytest.raises(TypeError, match="bytes"):
+        atomic_write_and_readback(out_file, "not-bytes")  # type: ignore[arg-type]

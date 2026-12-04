@@ -48,16 +48,17 @@ def runpy_load(script: Path) -> dict[str, Any]:
     return runpy.run_path(str(script), run_name="stage5_harness_under_test")
 
 
-def test_campaign_ships_seventy_five_mutants(
+def test_campaign_ships_one_hundred_and_one_mutants(
     campaign: dict[str, Any],
 ) -> None:
-    assert len(campaign["MUTATIONS"]) == 75
+    assert len(campaign["MUTATIONS"]) == 101
     assert len(campaign["WORKBENCH_MUTANTS"]) == 40
     assert len(campaign["MEMORY_MUTANTS"]) == 35
+    assert len(campaign["API_MUTANTS"]) == 26
 
 
 def test_every_probe_has_one_unique_wellformed_id(campaign: dict[str, Any]) -> None:
-    """75 probes, 75 distinct ids, 75 distinct mutation sites.
+    """101 probes, 101 distinct ids, 101 distinct mutation sites.
 
     The audit asked for explicit unique ids: a duplicated id hides one probe
     behind another, and two probes on one anchor mutate the same line twice and
@@ -65,11 +66,12 @@ def test_every_probe_has_one_unique_wellformed_id(campaign: dict[str, Any]) -> N
     """
     assert campaign["audit_mutant_ids"]() == []
     identifiers = [campaign["mutant_id"](mutation) for mutation in campaign["MUTATIONS"]]
-    assert len(identifiers) == len(set(identifiers)) == 75
+    assert len(identifiers) == len(set(identifiers)) == 101
     assert sum(1 for name in identifiers if name.startswith("W")) == 40
     assert sum(1 for name in identifiers if name.startswith("M")) == 35
+    assert sum(1 for name in identifiers if name.startswith("A")) == 26
     anchors = [(str(mutation.path), mutation.old) for mutation in campaign["MUTATIONS"]]
-    assert len(set(anchors)) == 75
+    assert len(set(anchors)) == 101
 
 
 def test_ci_enforces_a_stage5_coverage_floor() -> None:
@@ -88,8 +90,12 @@ def test_ci_enforces_a_stage5_coverage_floor() -> None:
         "nexus_ai_agent.creative.studio_workbench.workbench_orchestrator",
         "nexus_ai_agent.memory",
         "nexus_ai_agent.api.studio_workbench_api",
+        "nexus_ai_agent.api.studio_role_gateway",
     ):
         assert f"--cov={module}" in step["run"]
+    # The role-gateway suite must be *executed* by the floor job, not merely
+    # measured: a module listed with --cov but never driven reports 0%.
+    assert "tests/unit/test_studio_role_gateway.py" in step["run"]
     # Sixteen modules: the memory *package* is requested so that
     # ``memory/__init__.py`` (the lazy PEP 562 export table) is measured, and the
     # three pre-Stage-5 0% modules are omitted by path instead of the floor
@@ -113,7 +119,7 @@ def test_every_anchor_occurs_exactly_once_and_parses(campaign: dict[str, Any]) -
 
 
 def test_every_anchor_reports_the_line_it_starts_on(campaign: dict[str, Any]) -> None:
-    """The evidence record cites 75 anchors by ``file:line``, not just by text."""
+    """The evidence record cites 101 anchors by ``file:line``, not just by text."""
     for mutation in campaign["MUTATIONS"]:
         line = campaign["anchor_line"](mutation)
         source_lines = mutation.path.read_text(encoding="utf-8").splitlines()
@@ -121,7 +127,7 @@ def test_every_anchor_reports_the_line_it_starts_on(campaign: dict[str, Any]) ->
         assert mutation.old.splitlines()[0] in source_lines[line - 1], mutation.name
 
 
-def test_the_anchor_table_lists_all_seventy_five(
+def test_the_anchor_table_lists_all_one_hundred_and_one(
     campaign: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     campaign["print_anchor_table"]()
@@ -130,7 +136,7 @@ def test_the_anchor_table_lists_all_seventy_five(
         for line in capsys.readouterr().out.splitlines()
         if line[:3].strip().isdigit() and "::" in line
     ]
-    assert len(rows) == 75
+    assert len(rows) == 101
     assert all(":" in row for row in rows)
 
 

@@ -551,42 +551,49 @@ async def test_every_lifecycle_trace_event_carries_job_id(
         captured.append(dict(event_dict))
         return "captured"
 
-    structlog.configure(
-        processors=[structlog.contextvars.merge_contextvars, _capture],
-        wrapper_class=structlog.make_filtering_bound_logger(0),
-        logger_factory=structlog.PrintLoggerFactory(open("/dev/null", "w")),  # noqa: SIM115
-        cache_logger_on_first_use=False,
-    )
-    worker_log = get_logger("tests.worker")
-
-    queue = InProcessJobQueue(tmp_path / "jobs.sqlite3", artifact_verifiers={})
-
-    async def handler(payload: dict[str, object]) -> dict[str, object]:
-        worker_log.info("creative_render_start", idempotency_key="trace")  # production shape
-        return {"success": True, "artifact_path": "/dev/null", "sha256": "x", "size_bytes": 1}
-
-    queue.register_handler("creative_render", handler)  # no verifier: trace-only
-    with caplog.at_level(logging.INFO):
-        job_id = await queue.enqueue(
-            job_type="creative_render", idempotency_key="trace", payload={"chat_id": 1}
+    _saved_config = structlog.get_config()
+    _devnull = open("/dev/null", "w")  # noqa: SIM115
+    try:
+        structlog.configure(
+            processors=[structlog.contextvars.merge_contextvars, _capture],
+            wrapper_class=structlog.make_filtering_bound_logger(0),
+            logger_factory=structlog.PrintLoggerFactory(_devnull),
+            cache_logger_on_first_use=False,
         )
-        status = await _drain(queue, job_id)
-        await asyncio.sleep(0.05)
+        worker_log = get_logger("tests.worker")
 
-    assert status is JobStatus.COMPLETED
-    assert captured, "the worker event must be captured"
-    missing = [event for event in captured if event.get("job_id") != job_id]
-    assert not missing, f"trace events without the durable job_id: {missing}"
+        queue = InProcessJobQueue(tmp_path / "jobs.sqlite3", artifact_verifiers={})
 
-    # the queue's own lifecycle lines name the job explicitly (stdlib side)
-    lifecycle_lines = [
-        record.getMessage()
-        for record in caplog.records
-        if record.name.startswith("nexus_ai_agent.adapters.in_process_job_queue")
-        and "job_" in record.getMessage()
-    ]
-    assert any("job_completed" in line for line in lifecycle_lines)
-    assert all(job_id in line for line in lifecycle_lines), lifecycle_lines
+        async def handler(payload: dict[str, object]) -> dict[str, object]:
+            worker_log.info("creative_render_start", idempotency_key="trace")  # production shape
+            return {"success": True, "artifact_path": "/dev/null", "sha256": "x", "size_bytes": 1}
+
+        queue.register_handler("creative_render", handler)  # no verifier: trace-only
+        with caplog.at_level(logging.INFO):
+            job_id = await queue.enqueue(
+                job_type="creative_render", idempotency_key="trace", payload={"chat_id": 1}
+            )
+            status = await _drain(queue, job_id)
+            await asyncio.sleep(0.05)
+
+        assert status is JobStatus.COMPLETED
+        assert captured, "the worker event must be captured"
+        missing = [event for event in captured if event.get("job_id") != job_id]
+        assert not missing, f"trace events without the durable job_id: {missing}"
+
+        # the queue's own lifecycle lines name the job explicitly (stdlib side)
+        lifecycle_lines = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name.startswith("nexus_ai_agent.adapters.in_process_job_queue")
+            and "job_" in record.getMessage()
+        ]
+        assert any("job_completed" in line for line in lifecycle_lines)
+        assert all(job_id in line for line in lifecycle_lines), lifecycle_lines
+
+    finally:
+        structlog.configure(**_saved_config)
+        _devnull.close()
 
 
 @pytest.mark.asyncio

@@ -322,9 +322,12 @@ def test_analyze_timeline_topology_detects_cuts_gaps_and_overlaps() -> None:
     # Exercise symbol property, TimeRange coercion, compose guards, and multi-hop Triangle 2
     assert AllenRelation.BEFORE.symbol == "<"
     assert (
-        compute_allen_relation(_span(0, 1, 5, 1).to_time_range(), _span(5, 1, 10, 1))
+        compute_allen_relation(
+            _span(0, 1, 5, 1).to_time_range(),  # type: ignore[arg-type]
+            _span(5, 1, 10, 1),
+        )
         == AllenRelation.MEETS
-    )  # type: ignore[arg-type]
+    )
     with pytest.raises(TypeError):
         compose_allen_relations([AllenRelation.BEFORE], frozenset({AllenRelation.MEETS}))  # type: ignore[arg-type]
     with pytest.raises(TypeError):

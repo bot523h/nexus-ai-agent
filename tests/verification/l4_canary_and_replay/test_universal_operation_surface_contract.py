@@ -261,4 +261,42 @@ def test_operation_surface_contract_and_receipt_invariants() -> None:
     reg = UniversalSurfaceContractRegistry({"custom.Op": c})
     bad_key_rec = reg.validate_payload("custom.Op", "actor-1", {123: "v"})
     assert bad_key_rec.valid is False
+    assert bad_key_rec.is_valid is False
     assert bad_key_rec.error_code == ContractErrorCode.NON_FINITE_NUMERIC_VALUE
+
+    # Huge int 10**400 does not overflow float(value) inside _contains_non_finite /
+    # OperationSurfaceContract
+    with pytest.raises((TypeError, ValueError)):
+        OperationSurfaceContract(
+            operation_id="custom.Op",
+            domain="custom",
+            required_fields=(),
+            idempotency_scope="s",
+            slo_target_p95_ms=10**400,
+            max_memory_mb=64.0,
+        )
+    overflow_rec = reg.validate_payload("custom.Op", "actor-1", {"huge": 10**400})
+    assert overflow_rec.valid is False
+    assert overflow_rec.error_code == ContractErrorCode.NON_FINITE_NUMERIC_VALUE
+
+    # Strict Pydantic model validation (Wave 2.1): catches wrong field types / range bounds
+    live_reg = UniversalSurfaceContractRegistry.from_runtime_registry()
+    bad_pydantic = live_reg.validate_payload(
+        "color.white_balance",
+        "actor-1",
+        {"clip_asset_id": "asset-wb", "source_cct_kelvin": "not-a-float"},
+        strict_pydantic=True,
+    )
+    assert bad_pydantic.valid is False
+    assert bad_pydantic.error_code == ContractErrorCode.SCHEMA_VALIDATION_FAILED
+    assert bad_pydantic.strict_pydantic_verified is False
+
+    good_pydantic = live_reg.validate_payload(
+        "color.white_balance",
+        "actor-1",
+        {"clip_asset_id": "asset-wb", "source_cct_kelvin": 5600.0},
+        strict_pydantic=True,
+    )
+    assert good_pydantic.valid is True
+    assert good_pydantic.is_valid is True
+    assert good_pydantic.strict_pydantic_verified is True
