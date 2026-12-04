@@ -34,6 +34,12 @@ The report is bound to the exact ``HEAD`` SHA, so a number can never be quoted
 against a tree it was not measured on.  If the worktree is dirty the SHA is
 suffixed ``-dirty`` and the report says so.
 
+**G12 / EV-1:** a dirty worktree now *aborts* the run unless ``--allow-dirty`` is
+passed, and HEAD, the tree object and the status are read before and after the
+workloads; any movement aborts and writes no artifact.  A ``-dirty`` artifact is
+therefore only ever produced by an explicit opt-in, and it says so in its own
+markdown.
+
 Usage::
 
     python scripts/benchmark_w0_w3_l4_closure.py                # N=3, JSON+MD
@@ -519,6 +525,9 @@ def _markdown(report: dict[str, Any]) -> str:
             else ""
         ),
         f"- Trials: **{report['trials']}**, iterations per trial: {report['iterations_per_trial']}",
+        "- Every figure above is the **pooled time of "
+        f"{report['iterations_per_trial']} iterations**.  A single-iteration figure is "
+        f"DERIVED (value / {report['iterations_per_trial']}) and is not a measurement.",
         f"- Measured at: {report['measured_at_utc']} on CPython {report['python']}",
         "",
         "| # | Workload | Trials | Median (ms) | p95 (ms) | Stddev (ms) | Min | Max |",
@@ -581,13 +590,25 @@ def main() -> int:
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--iterations", type=int, default=5)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="measure a dirty worktree anyway (the artifact is then marked -dirty)",
+    )
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be >= 1")
     if args.iterations < 1:
         parser.error("--iterations must be >= 1")
 
-    report = run_trials(trials=args.trials, iterations=args.iterations)
+    if args.allow_dirty:
+        report = run_trials(trials=args.trials, iterations=args.iterations)
+    else:
+        from nexus_ai_agent.benchmarks.provenance import ImmutableWorktree
+
+        with ImmutableWorktree(str(ROOT), require_clean=True) as provenance:
+            report = run_trials(trials=args.trials, iterations=args.iterations)
+        report["provenance"] = provenance.as_dict()
 
     out_dir = args.out or (ROOT / "docs" / "audits" / "benchmarks")
     out_dir.mkdir(parents=True, exist_ok=True)
