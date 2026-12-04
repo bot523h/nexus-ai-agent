@@ -17,6 +17,7 @@ from nexus_ai_agent.adapters.studio_principal_auth import (
     StudioPrincipalAuthStore,
     durable_studio_auth_path,
 )
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_session import require_studio_caller
 from nexus_ai_agent.creative.packs.runtime import build_runtime_registry
 from nexus_ai_agent.creative.studio.production_dr import DisasterRecoveryError
@@ -57,6 +58,7 @@ router = APIRouter(
     prefix="/api/studio",
     tags=["studio-ibpc"],
     dependencies=[Depends(require_studio_caller)],
+    route_class=AuthFirstRoute,
 )
 
 

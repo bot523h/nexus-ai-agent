@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_session import authenticate_studio_caller
 from nexus_ai_agent.creative.artifact_download import (
     AuthorizedDownload,
@@ -43,7 +44,7 @@ from nexus_ai_agent.product.studio_submit import (
 
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
-router = APIRouter(prefix="/api/studio", tags=["studio"])
+router = APIRouter(prefix="/api/studio", tags=["studio"], route_class=AuthFirstRoute)
 
 
 def _configured_projects() -> frozenset[str]:

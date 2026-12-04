@@ -29,6 +29,8 @@ from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
+
 SURFACE_DIR = Path(__file__).resolve().parents[1] / "web" / "studio_surface"
 SURFACE_MOUNT = "/studio/app"
 API_PREFIX = f"{SURFACE_MOUNT}/api"
@@ -382,7 +384,7 @@ class LoginRequest(BaseModel):
 
 
 login_router = APIRouter(prefix=API_PREFIX, tags=["studio-surface"])
-api_router = APIRouter(prefix=API_PREFIX, tags=["studio-surface"])
+api_router = APIRouter(prefix=API_PREFIX, tags=["studio-surface"], route_class=AuthFirstRoute)
 
 
 def _auth_store_path() -> Path:

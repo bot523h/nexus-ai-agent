@@ -28,12 +28,17 @@ from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
 
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
 #: The exact operation set the endpoint exposes; anything else is a 400.
 SUPPORTED_PIPELINES: tuple[str, ...] = ("NAGAR-GOLDEN-MEDIA-PIPELINE-V1",)
 
-router = APIRouter(prefix="/api/studio/v2/federation", tags=["studio-federation"])
+router = APIRouter(
+    prefix="/api/studio/v2/federation",
+    tags=["studio-federation"],
+    route_class=AuthFirstRoute,
+)
 
 
 @dataclass(frozen=True)

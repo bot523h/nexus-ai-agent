@@ -34,6 +34,7 @@ from nexus_ai_agent.api import (
     studio_l4_certification_api,
     studio_session,
 )
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_packs import resource_pack_report
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
@@ -232,7 +233,7 @@ def configured_projects() -> list[str]:
     return sorted(ids)
 
 
-api_router = APIRouter(prefix="/api/studio", tags=["studio-app"])
+api_router = APIRouter(prefix="/api/studio", tags=["studio-app"], route_class=AuthFirstRoute)
 
 
 @api_router.get("/overview", dependencies=[Depends(require_studio_caller)])

@@ -27,6 +27,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_session import require_studio_caller
 from nexus_ai_agent.creative.federation import (
     ENGINE_ABI_VERSION,
@@ -158,6 +159,7 @@ router = APIRouter(
     prefix="/api/playground-marketplace",
     tags=["playground-marketplace-federation"],
     dependencies=[Depends(require_studio_caller)],
+    route_class=AuthFirstRoute,
 )
 
 
