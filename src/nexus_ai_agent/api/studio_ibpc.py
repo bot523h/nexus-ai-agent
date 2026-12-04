@@ -1409,4 +1409,4 @@ async def read_project_admin_audit(
         auth_store.close()
 
 
-__all__ = ["get_studio_auth_store", "router"]
+__all__ = ["build_unified_studio_runtime", "get_studio_auth_store", "router"]
