@@ -1,0 +1,110 @@
+{
+  "generated_at": "2026-12-02T12:55:41.601707+00:00",
+  "overall_ok": true,
+  "per_trial": [
+    {
+      "error": null,
+      "metrics_ms": {
+        "bridge_counterfactual_seal_ms": 152.1953259999691,
+        "catalog_build_and_verify_ms": 43.081646999894474,
+        "handoff_token_issue_and_resolve_ms": 2.7993790000664376,
+        "l4_verifier_full_chain_ms": 185.2099889999863,
+        "morpheus_appearance_synthesis_ms": 60.976845000027424,
+        "pack_install_chunked_206_ms": 61.34532199996556,
+        "passport_reverify_ms": 0.27178599998478603
+      },
+      "ok": true,
+      "trial": 1
+    },
+    {
+      "error": null,
+      "metrics_ms": {
+        "bridge_counterfactual_seal_ms": 127.76279000001978,
+        "catalog_build_and_verify_ms": 35.777123999992,
+        "handoff_token_issue_and_resolve_ms": 2.1076430000448454,
+        "l4_verifier_full_chain_ms": 177.78745499992965,
+        "morpheus_appearance_synthesis_ms": 49.764414000037505,
+        "pack_install_chunked_206_ms": 51.933615999928406,
+        "passport_reverify_ms": 0.29932999996162835
+      },
+      "ok": true,
+      "trial": 2
+    },
+    {
+      "error": null,
+      "metrics_ms": {
+        "bridge_counterfactual_seal_ms": 120.483623000041,
+        "catalog_build_and_verify_ms": 34.70554800003356,
+        "handoff_token_issue_and_resolve_ms": 2.1250329999702444,
+        "l4_verifier_full_chain_ms": 175.9873470000457,
+        "morpheus_appearance_synthesis_ms": 49.16748099992674,
+        "pack_install_chunked_206_ms": 45.107059999963894,
+        "passport_reverify_ms": 0.2523160000009739
+      },
+      "ok": true,
+      "trial": 3
+    }
+  ],
+  "schema": "nexus.playground_marketplace.wave6_benchmark.v1",
+  "source_head": "9035ee8f31750e498afd2fc4dce84d1ba24f11e5",
+  "summary": {
+    "bridge_counterfactual_seal_ms": {
+      "max_ms": 152.1953259999691,
+      "median_ms": 127.76279000001978,
+      "min_ms": 120.483623000041,
+      "n": 3.0,
+      "p95_ms": 152.1953259999691,
+      "stddev_ms": 16.6110765994564
+    },
+    "catalog_build_and_verify_ms": {
+      "max_ms": 43.081646999894474,
+      "median_ms": 35.777123999992,
+      "min_ms": 34.70554800003356,
+      "n": 3.0,
+      "p95_ms": 43.081646999894474,
+      "stddev_ms": 4.558204431485096
+    },
+    "handoff_token_issue_and_resolve_ms": {
+      "max_ms": 2.7993790000664376,
+      "median_ms": 2.1250329999702444,
+      "min_ms": 2.1076430000448454,
+      "n": 3.0,
+      "p95_ms": 2.7993790000664376,
+      "stddev_ms": 0.39444975042646696
+    },
+    "l4_verifier_full_chain_ms": {
+      "max_ms": 185.2099889999863,
+      "median_ms": 177.78745499992965,
+      "min_ms": 175.9873470000457,
+      "n": 3.0,
+      "p95_ms": 185.2099889999863,
+      "stddev_ms": 4.888618162840288
+    },
+    "morpheus_appearance_synthesis_ms": {
+      "max_ms": 60.976845000027424,
+      "median_ms": 49.764414000037505,
+      "min_ms": 49.16748099992674,
+      "n": 3.0,
+      "p95_ms": 60.976845000027424,
+      "stddev_ms": 6.652518520868998
+    },
+    "pack_install_chunked_206_ms": {
+      "max_ms": 61.34532199996556,
+      "median_ms": 51.933615999928406,
+      "min_ms": 45.107059999963894,
+      "n": 3.0,
+      "p95_ms": 61.34532199996556,
+      "stddev_ms": 8.153355438432337
+    },
+    "passport_reverify_ms": {
+      "max_ms": 0.29932999996162835,
+      "median_ms": 0.27178599998478603,
+      "min_ms": 0.2523160000009739,
+      "n": 3.0,
+      "p95_ms": 0.29932999996162835,
+      "stddev_ms": 0.023622267130803915
+    }
+  },
+  "trials": 3,
+  "unit": "milliseconds"
+}
