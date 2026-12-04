@@ -3267,3 +3267,43 @@ re-reported against the guard they actually target (the AST leak guard) after th
 **Evidence.** `scripts/run_remediation_guard_mutations.py`; `scripts/run_wave9_real_media_slice_mutations.py`
 (`dict_drop`, `_is_compound`); `.github/workflows/ci.yml` (`remediation-guard-mutations`, 20 minutes).
 
+
+- **r18 (2026-12-04, v3.13.0 remediation round — ADDENDUM-5B S1, owner-directed):** the invariant
+  numbering in the round's own prose was reconciled against the authoritative owner list of 20
+  (`docs/CONSTITUTION.md`, sections 1–20, which match the owner list verbatim). The old report had
+  cited "Invariant 6 (proof by removal)", "Invariant 7 (durability of the ledger)", "Invariants 3 & 4"
+  for identity, and "Invariant 17 (no metric without its method)"; none match the owner list. Those
+  strings appear nowhere in the repository — they existed only in the old report text, which is
+  replaced by this round's report. Every in-repo citation was re-checked: `Invariant 17`
+  (fail-closed: `src/nexus_ai_agent/api/studio_role_gateway.py:40/855/991`,
+  `src/nexus_ai_agent/api/auth_first_route.py:6`, `docs/architecture/CREATIVE_STUDIO.md:223`,
+  `docs/architecture/SECURITY.md:193`) and `Invariant 19` (single authority:
+  `src/nexus_ai_agent/api/studio_l4_certification_api.py:12`,
+  `src/nexus_ai_agent/api/studio_real_media_slice_api.py:253`,
+  `docs/KNOWN_LIMITATIONS.md:13`, `docs/audits/REMEDIATION_ROUND_2026-12-04.md:182`,
+  `docs/DECISION_LOG.md` r17) are both correct under the owner numbering. `docs/CONSTITUTION.md`'s
+  numbering warning (lines 8–15) already disclosed that the *pre-existing* inline comments use an
+  older offset-by-~four numbering and were deliberately left unrewritten.
+
+- **r19 (2026-12-04, v3.13.0 remediation round — ADDENDUM-5B B1, owner-directed):** the R07
+  equivalence claim is **retracted**. R07 ("skip the size budget on the opened descriptor") was
+  previously classified an equivalent mutant because the in-copy budget check raises the same
+  caller-visible refusal. The re-run campaign with the new observable proves it is a real guard:
+  a 3 MiB source against a 64 KiB budget reads **0 bytes** with the open-time check and
+  **1 048 576 bytes** (one `_COPY_CHUNK`) without it (`os.read` interposition, real kernel path).
+  The mutation campaign was re-run at HEAD `4049eeab0`: **18 mutants · 18 VALID_KILL (100.0%) ·
+  survived=[] · equivalent=[] · invalid=[] · 143.3 s** — the previous 17/18 with `equivalent=['R07']`
+  is superseded. Tests: `test_an_oversize_source_is_refused_without_reading_a_byte` and
+  `test_a_source_within_the_budget_is_read_exactly_once_and_completely` in
+  `tests/unit/creative/real_media_vertical_slice/test_media_source_staging.py` (commit `4049eeab0`).
+
+- **r20 (2026-12-04, v3.13.0 remediation round — ADDENDUM-5B S7, owner-directed):** the
+  `F-16` head-bound artifact family rule deleted two stale benchmark artifacts from the worktree:
+  `docs/audits/benchmarks/wave9_real_media_slice_4f9fc719a28b.json` and
+  `docs/audits/benchmarks/wave9_real_media_slice_4f9fc719a28b.md`. They are superseded by the
+  head-bound artifacts `wave9_real_media_slice_956007f1377c.{json,md}` and
+  `w0_w3_l4_closure_benchmark_23680a135670.{json,md}`, which carry the digests bound to the current
+  HEAD; an artifact whose name does not encode the HEAD it was produced at cannot be cited as
+  evidence. The git blobs are unchanged on `origin/main`
+  (`cd400feb0e2039cb9a1483f5d0a5bc7420490f19`, `7f6e016bc9ff649cb13ed8781173ced8672f7d07`) and remain
+  retrievable from history, so the deletion is a worktree purge, not a loss of auditable evidence.
