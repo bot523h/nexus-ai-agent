@@ -1372,7 +1372,13 @@ def k_weighting_coefficients(
     highpass_q = 0.5003270373238773
     k = math.tan(math.pi * highpass_f0 / sample_rate)
     a0 = 1.0 + k / highpass_q + k * k
-    highpass_b = (1.0 / a0, -2.0 / a0, 1.0 / a0)
+    # BS.1770 Table 1 lists this stage with the unity numerator (1, -2, 1) and
+    # ``a0 = 1`` — the zero at DC is exact only in that form.  Dividing the
+    # numerator by ``a0`` as well (the shelf stage above legitimately is)
+    # leaves the curve wrong by a few hundredths of a LU: measured against the
+    # engine at 48 kHz and 44.1 kHz the gap was 0.0433 and 0.0471 LU.  Pinned
+    # by tests/unit/creative/federation/test_loudness_pair.py.
+    highpass_b = (1.0, -2.0, 1.0)
     highpass_a = (1.0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / highpass_q + k * k) / a0)
     return ((shelf_b, shelf_a), (highpass_b, highpass_a))
 

@@ -1343,8 +1343,15 @@ def test_loudness_measurement_primitives() -> None:
 
     mono = [[value / 32768.0 for value in tone(24000, amplitude=0.5)]]
     loudness, mean_square = bs1770_loudness(mono, 48000)
-    assert loudness == pytest.approx(-9.758118593204555, abs=1e-9)
-    assert mean_square == pytest.approx(0.1239618761674409, abs=1e-12)
+    # Re-derived when the adapter's high-pass numerator was corrected to the
+    # BS.1770 Table 1 triple (1, -2, 1): the expected value below is the
+    # ENGINE's answer for the identical signal
+    # (creative/audio_engine/loudness_bs1770.measure_bs1770_numpy, -9.71484144694372),
+    # not a re-reading of the adapter.  The adapter now agrees with it to
+    # 2.0e-14 LU; tests/unit/creative/federation/test_loudness_pair.py holds
+    # that equality directly at 1e-9.  Same tolerances as before.
+    assert loudness == pytest.approx(-9.71484144694372, abs=1e-9)
+    assert mean_square == pytest.approx(0.1252033229258008, abs=1e-12)
     assert bs1770_loudness([[0.1] * 100], 48000)[0] < 0.0  # shorter than one block
     with pytest.raises(ValueError, match="at least one channel"):
         bs1770_loudness([], 48000)
