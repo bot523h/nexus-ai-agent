@@ -1,0 +1,29 @@
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+________ test_download_bound_provider_and_size_and_sends_verified_file _________
+/tmp/tmp.8jiZxyTzRW/tests/unit/test_cloud_download_app_first.py:56: in test_download_bound_provider_and_size_and_sends_verified_file
+    assert storage.download_file.await_args.kwargs == {"provider": "mega", "expected_size": 7}
+E   AssertionError: assert {} == {'provider': ...cted_size': 7}
+E     
+E     Right contains 2 more items:
+E     {'expected_size': 7, 'provider': 'mega'}
+E     Use -v to get more diff
+_____________________ test_unverified_probe_is_never_sent ______________________
+/tmp/tmp.8jiZxyTzRW/tests/unit/test_cloud_download_app_first.py:72: in test_unverified_probe_is_never_sent
+    update.message.reply_document.assert_not_awaited()
+/usr/lib/python3.11/unittest/mock.py:2361: in assert_not_awaited
+    raise AssertionError(msg)
+E   AssertionError: Expected mock to not have been awaited. Awaited 1 times.
+_________________ test_provider_error_is_shown_without_sending _________________
+/tmp/tmp.8jiZxyTzRW/tests/unit/test_cloud_download_app_first.py:83: in test_provider_error_is_shown_without_sending
+    assert storage.download_file.await_args.kwargs == {"provider": "mega", "expected_size": 7}
+E   AssertionError: assert {} == {'provider': ...cted_size': 7}
+E     
+E     Right contains 2 more items:
+E     {'expected_size': 7, 'provider': 'mega'}
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/unit/test_cloud_download_app_first.py::test_download_bound_provider_and_size_and_sends_verified_file
+FAILED tests/unit/test_cloud_download_app_first.py::test_unverified_probe_is_never_sent
+FAILED tests/unit/test_cloud_download_app_first.py::test_provider_error_is_shown_without_sending
+3 failed in 0.95s

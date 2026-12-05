@@ -1,0 +1,9 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+___________ test_bound_legacy_record_must_not_fallback_after_restart ___________
+tests/unit/storage/test_unified_cloud_honesty.py:101: in test_bound_legacy_record_must_not_fallback_after_restart
+    assert result["success"] is False
+E   assert True is False
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_bound_legacy_record_must_not_fallback_after_restart
+1 failed, 15 deselected in 0.42s

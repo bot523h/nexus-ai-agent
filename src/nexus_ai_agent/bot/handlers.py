@@ -848,29 +848,26 @@ def build_handlers(
         dl_dir = _Path2("data/cloud_downloads")
         dl_dir.mkdir(parents=True, exist_ok=True)
         local_path = safe_join(dl_dir, display_name, suffix=f"_{uuid4().hex[:8]}")
-        result = await unified_cloud.download_file(
-            cloud_file.remote_path or display_name,
-            local_path,
-        )
-        if result.get("error"):
-            await _reply(update, f"❌ {result['error']}")
-        elif result.get("data"):
-            import io
-
-            msg = _message(update)
-            if msg is not None:
-                await msg.reply_document(
-                    document=io.BytesIO(result["data"]),
-                    filename=display_name,
-                )
-        elif local_path.exists():
-            msg = _message(update)
-            if msg is not None:
-                with open(local_path, "rb") as handle:  # was an unclosed leak
-                    await msg.reply_document(document=handle, filename=display_name)
-                local_path.unlink(missing_ok=True)
-        else:
-            await _reply(update, "❌ Download failed.")
+        try:
+            result = await unified_cloud.download_file(
+                cloud_file.remote_path or display_name,
+                local_path,
+                provider=cloud_file.provider or None,
+                expected_size=cloud_file.file_size,
+            )
+            if result.get("error"):
+                await _reply(update, f"❌ {result['error']}")
+            elif not result.get("verified"):
+                await _reply(update, "❌ دانلود تأیید نشده است؛ اطلاعات سرویس فایل کافی نیست.")
+            elif local_path.exists():
+                msg = _message(update)
+                if msg is not None:
+                    with open(local_path, "rb") as handle:
+                        await msg.reply_document(document=handle, filename=display_name)
+            else:
+                await _reply(update, "❌ Download failed: verified file is missing.")
+        finally:
+            local_path.unlink(missing_ok=True)
 
     # ── v2.0.0: /cloud_status — Cloud storage status ──
     async def cloud_status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

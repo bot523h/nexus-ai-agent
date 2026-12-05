@@ -1,0 +1,24 @@
+tested_sha=8f6ff415d7fd0b36b603589e75be1489168428a1
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+_______ test_unbound_download_never_publishes_unverified_content[False] ________
+tests/unit/storage/test_unified_cloud_honesty.py:398: in test_unbound_download_never_publishes_unverified_content
+    assert not target.exists()
+E   AssertionError: assert not True
+E    +  where True = exists()
+E    +    where exists = PosixPath('/tmp/pytest-of-user/pytest-687/test_unbound_download_never_pu0/destination').exists
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 14:08:22 [warning  ] cloud_download_unbound_probe   remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c
+________ test_unbound_download_never_publishes_unverified_content[True] ________
+tests/unit/storage/test_unified_cloud_honesty.py:396: in test_unbound_download_never_publishes_unverified_content
+    assert target.read_bytes() == b"original"
+E   AssertionError: assert b'unverified' == b'original'
+E     
+E     At index 0 diff: b'u' != b'o'
+E     Use -v to get more diff
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 14:08:22 [warning  ] cloud_download_unbound_probe   remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_unbound_download_never_publishes_unverified_content[False]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_unbound_download_never_publishes_unverified_content[True]
+2 failed in 8.54s

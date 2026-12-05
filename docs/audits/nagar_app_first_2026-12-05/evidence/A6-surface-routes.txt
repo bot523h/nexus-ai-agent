@@ -1,0 +1,67 @@
+SHA:
+594764327edf801bb75ea9099e1dbb800c1bd915
+2026-12-05T07:35:02Z
+UI controls (index.html):
+14:  <button type="button" id="logout" class="ghost" hidden>خروج</button>
+23:  <form id="login-form">
+25:      <input name="principal_token" id="principal-token" type="password" required
+29:      <button type="submit" id="login-submit">ورود</button>
+38:    <form id="sessions-form" class="inline">
+39:      <label>پروژه <input name="project_id" id="project-id" required autocomplete="off" placeholder="project-id"></label>
+41:        <button type="submit" id="load-sessions">فهرست</button>
+42:        <button type="button" id="open-session" class="ghost">نشست تازه</button>
+52:    <form id="composer-form">
+53:      <label>دارایی <input name="asset_id" required autocomplete="off" placeholder="asset-id"></label>
+54:      <label>مسیر منبع <input name="source_path" required autocomplete="off" placeholder="published/…"></label>
+59:        <button type="submit" id="submit-turn">ارسال برای تأیید</button>
+70:      <button type="button" id="approve-turn">تأیید طرح</button>
+71:      <button type="button" id="execute-turn" class="ghost">اجرا</button>
+UI route references:
+9: * `/studio/app/api/login` and never kept by this script. The server returns an
+286:        const payload = await call("/sessions?project_id=" + encodeURIComponent(projectId));
+298:          "/projects/" + encodeURIComponent(state.projectId) + "/ibpc/sessions",
+311:          "/projects/" + encodeURIComponent(state.projectId) + "/ibpc/sessions/" +
+349:          "/projects/" + encodeURIComponent(state.projectId) + "/ibpc/sessions/" +
+365:        "/projects/" + encodeURIComponent(state.projectId) + "/ibpc/sessions/" +
+390:        await call("/login", { method: "POST", body: JSON.stringify({ principal_token: token }) });
+401:        await call("/logout", { method: "POST", body: JSON.stringify({}) });
+OpenAPI paths via app.openapi():
+OpenAPI paths: 97
+get /api/studio/projects/{project_id}/admin/audit
+get /api/studio/projects/{project_id}/ibpc/disaster-recovery
+post /api/studio/projects/{project_id}/ibpc/disaster-recovery/verify
+post /api/studio/projects/{project_id}/ibpc/preview-readback
+get /api/studio/projects/{project_id}/ibpc/privacy/audit
+post /api/studio/projects/{project_id}/ibpc/privacy/consents
+post /api/studio/projects/{project_id}/ibpc/privacy/consents/{consent_id}/revoke
+get /api/studio/projects/{project_id}/ibpc/revisions
+post /api/studio/projects/{project_id}/ibpc/revisions/pin
+post /api/studio/projects/{project_id}/ibpc/sessions
+get /api/studio/projects/{project_id}/ibpc/sessions/{session_id}
+post /api/studio/projects/{project_id}/ibpc/sessions/{session_id}/close
+post /api/studio/projects/{project_id}/ibpc/sessions/{session_id}/turns
+post /api/studio/projects/{project_id}/ibpc/sessions/{session_id}/turns/{turn_id}/approve
+post /api/studio/projects/{project_id}/ibpc/sessions/{session_id}/turns/{turn_id}/execute
+get /api/studio/projects/{project_id}/jobs/{job_id}/artifact
+get /api/studio/projects/{project_id}/jobs/{job_id}/state
+get,post /api/studio/projects/{project_id}/memberships
+delete /api/studio/projects/{project_id}/memberships/{target_principal_id}
+post /api/studio/projects/{project_id}/principals/{target_principal_id}/bindings/{binding_ref}/revoke
+post /api/studio/projects/{project_id}/principals/{target_principal_id}/revoke
+post /api/studio/projects/{project_id}/renders
+post /studio/app/api/login
+post /studio/app/api/logout
+post /studio/app/api/projects/{project_id}/ibpc/sessions
+get /studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}
+post /studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/close
+post /studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns
+post /studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns/{turn_id}/approve
+post /studio/app/api/projects/{project_id}/ibpc/sessions/{session_id}/turns/{turn_id}/execute
+get /studio/app/api/sessions
+get,post,delete /studio/session
+Environment:
+chromium executable present
+ffmpeg present
+NEXUS_DATABASE_URL unset
+psql missing
+docker missing

@@ -1,0 +1,153 @@
+{
+  "status": "PROPOSED_NOT_BOARD_REGISTERED",
+  "reason": "existing board next_work has ten entries and its test enforces exactly ten; do not erase other agents work or change forbidden test",
+  "items": [
+    {
+      "id": "N1",
+      "title": "Close durable-upload uncertainty",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "Prove no false success under timeout and multi-process same-key contention; durable operational reconciliation is available."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/storage/unified_cloud.py",
+        "tests/unit/storage/test_unified_cloud_honesty.py"
+      ],
+      "prerequisites": []
+    },
+    {
+      "id": "N2",
+      "title": "Legacy bound download integrity",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "Preserve provider binding and reject unbound delivery; prove same-size corruption cannot be accepted when trusted SHA is available."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/bot/handlers.py",
+        "src/nexus_ai_agent/storage/unified_cloud.py"
+      ],
+      "prerequisites": [
+        "Owner decision on SHA persistence"
+      ]
+    },
+    {
+      "id": "N3",
+      "title": "Wire storage mutation CI",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "After PR 386 merges, add only the storage mutation step; all mutants killed and CI green on exact SHA."
+      ],
+      "exclusive_paths": [
+        ".github/workflows/ci.yml",
+        "scripts/run_unified_cloud_honesty_mutations.py"
+      ],
+      "prerequisites": [
+        "PR #386 merged"
+      ]
+    },
+    {
+      "id": "N4",
+      "title": "Verify legacy image after PR 387",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "After PR 387 merges, exercise /image with a valid image and trace handler output without modifying its files."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/bot/handlers.py",
+        "src/nexus_ai_agent/features/image_gen.py"
+      ],
+      "prerequisites": [
+        "PR #387 merged"
+      ]
+    },
+    {
+      "id": "N5",
+      "title": "Refresh app-first capability matrix",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "Reproduce matrix from merged main and record exact SHA and source-level evidence."
+      ],
+      "exclusive_paths": [
+        "docs/audits/NAGAR_APP_CAPABILITY_TRUTH_MATRIX_2026-12-05.json",
+        "docs/audits/NAGAR_APP_FIRST_ARCHITECTURE_AUDIT_2026-12-05.fa.md"
+      ],
+      "prerequisites": [
+        "PR #386 merged",
+        "PR #387 merged"
+      ]
+    },
+    {
+      "id": "N6",
+      "title": "Browser verification of forbidden message",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "After login, trigger a real 403 and verify distinct forbidden message, not login prompt."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/web/studio_surface/studio.js",
+        "tests/unit/test_studio_app_first_error_messages.py"
+      ],
+      "prerequisites": []
+    },
+    {
+      "id": "N7",
+      "title": "Full browser product flow",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "From UI create project, ingest, render, verify and download; compare artifact SHA and test cross-project denial."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/api/studio_surface.py",
+        "src/nexus_ai_agent/web/studio_surface/"
+      ],
+      "prerequisites": [
+        "Owner authorization for excluded API/UI paths"
+      ]
+    },
+    {
+      "id": "N8",
+      "title": "Streaming uploads",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "Bound peak memory on large files for each adapter and prove readback integrity without full-file buffering."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/storage/unified_cloud.py",
+        "src/nexus_ai_agent/storage/providers/github_releases.py"
+      ],
+      "prerequisites": [
+        "Owner authorization for provider paths"
+      ]
+    },
+    {
+      "id": "N9",
+      "title": "PostgreSQL disaster recovery",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "Run an isolated production-like recovery drill with NEXUS_DATABASE_URL; document commands, isolation and restored integrity."
+      ],
+      "exclusive_paths": [
+        "tests/integration/test_postgres_restore_atomicity.py"
+      ],
+      "prerequisites": [
+        "Disposable PostgreSQL environment",
+        "Owner authorization for test path"
+      ]
+    },
+    {
+      "id": "N10",
+      "title": "SHA migration decision",
+      "priority": "P1",
+      "acceptance_criteria": [
+        "Owner approves or rejects schema migration; if approved migrate safely and verify legacy/new records without data deletion."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/storage/models.py",
+        "migrations/versions/"
+      ],
+      "prerequisites": [
+        "Owner decision on schema and migration"
+      ]
+    }
+  ]
+}

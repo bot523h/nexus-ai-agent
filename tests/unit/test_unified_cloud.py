@@ -16,19 +16,21 @@ from nexus_ai_agent.storage.unified_cloud import (
 
 
 class RecordingProvider:
-    name = "recording"
+    name = "mega"
 
     def __init__(self) -> None:
         self.uploads: list[tuple[Path, str]] = []
+        self.objects: dict[str, bytes] = {}
 
     def is_configured(self) -> bool:
         return True
 
     async def upload(self, *, local_path: Path, remote_key: str) -> None:
         self.uploads.append((local_path, remote_key))
+        self.objects[remote_key] = local_path.read_bytes()
 
     async def download(self, *, remote_key: str, local_path: Path) -> None:
-        local_path.write_bytes(b"ok")
+        local_path.write_bytes(self.objects[remote_key])
 
     async def list_files(self, *, prefix: str = "") -> list[str]:
         return []
@@ -59,7 +61,8 @@ class AsyncClientRecorder:
 
     async def post(self, url: str, **kwargs: Any) -> httpx.Response:
         self.requests.append({"url": url, **kwargs})
-        return httpx.Response(200, content=b"{}")
+        path = json.loads(kwargs["headers"]["Dropbox-API-Arg"])["path"]
+        return httpx.Response(200, json={"id": "file-id", "path_lower": path.lower()})
 
 
 def test_provider_usage_percent_uses_bytes_once() -> None:
@@ -103,9 +106,14 @@ async def test_unified_cloud_success_log_uses_fingerprint_not_object_key(
     assert log_spy.records == [
         (
             "info",
+            "cloud_upload_written",
+            {"provider": "mega", "remote_key_sha256": result["remote_key_sha256"], "size": 7},
+        ),
+        (
+            "info",
             "cloud_upload_ok",
-            {"provider": "recording", "remote_key_sha256": result["remote_key_sha256"], "size": 7},
-        )
+            {"provider": "mega", "remote_key_sha256": result["remote_key_sha256"], "size": 7},
+        ),
     ]
     assert "private/family-video.mp4" not in repr(log_spy.records)
 

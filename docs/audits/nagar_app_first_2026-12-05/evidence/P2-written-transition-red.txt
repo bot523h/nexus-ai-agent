@@ -1,0 +1,13 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+____________ test_written_transition_is_visible_before_verification ____________
+tests/unit/storage/test_unified_cloud_honesty.py:381: in test_written_transition_is_visible_before_verification
+    assert recorder.events == ["cloud_upload_written", "cloud_upload_ok"]
+E   AssertionError: assert ['cloud_upload_ok'] == ['cloud_uploa...ud_upload_ok']
+E     
+E     At index 0 diff: 'cloud_upload_ok' != 'cloud_upload_written'
+E     Right contains one more item: 'cloud_upload_ok'
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_written_transition_is_visible_before_verification
+1 failed, 23 deselected in 0.35s

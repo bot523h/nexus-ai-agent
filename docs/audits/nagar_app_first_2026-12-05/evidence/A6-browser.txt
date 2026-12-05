@@ -1,0 +1,8 @@
+tested_sha e490ca471e4e5bf36f675bca163dd087db0b48be utc 2026-12-05T07:41:51.272630+00:00
+login_status 200 cookie_count 1 httpOnly [ true ] secure [ true ]
+session_create_status 201
+forbidden_message دسترسی به این مورد مجاز نیست.
+after_reload_workspace_visible true
+other_project_status 403
+after_logout_me 401
+screenshot_sha256 219c7871b16cbd9289d454935742a8f063b393e1e40ffde990a527a605928d7a

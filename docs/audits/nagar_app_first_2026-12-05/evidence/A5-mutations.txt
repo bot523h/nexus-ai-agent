@@ -1,0 +1,20 @@
+tested_sha=57608aa4ae67c524be9fba6de112f10bb367710c
+UC01 KILLED exit=1 2 failed, 28 passed in 0.69s
+UC02 KILLED exit=1 9 failed, 21 passed in 0.81s
+UC03 KILLED exit=1 2 failed, 28 passed in 0.61s
+UC04 KILLED exit=1 2 failed, 28 passed in 0.90s
+UC05 KILLED exit=1 1 failed, 29 passed in 0.73s
+UC06 KILLED exit=1 3 failed, 27 passed in 0.94s
+UC07 KILLED exit=1 1 failed, 29 passed in 0.58s
+UC08 KILLED exit=1 3 failed, 27 passed in 0.48s
+UC09 KILLED exit=1 2 failed, 28 passed in 0.49s
+UC10 KILLED exit=1 13 failed, 17 passed in 0.46s
+UC11 KILLED exit=1 1 failed, 29 passed in 0.47s
+UC12 KILLED exit=1 1 failed, 29 passed in 0.41s
+UC13 KILLED exit=1 1 failed, 29 passed in 0.39s
+UC14 KILLED exit=1 2 failed, 28 passed in 0.40s
+UC15 KILLED exit=1 1 failed, 29 passed in 0.43s
+UC16 KILLED exit=1 1 failed, 29 passed in 0.49s
+UC17 KILLED exit=1 1 failed, 29 passed in 0.49s
+UC18 KILLED exit=1 5 failed, 25 passed in 0.46s
+killed=18/18 source_sha256_before=c0fc23a7c8711d12cec58bf44c1ccadade08b2f7de38e544258886f7a2efd069 source_sha256_after=c0fc23a7c8711d12cec58bf44c1ccadade08b2f7de38e544258886f7a2efd069

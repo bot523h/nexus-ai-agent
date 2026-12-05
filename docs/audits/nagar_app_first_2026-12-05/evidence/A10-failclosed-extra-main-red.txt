@@ -1,0 +1,36 @@
+tested_sha=7404bd79a6c4cc183fdbbaccfc768caa109ef6e3
+FFFF                                                                     [100%]
+=================================== FAILURES ===================================
+_ test_download_requires_both_provider_and_integrity_metadata[missing_provider] _
+tests/unit/storage/test_unified_cloud_honesty.py:421: in test_download_requires_both_provider_and_integrity_metadata
+    assert target.read_bytes() == b"original"
+E   AssertionError: assert b'payload' == b'original'
+E     
+E     At index 0 diff: b'p' != b'o'
+E     Use -v to get more diff
+_ test_download_requires_both_provider_and_integrity_metadata[missing_integrity] _
+tests/unit/storage/test_unified_cloud_honesty.py:421: in test_download_requires_both_provider_and_integrity_metadata
+    assert target.read_bytes() == b"original"
+E   AssertionError: assert b'payload' == b'original'
+E     
+E     At index 0 diff: b'p' != b'o'
+E     Use -v to get more diff
+___________ test_bound_verified_download_still_atomically_publishes ____________
+tests/unit/storage/test_unified_cloud_honesty.py:440: in test_bound_verified_download_still_atomically_publishes
+    assert result.get("verified") is True
+E   AssertionError: assert None is True
+E    +  where None = <built-in method get of dict object at 0x7ff7d4f2e140>('verified')
+E    +    where <built-in method get of dict object at 0x7ff7d4f2e140> = {'success': True, 'provider': 'mega', 'error': None}.get
+__________ test_bound_provider_partial_failure_preserves_destination ___________
+tests/unit/storage/test_unified_cloud_honesty.py:460: in test_bound_provider_partial_failure_preserves_destination
+    assert target.read_bytes() == b"original"
+E   AssertionError: assert b'partial' == b'original'
+E     
+E     At index 0 diff: b'p' != b'o'
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_download_requires_both_provider_and_integrity_metadata[missing_provider]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_download_requires_both_provider_and_integrity_metadata[missing_integrity]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_bound_verified_download_still_atomically_publishes
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_bound_provider_partial_failure_preserves_destination
+4 failed in 0.40s
