@@ -115,6 +115,7 @@ Proves a guard is load-bearing: mutates source bytes, requires the named oracle 
 | `run_audio_engine_mutations.py` | — (manual) | `python scripts/run_audio_engine_mutations.py` |
 | `run_causal_graph_mutations.py` | — (manual) | `python scripts/run_causal_graph_mutations.py` |
 | `run_nef_federation_mutations.py` | `execution-core-mutations` | `python scripts/run_nef_federation_mutations.py` (`--report REPORT.json`) |
+| `run_unified_cloud_honesty_mutations.py` | — (manual) | `python scripts/run_unified_cloud_honesty_mutations.py` |
 | `run_w0_w3_l4_closure_mutations.py` | `execution-core-mutations` | `python scripts/run_w0_w3_l4_closure_mutations.py` (`--only M07`, `--list`) |
 | `run_wave4_studio_e2e_mutations.py` | — (manual) | `python scripts/run_wave4_studio_e2e_mutations.py` |
 | `run_wave7_dr_and_catalog_mutations.py` | `wave7-dr-catalog-mutations` | `python scripts/run_wave7_dr_and_catalog_mutations.py` (`--only M01`, `--list`) |

@@ -133,3 +133,5 @@ CI روی همین SHA در 08:09Z هنوز pending بود؛ lint و merge-base-
 ## ادامهٔ رفع CI — 2026-12-05
 
 در `1a93dbd45da43348bbb581c064c0fb62ddd23ddf` هفت node مورد درخواست (با احتساب بازآزمون مستقل docs index) با فرمان pytest هدفمند **7 failed** شدند: چهار TRUTH010، docs index، registry اسکریپت و گارد benchmark. هیچ آزمونی تغییر نمی‌کند. وضعیت زنده REST: #386 در `74c0833c790eda263616524a97e4e46094ed4b58` باز، #387 در `a6cb632aabdc97cd020ecbce3d59fab1ae329012` باز و draft/behind؛ هر دو merged=false. claim برای دو مسیر تازه مطابق اختیار صریح مالک گسترش یافت؛ پیش از edit و push referee لازم است. چون benchmark پس از commit کد/board باید روی tree تمیز تولید شود، commit پس از benchmark صرفاً evidence مجاز خواهد داشت؛ heartbeat بعدی می‌تواند آن را نامعتبر کند و نیازمند benchmark مجدد است.
+
+Index چهار سند و ردیف manual برای mutation script افزوده شدند؛ پیش از ثبت موفقیت، آزمون‌های RED و سپس benchmark واقعی روی commit تمیز باید بازاجرا شوند.
