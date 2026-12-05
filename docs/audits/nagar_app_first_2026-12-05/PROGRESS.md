@@ -77,3 +77,9 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ده کار N1..N10 با acceptance، مسیر و prerequisites در `NEXT_WORK.proposed.json` ثبت شده‌اند، اما در `board.next_work` ثبت نشده‌اند: گیت تابلو دقیقاً ۱۰ ردیف می‌خواهد و حفظ ۱۰ کار موجود و افزودن ۱۰ کار جدید بدون تغییر تست ممنوع ممکن نیست. این یک درخواست تصمیم از مالک/Conductor است، نه ثبت‌شده در board. تا زمان تصمیم کار مستقل ادامه می‌یابد.
 
 در 07:38Z هر دو PR #386 و #387 باز و merged=false بودند؛ یک monitor محلی هر ۹۰۰ ثانیه وضعیت REST را می‌خواند، ولی monitor خودش هیچ merge، تمدید lease، commit یا ادامهٔ کدنویسی انجام نمی‌دهد. برای B باید عامل فعال، lease معتبر و تحقق تمام شروط منشور وجود داشته باشد. گام بعد: آخرین commit با ردیف‌های index، سپس gateهای SHA آن و PR فاز A در صورت مجاز بودن؛ B منتظر هر دو PR است.
+
+## A9 — PR ו־WAITING_ON_PRS
+
+فاز A در PR خودی #388 (`https://github.com/bot523h/nexus-ai-agent/pull/388`) باز شد؛ هنگام ساخت head آن `3d4c80bd76ca745dc4b6c32064ec74a74548bf45` بود. به‌هنگام اولین بررسی REST، ۲۸ check همگی queued/in_progress بودند، پس CI سبز ادعا نمی‌شود. `origin/main` جد شاخه بود و referee برای همهٔ فایل‌های diff صفر بود. هیچ merge انجام نشده است.
+
+به‌دلیل دستور «docs-index فقط در آخرین commit»، افزودن چهار ردیف index تا commit نهایی B به‌تعویق افتاد؛ بنابراین `test_every_document_is_indexed_in_docs_readme` فعلاً انتظاراً شکست می‌خورد و PR نباید merge شود. همچنین بازبینی خصمانهٔ نهایی و رفع تضاد unbound انجام نشده‌اند. در صورت ادامه بعد از قطع نشست: REST برای #386/#387 را دوباره بخوان، اگر هر دو merged بودند fetch و طبق منشور فاز B را اجرا کن؛ در غیر این صورت WAITING_ON_PRS. پیش از کار lease و referee را تازه کن؛ برای CI، claim مشروط `task-nagar-app-first-ci-after-386` را با رعایت prerequisite و generation فعال کن. چک‌لیست مالک، نه صرفاً سبزشدن CI، شرط merge است.
