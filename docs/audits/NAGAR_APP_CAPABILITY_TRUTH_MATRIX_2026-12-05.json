@@ -2891,15 +2891,16 @@
       ],
       "truth_level": "UNIT-ONLY",
       "evidence": {
-        "command": ".venv/bin/python -m pytest -q tests/unit/test_studio_app_first_error_messages.py",
-        "result": "403 and 401 map to distinct messages",
-        "tested_sha": "7a357a3428ba2517803643627df50e57375c1abe"
+        "command": ".venv/bin/python docs/audits/nagar_app_first_2026-12-05/browser_probe.py",
+        "result": "Local Chromium: login 200, invalid-asset turn 403 displays forbidden message; logout /me 401",
+        "tested_sha": "e490ca471e4e5bf36f675bca163dd087db0b48be"
       },
       "tests": [
         "tests/unit/test_studio_app_first_error_messages.py"
       ],
       "limitations": [
-        "Node presentation test, not a full browser E2E."
+        "Local Chromium smoke with isolated SQLite; not the complete render/download E2E.",
+        "The browser harness itself was uncommitted at the time of this test."
       ],
       "owner_pr": null
     },
