@@ -1,0 +1,84 @@
+{
+  "benchmarks": {
+    "container_decode_trim_encode_verify": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.118342,
+      "median": 0.117927,
+      "min": 0.117409,
+      "per_second": 8.48,
+      "seconds": [
+        0.117927,
+        0.119691,
+        0.117409
+      ],
+      "std": 0.000977
+    },
+    "full_vertical_slice": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.279582,
+      "median": 0.2797,
+      "min": 0.277461,
+      "per_second": 3.575,
+      "seconds": [
+        0.2797,
+        0.281586,
+        0.277461
+      ],
+      "std": 0.001686
+    },
+    "portrait_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.193254,
+      "median": 0.192349,
+      "min": 0.192323,
+      "per_second": 5.199,
+      "seconds": [
+        0.192323,
+        0.192349,
+        0.195091
+      ],
+      "std": 0.001299
+    },
+    "scene_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.311197,
+      "median": 0.303659,
+      "min": 0.303432,
+      "per_second": 3.293,
+      "seconds": [
+        0.303659,
+        0.326498,
+        0.303432
+      ],
+      "std": 0.01082
+    }
+  },
+  "fixture": {
+    "audio_sample_rate": 48000,
+    "audio_seconds": 1.0,
+    "frame_rate": "24/1",
+    "frames": 12,
+    "height": 64,
+    "width": 96
+  },
+  "generated_at": "2026-12-05T20:43:37.700991+00:00",
+  "git": {
+    "branch": "arena/cd6f2811-nexus-ai-agent",
+    "dirty": false,
+    "head_sha": "6e7ee5625706025761a208f7eb951fa1ff5bb929",
+    "short": "6e7ee5625706"
+  },
+  "iteration_policy": "each timed trial executes each benchmark exactly once; the p95 is DERIVED as the maximum of the timed samples, not an estimated tail",
+  "iterations_per_trial": 1,
+  "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
+  "python": "3.11.2",
+  "schema": "nexus.benchmark.wave9.v2",
+  "source_revision": "6e7ee5625706025761a208f7eb951fa1ff5bb929",
+  "trials": 3,
+  "truth": {
+    "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
+    "l4": false,
+    "production": false
+  },
+  "warmups": 1
+}
