@@ -151,8 +151,7 @@ def test_video_edit_rejects_unsafe_url_with_400(
     assert response.status_code == 400, f"{url} must be rejected before a job is created"
     detail = response.json()["detail"]
     assert detail == {"code": "VIDEO_URL_REJECTED"}, (
-        f"{url} must answer exactly the fixed structured code VIDEO_URL_REJECTED; "
-        f"got {detail!r}"
+        f"{url} must answer exactly the fixed structured code VIDEO_URL_REJECTED; got {detail!r}"
     )
 
 
