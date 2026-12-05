@@ -71,6 +71,14 @@ python -m nexus_ai_agent.maintenance.restore --from-local path/to/dump.sql \
   evidence line (`key/sha256/size_bytes/timestamp`) to the Step Summary and
   uploads the full log artifact on failure. Red is a **signal**, not noise:
   it means "no verified backup exists — investigate the same day".
+- **A green `backup-db` with no production DSN does not mean a backup exists.**
+  Without `NEXUS_DATABASE_URL` the job runs a real local SQLite WAL self-test and
+  then states, in the Step Summary and as a workflow warning:
+  `BACKUP NOT EXECUTED: NEXUS_DATABASE_URL is not configured; only a local
+  SQLite self-test ran.` (BK-1, issue #85). Set the repository **variable**
+  `NEXUS_REQUIRE_PROD_BACKUP=true` once the secrets are configured: from then on
+  a run without `NEXUS_DATABASE_URL` fails instead of warning, so a missing
+  nightly backup turns the job red the same night.
 - `restore-drill` (weekly, Sundays 05:41 UTC; dispatch too) — builds a REAL
   application-schema database, runs it through the same dump function the
   nightly job uses, then applies the drill into an isolated target with

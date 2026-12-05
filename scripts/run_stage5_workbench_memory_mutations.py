@@ -103,6 +103,8 @@ SEQUENTIAL = MEMORY / "sequential_inference.py"
 EVALUATION = MEMORY / "evaluation_harness.py"
 
 ROLE_GATEWAY = API / "studio_role_gateway.py"
+#: AF-1: the auth-before-body wrapper lives in one shared module since the
+#: v3.13.0 remediation; the Workbench route class is a thin subclass of it.
 WORKBENCH_API = API / "studio_workbench_api.py"
 
 WB_TESTS = "tests/unit/creative/studio_workbench"
@@ -1112,11 +1114,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A24_auth_pre_check_removed_from_the_wrapper",
         WORKBENCH_API,
-        "        async def _auth_first(request: Request) -> Response:\n"
-        '            require_studio_caller(request, request.headers.get("authorization"))\n'
-        "            return await original(request)\n",
-        "        async def _auth_first(request: Request) -> Response:\n"
-        "            return await original(request)\n",
+        '            require_studio_caller(request, request.headers.get("authorization"))\n',
+        "            pass  # mutant: the pre-check is gone\n",
         "the wrapper's pre-check is the only decision that runs the credential "
         "test before FastAPI reads or parses the body; without it an "
         "unauthenticated caller's invalid JSON is answered 422 json_invalid "
@@ -1131,7 +1130,9 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "A25_pre_check_resolves_the_caller_identity",
         WORKBENCH_API,
+        "        async def _auth_first(request: Request) -> Response:\n"
         '            require_studio_caller(request, request.headers.get("authorization"))\n',
+        "        async def _auth_first(request: Request) -> Response:\n"
         "            resolve_caller_identity(\n"
         '                header_role=request.headers.get("X-Studio-Caller-Role"),\n'
         '                role_signature=request.headers.get("X-Studio-Role-Signature"),\n'
@@ -1180,7 +1181,9 @@ def _family(mutation: Mutation) -> str:
         return "W"
     if mutation.path.parent == API:
         return "A"
-    return "M" if mutation.path.parent == MEMORY else "?"
+    if mutation.path.parent == MEMORY:
+        return "M"
+    return "?"
 
 
 def audit_mutant_ids() -> list[str]:

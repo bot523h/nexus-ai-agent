@@ -544,12 +544,14 @@ def _resolve_ledger(request: Request) -> Any:
         try:
             store = L4CertificationLedgerStore(db_path, keyring_path=resolved_kr)
         except KeyringColocationError as exc:
+            # L4-1: the exception names both absolute paths; the body states the
+            # condition and the paths stay in the log.
+            log_api_failure("l4_keyring_colocation", exc)
             raise HTTPException(
                 status_code=503,
                 detail={
                     "error": "L4_KEYRING_COLOCATED_WITH_LEDGER",
                     "keyring_colocated": True,
-                    "message": str(exc),
                 },
             ) from exc
         except (L4CertificationError, RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
@@ -948,13 +950,16 @@ def _raise_http_for_cert_error(exc: Exception) -> NoReturn:
         UnauthorizedCertificationRoleError,
     )
 
+    # L4-1 / LK-1: the refusal is a fixed code.  The domain message — an actor
+    # id, an attempt token — is logged, never echoed to the caller.
+    log_api_failure("l4_certification", exc)
     if isinstance(exc, UnauthenticatedCertificationActorError):
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        raise HTTPException(status_code=401, detail=safe_detail("INVALID_REQUEST")) from exc
     if isinstance(exc, UnauthorizedCertificationRoleError):
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise HTTPException(status_code=403, detail=safe_detail("INVALID_REQUEST")) from exc
     if isinstance(exc, StaleCertificationAttemptError):
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=safe_detail("INVALID_REQUEST")) from exc
+    raise HTTPException(status_code=400, detail=safe_detail("INVALID_REQUEST")) from exc
 
 
 @router.post(
@@ -1267,7 +1272,10 @@ async def list_surface_contracts(request: Request) -> dict[str, object] | JSONRe
     try:
         return await asyncio.to_thread(_load_contracts)
     except L4CertificationError as exc:
-        raise HTTPException(status_code=500, detail=f"ledger_integrity_error:{exc}") from exc
+        # L4-1: a ledger verdict names rows and keyring paths; the body carries
+        # the fixed code and the diagnostic goes to the server log.
+        log_api_failure("surface_contracts_integrity", exc)
+        raise HTTPException(status_code=500, detail=safe_detail("LEDGER_INTEGRITY_ERROR")) from exc
 
 
 @router.get(
@@ -1308,7 +1316,8 @@ async def get_certification_bundle(
     try:
         found = await asyncio.to_thread(_fetch)
     except L4CertificationError as exc:
-        raise HTTPException(status_code=409, detail=f"ledger_integrity_error:{exc}") from exc
+        log_api_failure("certification_bundle_integrity", exc)
+        raise HTTPException(status_code=409, detail=safe_detail("LEDGER_INTEGRITY_ERROR")) from exc
     if found is None:
         raise HTTPException(status_code=404, detail="bundle_not_found")
     return found

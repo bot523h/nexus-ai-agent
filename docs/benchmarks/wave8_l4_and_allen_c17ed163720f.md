@@ -1,6 +1,10 @@
 # Wave 8 — L4 Canary/Replay & Allen Interval Algebra N=3 Latency Benchmark
 
 - `HEAD` SHA: `c17ed163720f51d7af5e23260e57773559c8d04a`
+- `source_revision`: `c17ed163720f51d7af5e23260e57773559c8d04a` (dirty=`False`)
+- Head-bound: numbers measured on exactly this revision, no local change
+- Truth: production=`False`, L4=`False` — single-host deterministic canary replay; no production or multi-region claim
+- Provenance: c17ed163720f51d7af5e23260e57773559c8d04a — provenance fields added by the v3.13.0 remediation (EV-1); the numbers were not re-measured
 - Worktree dirty: `False`
 - Execution tier: `DETERMINISTIC_CANARY_REPLAY` (`live_multi_region_cluster_verified=False`)
 - Trials: **3** (iterations per trial: **1**)

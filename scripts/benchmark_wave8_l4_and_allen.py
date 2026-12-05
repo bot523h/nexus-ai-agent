@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import statistics
 import subprocess
 import sys
@@ -50,6 +51,13 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 REPORT_SCHEMA = "nexus.wave8.l4_and_allen_benchmark.v1"
+#: The only execution tier these numbers are measured in.  It is stated so a
+#: reader can never mistake a single-host deterministic replay for a production
+#: or multi-region measurement.
+EXECUTION_TIER = "DETERMINISTIC_CANARY_REPLAY"
+EXECUTION_TIERS = frozenset({EXECUTION_TIER})
+#: A bare 40-hex revision.  Never ``<sha>-dirty``: a dirty tree has no revision.
+REVISION_RE = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass
@@ -86,11 +94,64 @@ def _summarise(samples: list[float]) -> dict[str, float]:
     }
 
 
+def _git(*args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
 def _git_state() -> tuple[str, bool]:
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    status = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
-    dirty = bool(status)
-    return (f"{sha}-dirty" if dirty else sha), dirty
+    """The exact 40-hex revision and whether the worktree is dirty.
+
+    The revision is *always* bare hex (defect EV-1: it used to be
+    ``<sha>-dirty``, a string that names no commit, so the artifact could not be
+    head-bound).  Dirtiness is reported separately and refuses to produce an
+    artifact at all — see :func:`validate_artifact`.
+    """
+    sha = _git("rev-parse", "HEAD")
+    if not REVISION_RE.fullmatch(sha):
+        raise RuntimeError(f"git rev-parse HEAD did not yield a 40-hex revision: {sha!r}")
+    dirty = bool(_git("status", "--porcelain"))
+    return sha, dirty
+
+
+def validate_artifact(report: dict[str, Any], head_sha: str | None = None) -> list[str]:
+    """Every reason *report* is not honest, head-bound evidence (empty means valid).
+
+    Same contract as ``scripts/benchmark_wave9_real_media_slice.py``: a bare
+    40-hex ``source_revision`` equal to ``git.head_sha``, ``git.dirty`` false, a
+    declared execution tier on every row, and an explicit truth statement that
+    claims neither production nor L4.
+    """
+    problems: list[str] = []
+    if report.get("schema") != REPORT_SCHEMA:
+        problems.append(f"schema {report.get('schema')!r} != {REPORT_SCHEMA!r}")
+    raw_git = report.get("git")
+    git: dict[str, Any] = raw_git if isinstance(raw_git, dict) else {}
+    if git.get("dirty") is not False:
+        problems.append("git.dirty is not False")
+    revision = report.get("source_revision")
+    if not isinstance(revision, str) or not REVISION_RE.fullmatch(revision):
+        problems.append(f"source_revision {revision!r} is not a bare 40-hex revision")
+    if isinstance(revision, str) and "-dirty" in revision:
+        problems.append(f"source_revision {revision!r} is dirty")
+    if isinstance(revision, str) and git.get("head_sha") not in (None, revision):
+        problems.append("source_revision does not match git.head_sha")
+    if head_sha is not None and revision != head_sha:
+        problems.append(f"source_revision {revision!r} != HEAD {head_sha!r}")
+    truth = report.get("truth")
+    truth_block: dict[str, Any] = truth if isinstance(truth, dict) else {}
+    if truth_block.get("production") is not False:
+        problems.append("truth.production is not False")
+    if truth_block.get("l4") is not False:
+        problems.append("truth.l4 is not False")
+    raw_workloads = report.get("workloads")
+    workloads: dict[str, Any] = raw_workloads if isinstance(raw_workloads, dict) else {}
+    if not workloads:
+        problems.append("no workload rows")
+    for name, row in workloads.items():
+        tier = row.get("execution_tier") if isinstance(row, dict) else None
+        if tier not in EXECUTION_TIERS:
+            problems.append(f"{name}: execution_tier {tier!r} not in {sorted(EXECUTION_TIERS)}")
+    return problems
 
 
 # --------------------------------------------------------------------------- #
@@ -352,15 +413,30 @@ def run_benchmark(*, trials: int = 3, iterations_per_trial: int = 1) -> dict[str
                 for r in records
             ],
             "samples_ms": pooled,
+            "execution_tier": EXECUTION_TIER,
             **_summarise(pooled),
             "ok": all(r.ok for r in records),
         }
 
     return {
         "schema": REPORT_SCHEMA,
+        "source_revision": head_sha,
         "head_sha": head_sha,
         "worktree_dirty": dirty,
-        "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+        "git": {
+            "head_sha": head_sha,
+            "short": head_sha[:12],
+            "branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
+            "dirty": dirty,
+        },
+        "truth": {
+            "execution_scope": (
+                "single-host deterministic canary replay; no production or multi-region claim"
+            ),
+            "production": False,
+            "l4": False,
+        },
+        "execution_tier": EXECUTION_TIER,
         "live_multi_region_cluster_verified": False,
         "trials": trials,
         "iterations_per_trial": iterations_per_trial,
@@ -375,13 +451,18 @@ def _render_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# Wave 8 — L4 Canary/Replay & Allen Interval Algebra N=3 Latency Benchmark",
         "",
-        f"- `HEAD` SHA: `{report['head_sha']}`",
-        f"- Worktree dirty: `{report['worktree_dirty']}`",
+        f"- `source_revision`: `{report['source_revision']}` "
+        f"(`{report['git']['branch']}`, dirty=`{report['git']['dirty']}`)",
+        "- Head-bound: numbers measured on exactly this revision, no local change",
+        f"- Truth: production=`{report['truth']['production']}`, "
+        f"L4=`{report['truth']['l4']}` — {report['truth']['execution_scope']}",
         f"- Execution tier: `{report['execution_tier']}` "
         f"(`live_multi_region_cluster_verified={report['live_multi_region_cluster_verified']}`)",
         f"- Trials: **{report['trials']}** "
         f"(iterations per trial: **{report['iterations_per_trial']}**)",
         f"- Measured at: `{report['measured_at_utc']}` on CPython `{report['python']}`",
+        "- Limit: N=3 deterministic single-host replay — **not a production tail estimate**",
+        "  and not L4 evidence; the p95 shown is the observed 3-sample upper bound.",
         "",
         "| # | Workload | Samples | Median (ms) | p95 (ms) | Stddev (ms) | Min (ms) | Max (ms) |",
         "|---|---|---:|---:|---:|---:|---:|---:|",
@@ -444,15 +525,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.iterations < 1:
         parser.error("--iterations must be >= 1")
 
-    _, is_dirty = _git_state()
-    if args.require_clean and is_dirty:
+    revision, is_dirty = _git_state()
+    if is_dirty:
         print(
-            "ERROR: worktree is dirty; commit all changes before running --require-clean",
+            "ERROR: worktree is dirty; git status --porcelain is not empty, so the "
+            "numbers could not be attributed to a revision (#EV-1). Commit first.",
             file=sys.stderr,
         )
         return 2
 
     report = run_benchmark(trials=args.trials, iterations_per_trial=args.iterations)
+    problems = validate_artifact(report, _git("rev-parse", "HEAD"))
+    if problems:
+        for problem in problems:
+            print(f"invalid benchmark artifact: {problem}", file=sys.stderr)
+        return 3
+    if report["source_revision"] != revision:
+        print(
+            "ERROR: HEAD moved while benchmarking; the numbers are unattributable", file=sys.stderr
+        )
+        return 3
     out_dir = args.out if args.out is not None else (ROOT / "docs" / "benchmarks")
     out_dir.mkdir(parents=True, exist_ok=True)
     sha12 = str(report["head_sha"])[:12]

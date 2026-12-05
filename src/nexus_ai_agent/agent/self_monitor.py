@@ -6,7 +6,7 @@ import os
 import time
 from typing import Any
 
-import psutil  # type: ignore
+import psutil  # type: ignore[import-untyped]
 from telegram import Bot
 
 from nexus_ai_agent.agent.approval import ApprovalSystem
