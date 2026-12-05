@@ -2,14 +2,11 @@
 
 These tests guard the Wave 9 actor-identity hardening: the role used for
 authorization, the role written into the passport and the role written into a
-revision decision must come from ``media_slice_actors``, never from the request
-body and never from the ``X-Studio-Caller-Role`` header.  A caller that holds
-only the shared dashboard credential must not be able to *claim* a role the
-database does not grant it.  The header is gone from the engine's actor model
-entirely (defect ID-1): the HTTP router derives the actor from the verified
-principal and passes no role at all, so ``role=None`` — "the durable row
-decides" — is the production path and a concrete ``role`` only models an
-in-process caller that already knows what it expects.
+revision decision must come from ``media_slice_actors``, never from a request.
+``SliceActor`` therefore carries no caller-supplied channel at all (G1 / ID-1):
+``actor_id`` is the server-bound principal and ``role`` is the role the server
+binds to it; the durable row must agree or the run is refused.  A caller that
+holds only the shared dashboard credential cannot assert anything.
 
 Every test uses the real SQLite store and a real on-disk media file; there are
 no mocks.  The two fault-injection seams (``before_seal`` and a monkeypatched
@@ -79,16 +76,8 @@ def _request(source: Path, *, key: str = "k1") -> VerticalSliceRequest:
     )
 
 
-def _actor(
-    actor_id: str = "renderer-1",
-    role: str | None = "studio_admin",
-) -> SliceActor:
-    """An in-process actor.
-
-    ``role=None`` means "the durable row decides", which is what the HTTP surface
-    now always uses (the body carries no role).  A concrete ``role`` models an
-    in-process caller that already knows the role it expects.
-    """
+def _actor(actor_id: str = "renderer-1", role: str = "studio_admin") -> SliceActor:
+    """A server-resolved actor: the id and role come from the deployment."""
     return SliceActor(actor_id=actor_id, role=role)
 
 
@@ -155,25 +144,23 @@ def test_body_role_escalation_is_actor_role_mismatch(
     assert _count(db_path, "media_slice_passports") == 0
 
 
-def test_no_asserted_role_takes_the_durable_role_and_is_accepted(
+def test_slice_actor_has_no_caller_supplied_role_channel(
     engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path], input_media: Path
 ) -> None:
-    """``role=None`` (what the HTTP surface always passes) trusts the row alone."""
-    orchestrator, db_path, _ = engine
-    result = orchestrator.execute_vertical_slice(_request(input_media), _actor(role=None))
-    assert result.replayed is False
-    assert result.passport.actor_role == "studio_admin"
-    assert _count(db_path, "media_slice_passports") == 1
+    """G1: ``SliceActor`` accepts no caller-role channel, so none can be forged.
 
-
-def test_a_disagreeing_asserted_role_is_refused_and_writes_no_passport(
-    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path], input_media: Path
-) -> None:
-    """An in-process caller that asserts a role the row does not grant is refused."""
+    Replaces the old header test.  The old field was a *consistency check* that
+    still let the request assert a role; the field is gone, so the assertion is
+    that constructing an actor with one is a ``TypeError`` and that a correctly
+    bound actor renders with the durable role.
+    """
     orchestrator, db_path, _ = engine
-    with pytest.raises(_mismatch_error()):
-        orchestrator.execute_vertical_slice(_request(input_media), _actor(role="renderer"))
+    with pytest.raises(TypeError):
+        SliceActor(actor_id="renderer-1", role="studio_admin", caller_header_role="renderer")  # type: ignore[call-arg]
     assert _count(db_path, "media_slice_passports") == 0
+    result = orchestrator.execute_vertical_slice(_request(input_media), _actor())
+    assert result.replayed is False
+    assert _count(db_path, "media_slice_passports") == 1
 
 
 # --------------------------------------------------------------------------- #

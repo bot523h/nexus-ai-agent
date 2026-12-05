@@ -2265,3 +2265,57 @@ def test_cli_module_main_guard(tmp_path, monkeypatch) -> None:
             run_name="__main__",
         )
     assert exc_info.value.code == 0
+
+
+# --------------------------------------------------------------------------- #
+# federation_bridge: the deterministic NEF federated-marketplace check.
+# --------------------------------------------------------------------------- #
+def test_federated_marketplace_check_reports_both_lanes() -> None:
+    """The bridge probes both marketplace lanes and self-digests the body."""
+    from nexus_ai_agent.creative.playground_marketplace import federation_bridge
+
+    body = federation_bridge.federated_marketplace_check()
+    assert body["schema"] == federation_bridge.NEF_BRIDGE_SCHEMA
+    assert body["status"] in {"PASS", "BLOCKED"}
+    assert len(body["lanes"]) == len(federation_bridge.MARKETPLACE_FEDERATED_LANES)
+    for lane in body["lanes"]:
+        assert "engine_id" in lane
+        assert "preflight" in lane
+    # The digest is the SHA-256 of the canonical body, computed after the digest
+    # key is added, so it is not the digest of the body that carries it.
+    assert isinstance(body["digest"], str)
+    assert body["digest"].startswith("sha256:")
+    assert len(body["digest"].removeprefix("sha256:")) == 64
+
+
+def test_federated_marketplace_check_reports_a_missing_lane_as_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lane absent from the fleet is reported present=False and blocks admission."""
+    from nexus_ai_agent.creative.federation.adapters import build_engine_fleet
+    from nexus_ai_agent.creative.playground_marketplace import federation_bridge
+
+    real_fleet = build_engine_fleet()
+    missing = federation_bridge.MARKETPLACE_FEDERATED_LANES[1]
+    kept = [a for a in real_fleet if a.manifest.engine_id != missing]
+    monkeypatch.setattr(federation_bridge, "build_engine_fleet", lambda: kept)
+
+    body = federation_bridge.federated_marketplace_check()
+    lanes = {lane["engine_id"]: lane for lane in body["lanes"]}
+    assert lanes[missing]["present"] is False
+    assert lanes[missing]["preflight"] == "blocked"
+    assert lanes[missing]["preflight_reason"] == "engine_missing_from_fleet"
+    # one missing lane is enough to block the whole check
+    assert body["status"] == "BLOCKED"
+    assert body["digest"].startswith("sha256:")
+
+
+def test_probe_request_builds_a_side_effect_free_envelope() -> None:
+    from nexus_ai_agent.creative.playground_marketplace import federation_bridge
+
+    req = federation_bridge._probe_request("timeline.trim", "morpheus")
+    assert req.operation_id == "timeline.trim"
+    assert req.project_id == "playground-marketplace"
+    assert req.parameters["probe"] == "playground-marketplace-nef-bridge"
+    assert req.parameters["engine_id"] == "morpheus"
+    assert req.idempotency_key == "probe-timeline.trim"

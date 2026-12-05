@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import stat
+import time
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
@@ -177,10 +178,18 @@ def test_properties_and_in_progress_claim(tmp_path: Path, monkeypatch: pytest.Mo
     request = _request(source)
     connection = sqlite3.connect(orchestrator.db_path)
     try:
+        # A *live* lease: the row was written moments ago and its deadline is in the
+        # future, so this is genuinely "in progress" and must be refused.  (Since
+        # LK-1 a row whose deadline has passed is reclaimed instead, which is what
+        # test_claim_lease.py pins; the fixture has to say which case it means.)
         connection.execute(
             "INSERT INTO media_slice_claims (project_id, idempotency_key, request_sha256, "
-            "status, created_at, updated_at) VALUES ('proj-a', 'k1', ?, 'IN_PROGRESS', 't', 't')",
-            (orchestrator._compute_request_sha256(request),),
+            "status, created_at, updated_at, claim_epoch, lease_expires_ns) "
+            "VALUES ('proj-a', 'k1', ?, 'IN_PROGRESS', 't', 't', 0, ?)",
+            (
+                orchestrator._compute_request_sha256(request),
+                time.time_ns() + 10 * 60 * 1_000_000_000,
+            ),
         )
         connection.commit()
     finally:

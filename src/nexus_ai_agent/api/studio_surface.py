@@ -20,7 +20,7 @@ from __future__ import annotations
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -29,7 +29,7 @@ from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from nexus_ai_agent.api.auth_first import auth_first_route_class
+from nexus_ai_agent.api.auth_first_route import BODY_METHODS, AuthFirstRoute
 
 SURFACE_DIR = Path(__file__).resolve().parents[1] / "web" / "studio_surface"
 SURFACE_MOUNT = "/studio/app"
@@ -359,6 +359,28 @@ def _current_session(request: Request) -> PrincipalSession:
     return record
 
 
+class _MarkerFirstRoute(AuthFirstRoute):
+    """``AuthFirstRoute`` with this lane's own order: marker, then session.
+
+    The PWA lane deliberately answers ``403 missing request marker`` before it
+    looks at the session, and the session before the body.  The shared
+    ``AuthFirstRoute`` would put the 401 first and destroy that order, so the
+    same wrapping technique is reused with the lane's gate sequence.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original = super(AuthFirstRoute, self).get_route_handler()
+        if not (self.methods or frozenset()) & BODY_METHODS:
+            return original
+
+        async def _marker_first(request: Request) -> Response:
+            _require_marker(request)
+            _current_session(request)
+            return await original(request)
+
+        return _marker_first
+
+
 SessionDep = Annotated[PrincipalSession, Depends(_current_session)]
 BodyDep = Annotated[Any, Body()]
 
@@ -384,16 +406,7 @@ class LoginRequest(BaseModel):
 
 
 login_router = APIRouter(prefix=API_PREFIX, tags=["studio-surface"])
-
-
-# AF-1: the principal session is resolved *before* FastAPI parses a request body,
-# so an unauthenticated caller always sees 401 rather than 422 for its JSON.  The
-# login route is exempt by name: it is the credential exchange itself.
-api_router = APIRouter(
-    prefix=API_PREFIX,
-    tags=["studio-surface"],
-    route_class=auth_first_route_class(lambda request: _current_session(request)),
-)
+api_router = APIRouter(prefix=API_PREFIX, tags=["studio-surface"], route_class=_MarkerFirstRoute)
 
 
 def _auth_store_path() -> Path:

@@ -225,7 +225,13 @@ def welford_variance_and_std(values: Sequence[float], *, ddof: int = 1) -> tuple
     return (variance, math.sqrt(variance))
 
 
-# JCGM 100:2008 (GUM) Table G.2 two-sided 95% Student-t coverage factors t_{0.975, nu}.
+# Two-sided 95% Student-t coverage factors t_{0.975, nu}.
+# JCGM 100:2008 (GUM) Table G.2 is a *reduced-precision reference only*: it
+# rounds the factors to ~6 significant digits and is never the source of the
+# 10-digit values stored here. These values are computed to full double
+# precision; the residual error against the exact factor is about 2.35e-9 at
+# nu=6 (and smaller for larger nu), which is well inside the double-precision
+# rounding of the table itself.
 STUDENT_T_95_TABLE: Final[Mapping[int, float]] = MappingProxyType(
     {
         1: 12.7062047364,

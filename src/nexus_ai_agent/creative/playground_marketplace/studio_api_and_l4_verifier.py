@@ -47,7 +47,7 @@ from typing import Any, Final
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from nexus_ai_agent.api.auth_first import auth_first_route_class, authenticate_studio_caller
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_session import require_studio_caller
 from nexus_ai_agent.creative.artifact_passport import verify_artifact_passport
 from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (
@@ -819,8 +819,7 @@ router = APIRouter(
     prefix="/api/playground-marketplace",
     tags=["playground-marketplace"],
     dependencies=[Depends(require_studio_caller)],
-    # AF-1: authenticate before the body is parsed (401 before 422).
-    route_class=auth_first_route_class(authenticate_studio_caller),
+    route_class=AuthFirstRoute,
 )
 
 

@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "f34a313af79e3ee36cdffeaaad4ef93b98981a31",
-    "generated_at": "2026-12-05T11:21:11Z",
+    "source_revision": "21df3a8e4202c94584a1bab03ef577cb0debbc13",
+    "generated_at": "2026-12-05T06:53:37Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -1149,6 +1149,7 @@
           "handler"
         ],
         "files": [
+          "tests/creative/playground_marketplace/test_coverage_gaps.py",
           "tests/integration/test_canonical_creative_execution.py",
           "tests/integration/test_creative_chain_e2e.py",
           "tests/integration/test_durable_project_revision_pinning.py",
@@ -1180,6 +1181,7 @@
           "tests/unit/test_opgap_wave5.py",
           "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_precedence.py",
           "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py",
+          "tests/verification/l4_canary_and_replay/test_l4_api_coverage_branches.py",
           "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_routes.py",
           "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_path.py",
           "tests/verification/l4_canary_and_replay/test_w5_auth_before_body_parsing.py",
@@ -4119,8 +4121,8 @@
       "evidence": {
         "suite_execution_kinds": [],
         "suite_reference_files": [
+          "tests/unit/api/test_studio_real_media_slice_identity_binding.py",
           "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
-          "tests/unit/creative/real_media_vertical_slice/test_key_material_and_modes.py",
           "tests/unit/nagar/test_l4_golden_certification.py",
           "tests/verification/l4_canary_and_replay/test_deterministic_replay_oracle.py",
           "tests/verification/l4_canary_and_replay/test_f1_f2_keyring_and_keyed_chain.py",
@@ -8483,6 +8485,7 @@
           "handler"
         ],
         "suite_reference_files": [
+          "tests/creative/playground_marketplace/test_coverage_gaps.py",
           "tests/integration/test_canonical_creative_execution.py",
           "tests/integration/test_creative_chain_e2e.py",
           "tests/integration/test_durable_project_revision_pinning.py",
@@ -8514,6 +8517,7 @@
           "tests/unit/test_opgap_wave5.py",
           "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_precedence.py",
           "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py",
+          "tests/verification/l4_canary_and_replay/test_l4_api_coverage_branches.py",
           "tests/verification/l4_canary_and_replay/test_w3_unknown_operation_all_routes.py",
           "tests/verification/l4_canary_and_replay/test_w4_readiness_and_ledger_path.py",
           "tests/verification/l4_canary_and_replay/test_w5_auth_before_body_parsing.py",

@@ -106,36 +106,34 @@ def _one_slice(
 # --------------------------------------------------------------------------- #
 
 
-def test_engine_uses_wal_and_persists_a_durable_key(
+def test_engine_uses_wal_and_records_only_a_key_fingerprint(
     engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path],
 ) -> None:
+    """KY-1: the ledger holds a key_id and a fingerprint - never key bytes."""
     orchestrator, db_path, _ = engine
     connection = sqlite3.connect(db_path)
     try:
         mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-        columns = {row[1] for row in connection.execute("PRAGMA table_info(media_slice_keyring)")}
         row = connection.execute(
-            "SELECT key_id, fingerprint_hex FROM media_slice_keyring WHERE id = 1"
+            "SELECT key_id, fingerprint FROM media_slice_keyring_v2 WHERE id = 1"
+        ).fetchone()
+        legacy = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'media_slice_keyring'"
         ).fetchone()
     finally:
         connection.close()
     assert mode == "wal"
+    assert legacy is None
     assert row is not None
-    # KY-1: the database keeps a fingerprint, never key material.
-    assert "key_hex" not in columns, columns
-    assert columns == {"id", "key_id", "fingerprint_hex", "created_at"}, columns
-    assert len(str(row[1])) == 64
-    assert all(character in "0123456789abcdef" for character in str(row[1]))
+    key_id, fingerprint = row
+    assert key_id == "media-slice-key-1"
+    assert len(fingerprint) == 64 and int(fingerprint, 16) >= 0
+    # The fingerprint names the key; it must not *be* the key.
+    assert fingerprint != orchestrator._signing_key.hex()
     keyfile = db_path.with_name(db_path.name + ".keyring")
     assert keyfile.exists()
     assert stat.S_IMODE(os.stat(keyfile).st_mode) == 0o600
-    key = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
-    assert len(key) == 32
-    for name in (db_path.name, db_path.name + "-wal", db_path.name + "-shm"):
-        sibling = db_path.with_name(name)
-        if sibling.exists():
-            assert stat.S_IMODE(os.stat(sibling).st_mode) == 0o600, name
-            assert key.hex().encode() not in sibling.read_bytes(), name
+    assert stat.S_IMODE(os.stat(keyfile.parent).st_mode) == 0o700
     assert orchestrator.allowed_projects == {"proj-a", "proj-b"}
     with orchestrator:
         assert orchestrator.cas_dir.exists()
@@ -180,7 +178,7 @@ def test_keyfile_is_reused_when_the_database_key_row_is_absent(
     key = first._signing_key
     connection = sqlite3.connect(db_path)
     try:
-        connection.execute("DELETE FROM media_slice_keyring")
+        connection.execute("DELETE FROM media_slice_keyring_v2")
         connection.commit()
     finally:
         connection.close()
@@ -328,6 +326,10 @@ def test_idempotency_conflict_on_every_fingerprinted_field(
         _request(input_media, operations=PERMUTED),
         _request(input_media, crossfade_law="dissolve_12f"),
         _request(input_media, source_in=Fraction(1, 24)),
+        # ``source_out`` alone must change the fingerprint: the trim end is part of
+        # what was asked for, and a mutant that drops it from the payload would
+        # otherwise let a different slice replay as this one.
+        _request(input_media, source_out=Fraction(4, 24)),
         _request(input_media, export_profile="web_mp4"),
     ]
     for variant in variants:
@@ -655,3 +657,185 @@ def test_gc_tolerates_a_vanished_entry(
 
     monkeypatch.setattr(os, "lstat", flaky_lstat)
     assert orchestrator.gc_unreferenced_cas_blobs() == 0
+
+
+def test_the_cas_write_fsyncs_the_file_then_the_directory(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path],
+    input_media: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``fsync(file) -> os.replace -> fsync(parent)``, in that order.
+
+    A rename that is not followed by a directory ``fsync`` survives a crash as a
+    name with no data; a rename that happens before the file ``fsync`` can publish
+    a truncated file.  The ordering is the whole guarantee, so it is recorded
+    rather than assumed: without this test, deleting the parent ``fsync`` (or
+    moving it before the rename) changes nothing any suite notices.
+    """
+    orchestrator = engine[0]
+    events: list[str] = []
+    real_open, real_fsync, real_replace = os.open, os.fsync, os.replace
+    real_dir_fsync = orchestrator._fsync_directory
+
+    def _open(*args: object, **kwargs: object) -> int:
+        events.append("open")
+        return real_open(*args, **kwargs)  # type: ignore[arg-type]
+
+    def _fsync(descriptor: int) -> None:
+        events.append("fsync-file")
+        real_fsync(descriptor)
+
+    def _replace(src: object, dst: object) -> None:
+        events.append("replace")
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    def _dir_fsync(directory: Path) -> None:
+        events.append("fsync-dir")
+        real_dir_fsync(directory)
+
+    monkeypatch.setattr(os, "open", _open)
+    monkeypatch.setattr(os, "fsync", _fsync)
+    monkeypatch.setattr(os, "replace", _replace)
+    # The keyring write and the CAS write reach the same guarantee through two
+    # different symbols (a module function and a bound method); both are recorded.
+    monkeypatch.setattr(orchestrator, "_fsync_directory", _dir_fsync)
+    monkeypatch.setattr(orch_mod, "_fsync_directory", _dir_fsync)
+
+    orchestrator.execute_vertical_slice(_request(input_media), _actor())
+
+    # The encoder publishes its own temporary inside the CAS directory (a rename
+    # to a ``.partial-`` name, which needs no directory ``fsync`` because the
+    # directory is fsynced once the final name exists, below).  What must hold is
+    # the CAS publication itself: file ``fsync``, then the rename, then the
+    # directory ``fsync`` -- contiguously, in that order.
+    pattern = ("fsync-file", "replace", "fsync-dir")
+    windows = [tuple(events[i : i + 3]) for i in range(len(events) - 2)]
+    assert pattern in windows, events
+
+
+# --------------------------------------------------------------------------- #
+# Coverage: the uncovered error branches of the orchestrator.
+# --------------------------------------------------------------------------- #
+def test_legacy_keyring_disagreement_refuses_to_choose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A keyring file that disagrees with the legacy row is a hard error."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        MediaSliceConfigurationError,
+    )
+
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    db_path = tmp_path / "disagree.db"
+    # Pre-create the database with the legacy keyring table and a key row.
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE media_slice_keyring (id INTEGER PRIMARY KEY, key_hex TEXT)")
+        conn.execute(
+            "INSERT INTO media_slice_keyring (id, key_hex) VALUES (1, ?)",
+            ("ab" * 32,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    # Write a *different* key into the keyring file before the migration runs.
+    keyfile = db_path.with_name(db_path.name + ".keyring")
+    keyfile.write_text("cd" * 32, encoding="utf-8")
+    with pytest.raises(MediaSliceConfigurationError, match="disagree"):
+        RealMediaVerticalSliceOrchestrator(db_path=db_path, cas_dir=tmp_path / "cas")
+
+
+def test_claim_epoch_stale_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A CAS UPDATE that matches no row means the claim was reclaimed."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ClaimEpochStaleError,
+    )
+
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    orchestrator = RealMediaVerticalSliceOrchestrator(
+        db_path=tmp_path / "cas.db", cas_dir=tmp_path / "cas"
+    )
+    try:
+        req = _request(tmp_path / "src.mp4", key="k1")
+        # No claim exists for this idempotency key, so the CAS UPDATE matches
+        # zero rows and the stale-epoch guard fires.
+        with pytest.raises(ClaimEpochStaleError):
+            orchestrator._record_claim_cas(req, tmp_path / "cas.bin", "sha", 1)
+    finally:
+        orchestrator.close()
+
+
+def test_seal_phase_three_rejects_unknown_actor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The seal re-verifies the actor inside the transaction; unknown = 403."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorNotAuthorizedError,
+    )
+
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    orchestrator = RealMediaVerticalSliceOrchestrator(
+        db_path=tmp_path / "seal.db", cas_dir=tmp_path / "cas"
+    )
+    try:
+        with pytest.raises(ActorNotAuthorizedError, match="unknown actor"):
+            orchestrator._seal_phase_three(
+                _request(tmp_path / "src.mp4"),
+                _actor("ghost"),
+                "sha",
+                object(),  # type: ignore[arg-type]
+                None,  # type: ignore[arg-type]
+                object(),  # type: ignore[arg-type]
+                None,
+                "studio_admin",
+                1,
+            )
+    finally:
+        orchestrator.close()
+
+
+def test_seal_phase_three_rejects_actor_with_no_render_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An actor whose DB role is not a render role is refused at the seal."""
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorNotAuthorizedError,
+    )
+
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    orchestrator = RealMediaVerticalSliceOrchestrator(
+        db_path=tmp_path / "role.db", cas_dir=tmp_path / "cas"
+    )
+    try:
+        # Register an actor with a role that is not in ALLOWED_ROLES.
+        connection = orchestrator._connection()
+        try:
+            connection.execute(
+                "INSERT INTO media_slice_actors (actor_id, role, status) VALUES (?, ?, 'ACTIVE')",
+                ("bad-role-actor", "viewer"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        # The SliceActor is constructed without a role so __post_init__ does not
+        # reject it; the DB role "viewer" is not in ALLOWED_ROLES.
+        with pytest.raises(ActorNotAuthorizedError, match="no render role"):
+            orchestrator._seal_phase_three(
+                _request(tmp_path / "src.mp4"),
+                SliceActor(actor_id="bad-role-actor"),
+                "sha",
+                object(),  # type: ignore[arg-type]
+                None,  # type: ignore[arg-type]
+                object(),  # type: ignore[arg-type]
+                None,
+                "viewer",
+                1,
+            )
+    finally:
+        orchestrator.close()

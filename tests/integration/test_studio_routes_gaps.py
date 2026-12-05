@@ -21,6 +21,7 @@ from nexus_ai_agent.product.studio_submit import StudioRenderSubmissionService
 
 PROJECT = "proj-rt"
 HMAC_KEY = "routes-gap-hmac-key-0123456789abcdef"
+DASHBOARD_TOKEN = "routes-gap-dashboard-token"
 
 
 class FakeRegistry:
@@ -39,6 +40,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
 
     monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", PROJECT)
     monkeypatch.setenv("NEXUS_API_HMAC_KEY", HMAC_KEY)
+    monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", DASHBOARD_TOKEN)
     settings_module.get_settings.cache_clear()
     monkeypatch.setattr(studio_api, "authenticate_studio_caller", lambda *_a, **_k: None)
     monkeypatch.setattr(
@@ -57,6 +59,7 @@ def _signed(body: bytes) -> dict[str, str]:
     stamp = str(int(time.time()))
     sig = hmac.new(HMAC_KEY.encode(), f"{stamp}:".encode() + body, hashlib.sha256).hexdigest()
     return {
+        "Authorization": f"Bearer {DASHBOARD_TOKEN}",
         "Content-Type": "application/json",
         "X-NEXUS-Timestamp": stamp,
         "X-NEXUS-Signature": sig,

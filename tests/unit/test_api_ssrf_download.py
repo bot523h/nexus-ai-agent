@@ -135,6 +135,13 @@ def test_validate_url_allows_public_https(monkeypatch: pytest.MonkeyPatch) -> No
 def test_video_edit_rejects_unsafe_url_with_400(
     api_client: TestClient, url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Each hostile input is refused with the fixed structured code, not prose.
+
+    The structured ``code`` is the contract (Invariant 10): the body carries
+    only the documented machine code, never the exception text, the URL, or an
+    internal path. ``validate_url`` is fail-fast and raises before any socket
+    is opened, so no outbound network call is made for a blocked target.
+    """
     monkeypatch.setenv("NEXUS_API_HMAC_KEY", "test-key")
     settings_module.get_settings.cache_clear()
     headers = _signed_form_headers("test-key", {"video_url": url})
@@ -142,9 +149,10 @@ def test_video_edit_rejects_unsafe_url_with_400(
         "/creative/video-edit", content=urlencode({"video_url": url}), headers=headers
     )
     assert response.status_code == 400, f"{url} must be rejected before a job is created"
-    # LK-1: the refusal is a fixed machine code — the URL and the resolved
-    # host no longer travel back in `detail`.
-    assert response.json()["detail"]["code"] == "VIDEO_URL_REJECTED"
+    detail = response.json()["detail"]
+    assert detail == {"code": "VIDEO_URL_REJECTED"}, (
+        f"{url} must answer exactly the fixed structured code VIDEO_URL_REJECTED; got {detail!r}"
+    )
 
 
 def test_video_edit_accepts_safe_url_shape(
@@ -163,6 +171,30 @@ def test_video_edit_accepts_safe_url_shape(
     )
     assert response.status_code == 200
     assert response.json()["status"] == "pending"
+
+
+def test_video_edit_does_not_reject_a_public_url_with_the_ssrf_code(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Negative control: a valid public URL is NOT refused with VIDEO_URL_REJECTED.
+
+    The guard must be precise: it refuses hostile targets with the fixed code
+    but admits a legitimate public https URL. This proves the 12 refusals above
+    are not an over-broad blanket rejection.
+    """
+    monkeypatch.setenv("NEXUS_API_HMAC_KEY", "test-key")
+    settings_module.get_settings.cache_clear()
+    monkeypatch.setattr(socket, "getaddrinfo", _public_getaddrinfo)
+    headers = _signed_form_headers("test-key", {"video_url": "https://cdn.example.com/video.mp4"})
+    response = api_client.post(
+        "/creative/video-edit",
+        content=urlencode({"video_url": "https://cdn.example.com/video.mp4"}),
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "pending"
+    # The refusal code must not appear on an admitted request.
+    assert response.json().get("detail") != {"code": "VIDEO_URL_REJECTED"}
 
 
 # ------------------------------------------------------------------ #

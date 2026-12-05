@@ -41,6 +41,8 @@ jobs:
       # job, and a job-level credential would put a real bucket one bug away
       # from receiving a synthetic SQLite artifact.
       NEXUS_DATABASE_URL: ${{ secrets.NEXUS_DATABASE_URL }}
+      # BK-1: "true" turns a green no-backup run into a failure (owner opt-in).
+      NEXUS_REQUIRE_PROD_BACKUP: ${{ vars.NEXUS_REQUIRE_PROD_BACKUP }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -57,6 +59,21 @@ jobs:
               echo "::warning title=maintenance::Scheduled maintenance triggered without NEXUS_DATABASE_URL configured — running CI local SQLite WAL self-test only (no production PostgreSQL backup executed)"
             else
               echo "::notice title=maintenance::NEXUS_DATABASE_URL is not configured — running the CI self-test against a real SQLite WAL database (no cloud secrets, no mock)"
+            fi
+            # BK-1: the job must say so in the run summary, not only in an
+            # annotation nobody reads.  A green run with no backup is the one
+            # outcome an operator must never have to infer.
+            {
+              echo "BACKUP NOT EXECUTED: NEXUS_DATABASE_URL is not configured; only a local SQLite self-test ran."
+            } >> "$GITHUB_STEP_SUMMARY"
+            # Owner decision: the default is a warning, because the repository
+            # has not configured the secret yet.  Once the owner has run one
+            # restore drill they set the repository variable
+            # NEXUS_REQUIRE_PROD_BACKUP=true and a green no-backup run becomes
+            # impossible.
+            if [ "${NEXUS_REQUIRE_PROD_BACKUP:-}" = "true" ]; then
+              echo "::error title=maintenance::BACKUP NOT EXECUTED: NEXUS_DATABASE_URL is not configured and NEXUS_REQUIRE_PROD_BACKUP=true"
+              exit 1
             fi
           else
             echo "mode=production" >> "$GITHUB_OUTPUT"

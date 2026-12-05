@@ -19,25 +19,22 @@ a slow render never blocks another project's claim.
 The signing key is durable, not per-process: an orchestrator restarted on the
 same database must verify every passport the previous process sealed.
 
-**Actor authority.** Two authorities, neither of them the request body.
-
-*Who* is acting comes from the verified principal: the HTTP router calls
-:func:`nexus_ai_agent.api.studio_workbench_api.resolve_caller_identity`, which
-binds the request to the deployment's server-side actor id.  No body field and
-no header can name an actor.
-*Which role* comes from the durable ``media_slice_actors`` row, re-read inside
-the same ``BEGIN IMMEDIATE`` that guards the claim and again inside the seal
-transaction (Invariant 17).  An inactive or missing row is refused
-(:class:`ActorNotAuthorizedError`, HTTP 403); a row whose role disagrees with a
-role an in-process caller asserted is an :class:`ActorRoleMismatchError`
-(HTTP 403).  The role written into the passport and into a revision decision
-always comes from the row.
+**Actor authority.** The ``media_slice_actors`` row is the single authority for
+the actor role.  The request body's ``actor_role`` and the optional
+``X-Studio-Caller-Role`` header are *claims* only: both are compared with the
+durable role inside the same ``BEGIN IMMEDIATE`` that guards the claim, and a
+disagreement is an :class:`ActorRoleMismatchError` (HTTP 403).  The role written
+into the passport and into a revision decision always comes from the row.  The
+``actor_id`` itself is still asserted by the caller; it is authenticated only by
+the shared dashboard credential (``identity_assurance`` =
+``SHARED_CREDENTIAL_ASSERTED_ACTOR``).
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import hmac as hmac_mod
 import json
 import math
 import os
@@ -45,6 +42,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -97,20 +95,8 @@ __all__ = [
     "configured_projects",
 ]
 
-#: Current passport schema.  ``v2`` added ``source_ref``: the caller's input
-#: path *relative to the authorized root* (never an absolute server path).
-PASSPORT_SCHEMA: Final[str] = "nexus.media_slice.passport.v2"
-#: Earlier schemas still verify against their original signed payload shape.
-LEGACY_PASSPORT_SCHEMAS: Final[tuple[str, ...]] = ("nexus.media_slice.passport.v1",)
+PASSPORT_SCHEMA: Final[str] = "nexus.media_slice.passport.v1"
 ZERO_SHA256: Final[str] = "0" * 64
-#: Domain-separation label for the key fingerprint kept in the database.  The
-#: database never holds key material — only this HMAC over a fixed label.
-KEY_FINGERPRINT_LABEL: Final[bytes] = b"nexus-media-slice-key-id-v1"
-#: The fixed code a deployment sees when its keyring file is gone.
-KEYRING_MISSING_CODE: Final[str] = "MEDIA_SLICE_KEYRING_MISSING"
-#: Modes every durable artefact of this store must have.
-_FILE_MODE: Final[int] = 0o600
-_DIR_MODE: Final[int] = 0o700
 ALLOWED_ROLES: Final[frozenset[str]] = frozenset({"studio_admin", "renderer"})
 CROSSFADE_LAWS: Final[tuple[str, ...]] = ("cut", "dissolve_12f", "dissolve_24f")
 EXPORT_PROFILES: Final[tuple[str, str]] = ("lossless_avi", "web_mp4")
@@ -149,6 +135,17 @@ class SliceStateError(MediaSliceError):
     """A claim is already in progress for this key (maps to HTTP 409)."""
 
 
+class ClaimEpochStaleError(SliceStateError):
+    """A worker whose claim was superseded tried to write (LK-1).
+
+    The lease is fenced by ``claim_epoch``: a reclaim increments the epoch, so a
+    worker that wakes up after its lease expired can neither seal the passport nor
+    delete the row the new owner now holds.  It is a :class:`SliceStateError`
+    because the HTTP answer is the same ``409`` as any other state refusal -- the
+    difference is which one, and that is what the log records.
+    """
+
+
 class SliceRevisionDecisionError(MediaSliceError):
     """A revision decision is invalid for the current passport state."""
 
@@ -162,16 +159,21 @@ class SliceRevisionDecisionError(MediaSliceError):
 class SliceActor:
     """The authenticated Law R31 actor bound to an operation.
 
-    ``actor_id`` is *not* chosen by the HTTP caller: the router derives it from
-    the verified principal (:func:`nexus_ai_agent.api.studio_workbench_api.resolve_caller_identity`)
-    and never from the request body or a header.  The effective role is always
-    the durable ``media_slice_actors`` row.
+    Neither field is a client claim (G1 / ID-1).  ``actor_id`` is the principal
+    the deployment binds to its credential -- resolved server-side by
+    :func:`nexus_ai_agent.api.studio_workbench_api.resolve_caller_identity` --
+    and ``role`` is an *optional* server-side assertion.  The durable
+    ``media_slice_actors`` row is the single authority for the media-slice role:
+    ``_require_actor`` re-reads it inside ``BEGIN IMMEDIATE``, refuses any
+    disagreement with a non-``None`` ``role``, and otherwise returns the row's
+    role.  The HTTP surface passes ``role=None`` because the Studio role scale
+    (``studio_viewer``/``studio_operator``/``studio_admin``) is a different
+    vocabulary from the render scale (``studio_admin``/``renderer``); conflating
+    them would silently widen one of the two.
 
-    ``role`` exists only for in-process callers (benchmarks, tests, the Studio
-    workbench) that already know the role they expect.  When it is ``None`` the
-    durable row alone decides; when it is set it must agree with the row or the
-    operation is refused with :class:`ActorRoleMismatchError`.  There is no
-    header field at all: ``X-Studio-Caller-Role`` is ignored on this surface.
+    There is deliberately no caller-role-header field: the header is ignored on
+    this surface, so there is no channel through which a request could assert a
+    role.
     """
 
     actor_id: str
@@ -198,10 +200,9 @@ class VerticalSliceRequest:
     operations: tuple[str, ...]
     crossfade_law: str = "cut"
     export_profile: str = "lossless_avi"
-    #: The caller's own path, relative to the deployment's authorized input
-    #: root.  The engine never sees, and never records, the absolute server path
-    #: of the staged copy it actually decodes.
-    source_ref: str = ""
+    #: The user path relative to the authorised root (G2 / FS-1).  Never an
+    #: absolute server path; empty when the caller stages outside a root.
+    source_relative_path: str = ""
 
     def __post_init__(self) -> None:
         if not _PROJECT_ID.fullmatch(self.project_id):
@@ -244,6 +245,7 @@ class RealMediaArtifactPassport:
     actor_id: str
     actor_role: str
     source_file_sha256: str
+    source_relative_path: str
     source_in: str
     source_out: str
     frame_rate: str
@@ -269,21 +271,10 @@ class RealMediaArtifactPassport:
     bit_exact: bool
     created_at: str
     signature_hex: str = ""
-    #: The input path relative to the authorized root (schema ``v2`` only).
-    source_ref: str = ""
-
-    def signed_shape(self) -> str:
-        """The schema whose signed payload this passport uses.
-
-        ``v1`` passports predate ``source_ref``, so their signature covers one
-        field fewer.  Dispatching on the *recorded* schema keeps every passport
-        sealed before this change verifiable instead of silently invalid.
-        """
-        return "v2" if self.schema not in LEGACY_PASSPORT_SCHEMAS else "v1"
 
     def signable(self) -> dict[str, object]:
         """Every signed field, in a deterministic order, without the signature."""
-        payload: dict[str, object] = {
+        return {
             "schema": self.schema,
             "project_id": self.project_id,
             "idempotency_key": self.idempotency_key,
@@ -291,6 +282,7 @@ class RealMediaArtifactPassport:
             "actor_id": self.actor_id,
             "actor_role": self.actor_role,
             "source_file_sha256": self.source_file_sha256,
+            "source_relative_path": self.source_relative_path,
             "source_in": self.source_in,
             "source_out": self.source_out,
             "frame_rate": self.frame_rate,
@@ -316,9 +308,6 @@ class RealMediaArtifactPassport:
             "bit_exact": self.bit_exact,
             "created_at": self.created_at,
         }
-        if self.signed_shape() == "v2":
-            payload["source_ref"] = self.source_ref
-        return payload
 
     def as_dict(self) -> dict[str, object]:
         payload = self.signable()
@@ -338,6 +327,7 @@ class RealMediaArtifactPassport:
             actor_id=str(data["actor_id"]),
             actor_role=str(data["actor_role"]),
             source_file_sha256=str(data["source_file_sha256"]),
+            source_relative_path=str(data.get("source_relative_path", "")),
             source_in=str(data["source_in"]),
             source_out=str(data["source_out"]),
             frame_rate=str(data["frame_rate"]),
@@ -363,7 +353,6 @@ class RealMediaArtifactPassport:
             bit_exact=bool(data["bit_exact"]),
             created_at=str(data["created_at"]),
             signature_hex=str(data.get("signature_hex", "")),
-            source_ref=str(data.get("source_ref", "")),
         )
 
 
@@ -446,6 +435,50 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+#: Bounds the lease lives inside.  Below a minute a slow render would reclaim its
+#: own claim; above a day a crashed worker would block the key for a day.
+CLAIM_TTL_MIN_S: Final[int] = 60
+CLAIM_TTL_MAX_S: Final[int] = 86400
+CLAIM_TTL_DEFAULT_S: Final[int] = 900
+
+
+def _claim_ttl_seconds(explicit: int | None = None) -> int:
+    """Resolve ``NEXUS_MEDIA_SLICE_CLAIM_TTL_S``; refuse nonsense (LK-1).
+
+    Unset means the 900 s default.  A value outside ``[60, 86400]``, a bool, a
+    non-integer or a negative number is a configuration error, not a fallback:
+    silently clamping would hide a typo that decides how long a dead worker owns
+    the key.
+    """
+    if explicit is not None:
+        return _require_ttl(explicit, "claim_ttl_s")
+    raw = os.getenv("NEXUS_MEDIA_SLICE_CLAIM_TTL_S")
+    if raw is None or not raw.strip():
+        return CLAIM_TTL_DEFAULT_S
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        raise MediaSliceConfigurationError(
+            f"NEXUS_MEDIA_SLICE_CLAIM_TTL_S must be an integer, got {raw!r}"
+        ) from None
+    return _require_ttl(value, "NEXUS_MEDIA_SLICE_CLAIM_TTL_S")
+
+
+def _require_ttl(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise MediaSliceConfigurationError(f"{name} must be an int, got {type(value).__name__}")
+    if not CLAIM_TTL_MIN_S <= value <= CLAIM_TTL_MAX_S:
+        raise MediaSliceConfigurationError(
+            f"{name} must be within [{CLAIM_TTL_MIN_S}, {CLAIM_TTL_MAX_S}], got {value}"
+        )
+    return int(value)
+
+
+def _lease_deadline_ns() -> int:
+    """Wall-clock nanoseconds, the unit the lease is stored in."""
+    return time.time_ns()
+
+
 def _decode_key(configured: str) -> bytes:
     text = configured.strip()
     try:
@@ -454,6 +487,33 @@ def _decode_key(configured: str) -> bytes:
         key = text.encode("utf-8")
     _require_key_length(key)
     return key
+
+
+#: The single key identity the media slice uses.  A rotation would add an id and
+#: keep the old one readable; this round introduces the mechanism, not a policy.
+MEDIA_SLICE_KEY_ID: Final[str] = "media-slice-key-1"
+#: Domain separator for the fingerprint, so the digest cannot be reused as a MAC.
+_KEY_FINGERPRINT_CONTEXT: Final[bytes] = b"nexus-media-slice-key-id-v1"
+
+
+def media_slice_key_fingerprint(key: bytes) -> str:
+    """``hex(HMAC-SHA256(key, b"nexus-media-slice-key-id-v1"))`` (64 hex chars).
+
+    A fingerprint is not a key: it identifies *which* key sealed a passport and
+    lets the orchestrator notice a swapped keyring, and it reveals nothing usable
+    to someone who reads the database.
+    """
+    _require_key_length(key)
+    return hmac_mod.new(key, _KEY_FINGERPRINT_CONTEXT, hashlib.sha256).hexdigest()
+
+
+def _fsync_directory(path: Path) -> None:
+    """``fsync`` a directory so a rename/create inside it is durable (FS-1/Inv 14)."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _require_key_length(key: bytes) -> None:
@@ -518,6 +578,8 @@ _SCHEMA = (
         cas_sha256 TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        claim_epoch INTEGER NOT NULL DEFAULT 0,
+        lease_expires_ns INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (project_id, idempotency_key)
     )
     """,
@@ -536,10 +598,10 @@ _SCHEMA = (
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS media_slice_keyring (
+    CREATE TABLE IF NOT EXISTS media_slice_keyring_v2 (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         key_id TEXT NOT NULL,
-        fingerprint_hex TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
         created_at TEXT NOT NULL
     )
     """,
@@ -569,6 +631,7 @@ class RealMediaVerticalSliceOrchestrator:
         allowed_projects: Sequence[str] | None = None,
         limits: MediaLimits = DEFAULT_LIMITS,
         executor: PortraitSceneOmegaExecutor | None = None,
+        claim_ttl_s: int | None = None,
     ) -> None:
         self._db_path = Path(db_path)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -582,23 +645,27 @@ class RealMediaVerticalSliceOrchestrator:
             else frozenset(configured_projects())
         )
         self._closed = False
-        self._needs_plaintext_purge = False
-        self._lock_down_directory()
-        self._precreate_database_file()
+        self._claim_ttl_s = _claim_ttl_seconds(claim_ttl_s)
         connection = self._connection()
         try:
+            # The legacy key migration runs first and in autocommit: it needs
+            # ``VACUUM``, which SQLite refuses inside an explicit transaction.
+            self._migrate_legacy_keyring(connection)
             connection.execute("BEGIN IMMEDIATE")
-            for statement in _SCHEMA:
-                connection.execute(statement)
-            self._signing_key = self._load_or_create_key(
-                connection, require_configured_key=require_configured_key
-            )
-            connection.execute("COMMIT")
+            try:
+                for statement in _SCHEMA:
+                    connection.execute(statement)
+                self._migrate_claim_lease_columns(connection)
+                self._signing_key = self._load_or_create_key(
+                    connection, require_configured_key=require_configured_key
+                )
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
         finally:
             connection.close()
-        if self._needs_plaintext_purge:
-            self._purge_plaintext()
-        self._lock_down_files()
+            self._secure_database_files()
 
     # -- lifecycle --------------------------------------------------------- #
 
@@ -611,9 +678,29 @@ class RealMediaVerticalSliceOrchestrator:
     def close(self) -> None:
         self._closed = True
 
+    def _secure_database_files(self) -> None:
+        """Make the ledger, its WAL and its SHM sides owner-only (KY-1).
+
+        SQLite creates the ``-wal``/``-shm`` sides with the permissions of the
+        main database file, so securing the main file first is what makes the
+        other two private; any side file that already exists is re-moded too.
+        """
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(str(self._db_path) + suffix)
+            if candidate.exists():
+                try:
+                    os.chmod(candidate, 0o600)
+                except OSError:  # pragma: no cover - not our file after all
+                    continue
+
     def _connection(self) -> sqlite3.Connection:
         if self._closed:
             raise SliceStateError("orchestrator is closed")
+        # Create the file ourselves at 0600 so the umask can never widen it.
+        if not self._db_path.exists():
+            descriptor = os.open(self._db_path, os.O_WRONLY | os.O_CREAT, 0o600)
+            os.close(descriptor)
+        os.chmod(self._db_path, 0o600)
         connection = sqlite3.connect(
             self._db_path, timeout=5.0, isolation_level=None, check_same_thread=False
         )
@@ -638,176 +725,128 @@ class RealMediaVerticalSliceOrchestrator:
 
     # -- signing key ------------------------------------------------------- #
 
-    def _purge_plaintext(self) -> None:
-        """Truncate the WAL and VACUUM so no legacy key plaintext survives on disk.
+    def _load_or_create_key(
+        self, connection: sqlite3.Connection, *, require_configured_key: bool
+    ) -> bytes:
+        """Resolve the signing key; **key bytes never enter the database** (KY-1).
 
-        Runs *outside* any transaction, after the migration commit.  Both steps
-        are required: the checkpoint rewrites ``-wal``, and the VACUUM rebuilds
-        the main file so the dropped column's bytes are not left in a free page.
+        The key lives in exactly one place: the keyring file beside the database
+        (``0600`` inside a ``0700`` directory).  The database carries only a
+        ``key_id`` and a fingerprint, which is enough to notice a swapped keyring
+        and useless to anyone who reads the file.
+
+        Order of authority:
+
+        1. ``NEXUS_MEDIA_SLICE_SIGNING_KEY`` when configured;
+        2. otherwise the keyring file, refused in production when absent (an
+           ephemeral per-instance key would silently break every earlier
+           passport);
+        3. otherwise a freshly generated key, persisted to the keyring file.
+
+        A legacy database that still holds ``key_hex`` is migrated first, so no
+        plaintext survives the upgrade.
         """
-        connection = sqlite3.connect(self._db_path, isolation_level=None)
-        try:
-            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            connection.execute("VACUUM")
-        finally:
-            connection.close()
-        self._needs_plaintext_purge = False
+        configured = os.getenv("NEXUS_MEDIA_SLICE_SIGNING_KEY")
+        if configured:
+            key = _decode_key(configured)
+            self._require_matching_fingerprint(connection, key)
+            self._record_key_identity(connection, key)
+            return key
+        production = os.getenv("NEXUS_ENV", "").strip().lower() == "production"
+        keyfile = self._keyfile_path()
+        if keyfile.exists():
+            key = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
+            _require_key_length(key)
+        elif require_configured_key or production:
+            raise MediaSliceConfigurationError(
+                "the media-slice keyring file is missing and "
+                "NEXUS_MEDIA_SLICE_SIGNING_KEY is not configured"
+            )
+        else:
+            key = secrets.token_bytes(32)
+            self._persist_keyfile(key)
+        self._require_matching_fingerprint(connection, key)
+        self._record_key_identity(connection, key)
+        return key
 
-    def _lock_down_directory(self) -> None:
-        """The store's directory is owner-only: a path component cannot be read."""
-        try:
-            os.chmod(self._db_path.parent, _DIR_MODE)
-        except OSError:  # pragma: no cover - a pre-existing shared directory
-            pass
+    def _require_matching_fingerprint(self, connection: sqlite3.Connection, key: bytes) -> None:
+        """Refuse a key that disagrees with the identity the ledger recorded.
 
-    def _lock_down_files(self) -> None:
-        """``0600`` on the database and on the WAL/SHM siblings SQLite creates.
-
-        SQLite creates ``-wal`` and ``-shm`` lazily with the process umask, so
-        they are narrowed after every commit, not once at open.
+        A keyring restored from the wrong snapshot, a rotated file dropped in by
+        hand, or a ``NEXUS_MEDIA_SLICE_SIGNING_KEY`` that does not match: all of
+        those would silently re-sign the chain.  Fail closed instead.
         """
-        for suffix in ("", "-wal", "-shm"):
-            target = self._db_path.with_name(self._db_path.name + suffix)
-            try:
-                if target.exists():
-                    os.chmod(target, _FILE_MODE)
-            except OSError:  # pragma: no cover - transient WAL rotation
-                continue
+        row = connection.execute(
+            "SELECT key_id, fingerprint FROM media_slice_keyring_v2 WHERE id = 1"
+        ).fetchone()
+        if row is None:
+            return
+        if str(row["fingerprint"]) != media_slice_key_fingerprint(key):
+            raise MediaSliceConfigurationError(
+                "the media-slice keyring does not match the fingerprint recorded in the ledger"
+            )
 
-    def _precreate_database_file(self) -> None:
-        """Create the database with ``0600`` *before* SQLite opens it."""
-        if self._db_path.exists():
+    def _record_key_identity(self, connection: sqlite3.Connection, key: bytes) -> None:
+        """Persist ``key_id`` + fingerprint only; never key bytes (KY-1)."""
+        connection.execute(
+            "INSERT INTO media_slice_keyring_v2 (id, key_id, fingerprint, created_at) "
+            "VALUES (1, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+            (MEDIA_SLICE_KEY_ID, media_slice_key_fingerprint(key), _now()),
+        )
+
+    def _migrate_legacy_keyring(self, connection: sqlite3.Connection) -> None:
+        """Move a legacy ``key_hex`` column into the keyring file, then scrub it.
+
+        Idempotent: it does nothing once the legacy table is gone.  After the
+        move the plaintext is overwritten, the WAL is truncated and the database
+        is ``VACUUM``-ed, so no earlier page image can still contain the key.
+        """
+        legacy = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'media_slice_keyring'"
+        ).fetchone()
+        if legacy is None:
             return
-        try:
-            descriptor = os.open(self._db_path, os.O_CREAT | os.O_RDWR, _FILE_MODE)
-        except OSError:  # pragma: no cover - read-only parent, fail later on open
-            return
-        os.close(descriptor)
-        try:
-            os.chmod(self._db_path, _FILE_MODE)
-        except OSError:  # pragma: no cover - platform dependent
-            pass
+        # The v2 identity table must exist before the migrated key can be
+        # recorded; creating it here is idempotent and orders the migration
+        # before the schema transaction that would otherwise create it later.
+        for statement in _SCHEMA:
+            if "media_slice_keyring_v2" in statement:
+                connection.execute(statement)
+        row = connection.execute("SELECT key_hex FROM media_slice_keyring WHERE id = 1").fetchone()
+        if row is not None:
+            key = bytes.fromhex(str(row["key_hex"]))
+            _require_key_length(key)
+            keyfile = self._keyfile_path()
+            if keyfile.exists():
+                existing = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
+                if existing != key:
+                    raise MediaSliceConfigurationError(
+                        "legacy keyring row and keyring file disagree; refusing to choose"
+                    )
+            else:
+                self._persist_keyfile(key)
+            self._record_key_identity(connection, key)
+        connection.execute("DROP TABLE media_slice_keyring")
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.execute("VACUUM")
 
     def _keyfile_path(self) -> Path:
         return self._db_path.with_name(self._db_path.name + ".keyring")
 
     def _persist_keyfile(self, key: bytes) -> None:
-        """Write the key to the keyring file: ``0600``, fsync, replace, dir fsync."""
+        """Create the keyring file ``0600`` inside a ``0700`` directory, durably."""
         keyfile = self._keyfile_path()
-        staging = keyfile.with_name(keyfile.name + ".tmp")
-        descriptor = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _FILE_MODE)
+        parent = keyfile.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(parent, 0o700)
+        descriptor = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             os.write(descriptor, key.hex().encode("ascii"))
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
-        os.chmod(staging, _FILE_MODE)
-        os.replace(staging, keyfile)
-        directory = os.open(keyfile.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-
-    def _read_keyfile(self) -> bytes | None:
-        keyfile = self._keyfile_path()
-        if not keyfile.exists():
-            return None
-        key = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
-        _require_key_length(key)
-        return key
-
-    @staticmethod
-    def _fingerprint(key: bytes) -> str:
-        """64 hex: HMAC-SHA256(key, label).  The only key-derived value stored."""
-        return hmac.new(key, KEY_FINGERPRINT_LABEL, hashlib.sha256).hexdigest()
-
-    @staticmethod
-    def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
-        return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
-
-    def _legacy_key_hex(self, connection: sqlite3.Connection) -> str | None:
-        """The pre-KY-1 plaintext key, when this database still carries one."""
-        if "key_hex" not in self._table_columns(connection, "media_slice_keyring"):
-            return None
-        row = connection.execute("SELECT key_hex FROM media_slice_keyring WHERE id = 1").fetchone()
-        return None if row is None else str(row["key_hex"])
-
-    def _stored_fingerprint(self, connection: sqlite3.Connection) -> str | None:
-        if "fingerprint_hex" not in self._table_columns(connection, "media_slice_keyring"):
-            return None
-        row = connection.execute(
-            "SELECT fingerprint_hex FROM media_slice_keyring WHERE id = 1"
-        ).fetchone()
-        return None if row is None else str(row["fingerprint_hex"])
-
-    def _store_fingerprint(self, connection: sqlite3.Connection, key: bytes) -> None:
-        """Write the fingerprint row and erase any legacy plaintext for good."""
-        columns = self._table_columns(connection, "media_slice_keyring")
-        fingerprint = self._fingerprint(key)
-        migrated = False
-        if "key_hex" in columns:
-            # Legacy table: rebuild it so the plaintext column no longer exists.
-            connection.execute("DROP TABLE media_slice_keyring")
-            connection.execute(_SCHEMA[3])
-            migrated = True
-        else:
-            stored = self._stored_fingerprint(connection)
-            if stored is not None and stored != fingerprint:
-                raise MediaSliceConfigurationError(
-                    "the signing key does not match the fingerprint in the database"
-                )
-        connection.execute(
-            "INSERT INTO media_slice_keyring (id, key_id, fingerprint_hex, created_at) "
-            "VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET key_id = excluded.key_id, "
-            "fingerprint_hex = excluded.fingerprint_hex",
-            (fingerprint[:16], fingerprint, _now()),
-        )
-        if migrated:
-            # The checkpoint and VACUUM cannot run inside the open write
-            # transaction; ``__init__`` performs them right after the commit.
-            self._needs_plaintext_purge = True
-
-    def _load_or_create_key(
-        self, connection: sqlite3.Connection, *, require_configured_key: bool
-    ) -> bytes:
-        """Resolve the signing key: environment, then keyring file, then generate.
-
-        The database participates only through a *fingerprint*: key bytes are
-        never written to it (defect KY-1).  A legacy row that still holds
-        ``key_hex`` is migrated in place and the plaintext is then erased from
-        the table *and* from the write-ahead log.
-        """
-        configured = os.getenv("NEXUS_MEDIA_SLICE_SIGNING_KEY")
-        if configured:
-            return _decode_key(configured)
-        production = os.getenv("NEXUS_ENV", "").strip().lower() == "production"
-        if require_configured_key or production:
-            raise MediaSliceConfigurationError(
-                "NEXUS_MEDIA_SLICE_SIGNING_KEY must be configured when "
-                "require_configured_key=True or NEXUS_ENV=production"
-            )
-        legacy = self._legacy_key_hex(connection)
-        stored = self._stored_fingerprint(connection)
-        key = self._read_keyfile()
-        if key is None:
-            if legacy is None and stored is not None:
-                # The ledger can no longer be verified: refuse rather than mint a
-                # new key that would silently invalidate every sealed passport.
-                raise MediaSliceConfigurationError(
-                    f"{KEYRING_MISSING_CODE}: the keyring file is missing but the "
-                    "database holds passports signed with it"
-                )
-            key = bytes.fromhex(legacy) if legacy is not None else secrets.token_bytes(32)
-            _require_key_length(key)
-            self._persist_keyfile(key)
-        if legacy is not None and legacy != key.hex():
-            raise MediaSliceConfigurationError(
-                "the legacy keyring row disagrees with the keyring file"
-            )
-        self._store_fingerprint(connection, key)
-        self._lock_down_files()
-        return key
+        os.chmod(keyfile, 0o600)
+        _fsync_directory(parent)
 
     # -- actor directory ---------------------------------------------------- #
 
@@ -832,9 +871,10 @@ class RealMediaVerticalSliceOrchestrator:
     def _require_actor(self, connection: sqlite3.Connection, actor: SliceActor) -> str:
         """Law R31: the durable row is the authority; return its role.
 
-        A role an in-process caller asserted must agree with the row; a
-        disagreement is an :class:`ActorRoleMismatchError`.  The HTTP surface
-        asserts no role at all, so there the row alone decides.
+        The server-bound ``role`` must agree with the row; any disagreement is an
+        :class:`ActorRoleMismatchError`.  The check runs inside the caller's
+        ``BEGIN IMMEDIATE`` transaction, so a concurrent revocation cannot slip
+        between the read and the write it authorises.
         """
         row = connection.execute(
             "SELECT role, status FROM media_slice_actors WHERE actor_id = ?",
@@ -848,7 +888,9 @@ class RealMediaVerticalSliceOrchestrator:
         if db_role not in ALLOWED_ROLES:
             raise ActorNotAuthorizedError(f"actor {actor.actor_id} has no render role")
         if actor.role is not None and actor.role != db_role:
-            raise ActorRoleMismatchError("claimed actor role does not match the durable actor role")
+            raise ActorRoleMismatchError(
+                "server-bound actor role does not match the durable actor role"
+            )
         return db_role
 
     def _transaction(self) -> _ImmediateTransaction:
@@ -872,7 +914,6 @@ class RealMediaVerticalSliceOrchestrator:
             "crossfade_law": request.crossfade_law,
             "operations": list(request.operations),
             "export_profile": request.export_profile,
-            "source_ref": request.source_ref,
         }
         return hashlib.sha256(_canonical(payload)).hexdigest()
 
@@ -896,7 +937,7 @@ class RealMediaVerticalSliceOrchestrator:
         self._preflight_actor(actor)
         request_sha = self._compute_request_sha256(request)
 
-        replay, captured_role = self._claim_phase_one(request, actor, request_sha)
+        replay, captured_role, claim_epoch = self._claim_phase_one(request, actor, request_sha)
         if replay is not None:
             return replay
 
@@ -936,25 +977,71 @@ class RealMediaVerticalSliceOrchestrator:
             )
             if not report.verified:
                 raise MediaDecodeError("independent decode of the CAS artifact did not verify")
-            self._record_claim_cas(request, cas_path, cas_sha)
+            self._record_claim_cas(request, cas_path, cas_sha, claim_epoch)
             return self._seal_phase_three(
-                request, actor, request_sha, report, stream, outcome, before_seal, captured_role
+                request,
+                actor,
+                request_sha,
+                report,
+                stream,
+                outcome,
+                before_seal,
+                captured_role,
+                claim_epoch,
             )
         except Exception:
-            self._abandon_claim(request)
+            self._abandon_claim(request, claim_epoch)
             self._unlink_unreferenced()
             raise
 
+    def _migrate_claim_lease_columns(self, connection: sqlite3.Connection) -> None:
+        """Add the lease columns to a claims table that predates them (LK-1).
+
+        ``CREATE TABLE IF NOT EXISTS`` does nothing to an existing table, so a
+        database written before this round would raise ``no such column`` on the
+        first claim.  The default ``lease_expires_ns = 0`` makes every pre-existing
+        ``IN_PROGRESS`` row immediately reclaimable, which is exactly the truth:
+        nothing is known about whether that worker is alive.
+        """
+        present = {
+            str(row["name"])
+            for row in connection.execute("PRAGMA table_info(media_slice_claims)").fetchall()
+        }
+        for column, declaration in (
+            ("claim_epoch", "INTEGER NOT NULL DEFAULT 0"),
+            ("lease_expires_ns", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in present:
+                connection.execute(
+                    f"ALTER TABLE media_slice_claims ADD COLUMN {column} {declaration}"
+                )
+
+    def _claim_lease_deadline(self) -> int:
+        """Now + the configured TTL, in the nanoseconds the row stores."""
+        return _lease_deadline_ns() + self._claim_ttl_s * 1_000_000_000
+
+    def claim_ttl_s(self) -> int:
+        """The lease length this instance was configured with, in seconds."""
+        return self._claim_ttl_s
+
     def _claim_phase_one(
         self, request: VerticalSliceRequest, actor: SliceActor, request_sha: str
-    ) -> tuple[ExecutionResult | None, str]:
+    ) -> tuple[ExecutionResult | None, str, int]:
+        """Reserve the key, or refuse, or reclaim a lease nobody renewed (LK-1).
+
+        Returns ``(replay, db_role, claim_epoch)``.  The epoch is the fence every
+        later write to this row is conditioned on: a reclaim increments it, so the
+        worker that lost the lease cannot seal a passport or delete the row the new
+        owner holds.  A lease that has **not** expired is still a ``409``; the
+        difference from before is that "in progress" now has a deadline.
+        """
         with self._transaction() as connection:
             # The durable row is read first, inside the write lock, so a revoked or
             # downgraded actor can never reach the replay lookup below.
             db_role = self._require_actor(connection, actor)
             row = connection.execute(
-                "SELECT request_sha256, status FROM media_slice_claims "
-                "WHERE project_id = ? AND idempotency_key = ?",
+                "SELECT request_sha256, status, claim_epoch, lease_expires_ns "
+                "FROM media_slice_claims WHERE project_id = ? AND idempotency_key = ?",
                 (request.project_id, request.idempotency_key),
             ).fetchone()
             if row is not None:
@@ -973,33 +1060,81 @@ class RealMediaVerticalSliceOrchestrator:
                     return (
                         ExecutionResult(passport=passport, report=None, replayed=True),
                         db_role,
+                        int(row["claim_epoch"]),
                     )
-                raise SliceStateError("a render for this idempotency_key is in progress")
+                expires_ns = int(row["lease_expires_ns"])
+                now_ns = _lease_deadline_ns()
+                if expires_ns > now_ns:
+                    raise SliceStateError(
+                        "a render for this idempotency_key is in progress; its claim lease "
+                        f"expires in {(expires_ns - now_ns) // 1_000_000} ms"
+                    )
+                # Expired: the previous owner is presumed dead.  Take the row over by
+                # incrementing the epoch and writing a fresh deadline; the old owner's
+                # epoch is now stale, so its writes are refused rather than applied.
+                reclaimed_epoch = int(row["claim_epoch"]) + 1
+                connection.execute(
+                    "UPDATE media_slice_claims SET claim_epoch = ?, lease_expires_ns = ?, "
+                    "updated_at = ? WHERE project_id = ? AND idempotency_key = ? "
+                    "AND status = 'IN_PROGRESS' AND claim_epoch = ?",
+                    (
+                        reclaimed_epoch,
+                        self._claim_lease_deadline(),
+                        _now(),
+                        request.project_id,
+                        request.idempotency_key,
+                        int(row["claim_epoch"]),
+                    ),
+                )
+                return None, db_role, reclaimed_epoch
             now = _now()
             connection.execute(
                 "INSERT INTO media_slice_claims "
-                "(project_id, idempotency_key, request_sha256, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?)",
-                (request.project_id, request.idempotency_key, request_sha, now, now),
+                "(project_id, idempotency_key, request_sha256, status, created_at, updated_at, "
+                "claim_epoch, lease_expires_ns) "
+                "VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, 0, ?)",
+                (
+                    request.project_id,
+                    request.idempotency_key,
+                    request_sha,
+                    now,
+                    now,
+                    self._claim_lease_deadline(),
+                ),
             )
-        return None, db_role
+        return None, db_role, 0
 
     def _record_claim_cas(
-        self, request: VerticalSliceRequest, cas_path: Path, cas_sha: str
+        self, request: VerticalSliceRequest, cas_path: Path, cas_sha: str, claim_epoch: int
     ) -> None:
+        """Record the CAS artifact *and* renew the lease, fenced by the epoch."""
         with self._transaction() as connection:
-            connection.execute(
-                "UPDATE media_slice_claims SET cas_path = ?, cas_sha256 = ?, updated_at = ? "
-                "WHERE project_id = ? AND idempotency_key = ?",
-                (str(cas_path), cas_sha, _now(), request.project_id, request.idempotency_key),
+            cursor = connection.execute(
+                "UPDATE media_slice_claims SET cas_path = ?, cas_sha256 = ?, updated_at = ?, "
+                "lease_expires_ns = ? WHERE project_id = ? AND idempotency_key = ? "
+                "AND claim_epoch = ? AND status = 'IN_PROGRESS'",
+                (
+                    str(cas_path),
+                    cas_sha,
+                    _now(),
+                    self._claim_lease_deadline(),
+                    request.project_id,
+                    request.idempotency_key,
+                    claim_epoch,
+                ),
             )
+            if cursor.rowcount != 1:
+                raise ClaimEpochStaleError(
+                    "this claim was reclaimed by another worker; refusing to record its CAS path"
+                )
 
-    def _abandon_claim(self, request: VerticalSliceRequest) -> None:
+    def _abandon_claim(self, request: VerticalSliceRequest, claim_epoch: int) -> None:
+        """Roll back *this* worker's claim; never the row a reclaim now owns."""
         with self._transaction() as connection:
             connection.execute(
                 "DELETE FROM media_slice_claims WHERE project_id = ? AND idempotency_key = ? "
-                "AND status = 'IN_PROGRESS'",
-                (request.project_id, request.idempotency_key),
+                "AND status = 'IN_PROGRESS' AND claim_epoch = ?",
+                (request.project_id, request.idempotency_key, claim_epoch),
             )
 
     def _encode_to_cas(
@@ -1055,6 +1190,7 @@ class RealMediaVerticalSliceOrchestrator:
         outcome: StackOutcome,
         before_seal: Callable[[], None] | None,
         captured_role: str,
+        claim_epoch: int,
     ) -> ExecutionResult:
         if before_seal is not None:
             before_seal()
@@ -1101,7 +1237,7 @@ class RealMediaVerticalSliceOrchestrator:
                 actor_id=actor.actor_id,
                 actor_role=db_role,
                 source_file_sha256=stream.source_file_sha256,
-                source_ref=request.source_ref,
+                source_relative_path=request.source_relative_path,
                 source_in=_fraction_text(request.source_in),
                 source_out=_fraction_text(request.source_out),
                 frame_rate=_fraction_text(request.frame_rate),
@@ -1148,11 +1284,18 @@ class RealMediaVerticalSliceOrchestrator:
                     sealed.created_at,
                 ),
             )
-            connection.execute(
-                "UPDATE media_slice_claims SET status = 'COMPLETED', updated_at = ? "
-                "WHERE project_id = ? AND idempotency_key = ?",
-                (_now(), request.project_id, request.idempotency_key),
+            cursor = connection.execute(
+                "UPDATE media_slice_claims SET status = 'COMPLETED', updated_at = ?, "
+                "lease_expires_ns = 0 WHERE project_id = ? AND idempotency_key = ? "
+                "AND claim_epoch = ? AND status = 'IN_PROGRESS'",
+                (_now(), request.project_id, request.idempotency_key, claim_epoch),
             )
+            if cursor.rowcount != 1:
+                # The passport insert above is rolled back with this transaction: a
+                # worker whose lease was reclaimed must not seal anything at all.
+                raise ClaimEpochStaleError(
+                    "this claim was reclaimed by another worker; refusing to seal"
+                )
         return ExecutionResult(passport=sealed, report=report, replayed=False)
 
     def _stage_receipts(
@@ -1274,7 +1417,7 @@ class RealMediaVerticalSliceOrchestrator:
             )
         passport = RealMediaArtifactPassport.from_dict(json.loads(str(row["passport_json"])))
         reasons: list[str] = []
-        if passport.schema != PASSPORT_SCHEMA and passport.schema not in LEGACY_PASSPORT_SCHEMAS:
+        if passport.schema != PASSPORT_SCHEMA:
             reasons.append("SCHEMA_MISMATCH")
         expected_signature = hmac.new(
             self._signing_key, _canonical(passport.signable()), hashlib.sha256
@@ -1451,5 +1594,3 @@ class _ImmediateTransaction:
                 self._connection.execute("ROLLBACK")
         finally:
             self._connection.close()
-            if exc_type is None:
-                self._orchestrator._lock_down_files()
