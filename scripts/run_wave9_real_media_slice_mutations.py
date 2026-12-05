@@ -145,13 +145,47 @@ def _drop_if(node: ast.AST, match: str, index: int) -> None:
     block.remove(statement)
 
 
+def _is_compound(statement: ast.stmt) -> bool:
+    """True when the statement owns a body, so its unparse contains its children.
+
+    Matching a compound statement would replace the *enclosing* ``try``/``with``
+    (whose unparse text contains the target as a substring), which is a different
+    mutation from the one described.  A replacement is only ever applied to a
+    leaf statement; the search then has to look inside the compound bodies, which
+    :func:`_statement_blocks` already visits.
+    """
+    for field in ("body", "orelse", "finalbody", "handlers"):
+        value = getattr(statement, field, None)
+        if isinstance(value, list) and value:
+            return True
+    return False
+
+
 def _replace_stmt(node: ast.AST, match: str, replacement: str) -> None:
     for block in _statement_blocks(node):
         for position, statement in enumerate(block):
+            if _is_compound(statement):
+                continue
             if match in ast.unparse(statement):
                 block[position : position + 1] = ast.parse(replacement).body
                 return
     raise LookupError(f"statement containing {match!r} not found")
+
+
+def _drop_dict_entry(node: ast.AST, key: str) -> None:
+    """Remove one ``"key": value`` entry from the first dict that has it.
+
+    Deleting an entry is how a *payload field* is un-shipped, which ``dict_set``
+    cannot express: setting it to ``None`` would still hash.  Used by the
+    remediation campaign for "this fact is no longer in the fingerprint".
+    """
+    target = _dict_by_key(node, key)
+    for position, candidate in enumerate(list(target.keys)):
+        if isinstance(candidate, ast.Constant) and candidate.value == key:
+            del target.keys[position]
+            del target.values[position]
+            return
+    raise LookupError(f"dict key {key!r} vanished while removing it")
 
 
 def _dict_by_key(node: ast.AST, key: str) -> ast.Dict:
@@ -210,6 +244,8 @@ def _mutate(tree: ast.Module, mutation: Mutation) -> None:
             if isinstance(key, ast.Constant) and key.value == mutation.match:
                 node.values[position] = ast.parse(repr(mutation.arg), mode="eval").body
                 break
+    elif kind == "dict_drop":
+        _drop_dict_entry(scope[0], str(mutation.match))
     elif kind == "dict_delta":
         node = _dict_by_key(scope[0], str(mutation.match))
         for position, key in enumerate(node.keys):
@@ -889,7 +925,8 @@ MUTATIONS: Final[tuple[Mutation, ...]] = (
         "int_delta",
         match=403,
         arg=-2,
-        description="map forbidden to 401",
+        index=1,
+        description="map forbidden (ActorNotAuthorized) to 401",
     ),
     # --- Wave 9 actor-identity hardening (round 381C): X1..X7 ---------------
     Mutation(
@@ -929,10 +966,10 @@ MUTATIONS: Final[tuple[Mutation, ...]] = (
     Mutation(
         "M75",
         "api",
-        "execute",
+        "_caller_actor",
         "kwarg_expr",
-        match="role",
-        arg="_caller_header_role(request) or body.actor_role",
+        match="header_role",
+        arg='request.headers.get("X-Studio-Caller-Role", "")',
         description="X5: take the actor role from the caller header again",
     ),
     Mutation(

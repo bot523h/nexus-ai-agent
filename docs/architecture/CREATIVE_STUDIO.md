@@ -1,5 +1,7 @@
 # Nagar Creative Studio
 
+> SNAPSHOT as of 2026-12-04; authoritative counts: OPERATION_TRUTH.json (live: 9 builtin packs, 83 pack ops, 94 runtime ops).
+
 **Status:** Living document (wave state + coverage matrix regenerated each release)
 **Scope:** the capability model, the pack substrate, the command bus, the render lane, and the honest coverage ledger
 **Verified against:** `main` @ `9ec312c` (re-measured 2026-09-24 during task-166) — numbers below were produced by executing the builders and the CLI, not by reading names
@@ -16,7 +18,7 @@ flowchart TB
         cmd["TypedCommand envelope<br/>protocol v1 + idempotency_key + preconditions"]
         bus["CommandBus<br/>validate → authorize → apply atomically"]
         reg["CapabilityRegistry<br/>Domain > Capability > OperationSpec"]
-        packs["7 packs: edit · motion · audio · caption · color/delivery · slideshow"]
+        packs["9 builtin packs (83 pack ops; 94 runtime ops): edit · motion · audio · caption · color/delivery · slideshow · perception · scene · portrait"]
         proj["Project state<br/>Timeline/Track/Clip/AssetRecord/EffectLayerRef<br/>derived state_hash"]
     end
     subgraph impure["Impure — one process, one file, one measurement"]
@@ -142,13 +144,13 @@ The lane is deliberately the *only* place in the creative tree that spawns a pro
 ## 8. How to verify this document
 
 ```bash
-# inventory (expect: 6 packs, 57 unique registered ops; CLI == builders)
+# inventory (expect: 9 builtin packs, 83 pack ops, 94 runtime ops; CLI == builders)
 python - <<'PY'
 from nexus_ai_agent.cli import _packs_registry
 print(len(_packs_registry().runtime_registry.list_operations()))
 PY
 from nexus_ai_agent.creative.packs.runtime import build_runtime_registry
-print(len(build_runtime_registry().list_operations()))   # also 57
+print(len(build_runtime_registry().list_operations()))   # 94
 nexus packs list          # pending counts per pack (§4 table — all 0)
 nexus packs verify <id>   # every finding, not a summary
 pytest -q tests/architecture tests/unit/test_caption_pack.py tests/unit/test_rendering_lane.py

@@ -17,6 +17,8 @@ from nexus_ai_agent.adapters.studio_principal_auth import (
     StudioPrincipalAuthStore,
     durable_studio_auth_path,
 )
+from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
+from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.studio_session import require_studio_caller
 from nexus_ai_agent.creative.packs.runtime import build_runtime_registry
 from nexus_ai_agent.creative.studio.production_dr import DisasterRecoveryError
@@ -57,6 +59,7 @@ router = APIRouter(
     prefix="/api/studio",
     tags=["studio-ibpc"],
     dependencies=[Depends(require_studio_caller)],
+    route_class=AuthFirstRoute,
 )
 
 
@@ -895,7 +898,8 @@ async def register_studio_principal(
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            log_api_failure("INVALID_REQUEST", exc)
+            raise HTTPException(status_code=400, detail=safe_detail("INVALID_REQUEST")) from exc
         return {
             "principal_id": pid,
             "tenant_id": actor_tenant,
@@ -1119,7 +1123,10 @@ async def preview_readback(
                 )
             except (TypeError, ValueError) as exc:
                 # A malformed operation is the caller's payload, not ours.
-                raise HTTPException(status_code=400, detail=f"invalid_operation: {exc}") from exc
+                log_api_failure("INVALID_OPERATION", exc)
+                raise HTTPException(
+                    status_code=400, detail=safe_detail("INVALID_OPERATION")
+                ) from exc
             verified = runtime.verify_readback(readback, expected_digest=body.expected_digest)
             if not verified:
                 raise HTTPException(
@@ -1367,7 +1374,8 @@ async def verify_disaster_recovery_bundle(
             except ValueError as exc:
                 # A bundle *name* that cannot be a name (a traversal, a blank)
                 # is the caller's error and is caught before any I/O.
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+                log_api_failure("INVALID_REQUEST", exc)
+                raise HTTPException(status_code=400, detail=safe_detail("INVALID_REQUEST")) from exc
             payload: dict[str, Any] = dict(report.to_dict())
             payload["project_id"] = project_id
             payload["bundle"] = body.bundle
@@ -1401,4 +1409,4 @@ async def read_project_admin_audit(
         auth_store.close()
 
 
-__all__ = ["get_studio_auth_store", "router"]
+__all__ = ["build_unified_studio_runtime", "get_studio_auth_store", "router"]

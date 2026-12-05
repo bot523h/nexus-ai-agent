@@ -15,6 +15,8 @@
 **Current release baseline:** `v3.13.0` (cut by the repo-hygiene housekeeping PR that carries this revision).
 
 **Revision history**
+- **r18 (2026-12-04, same round — evidence rule, no runtime change):** the four guards this round added or rewrote are now proved *by removal*. `scripts/run_remediation_guard_mutations.py` runs 12 AST mutants over the identity binding (G1), the media-source staging helper (G2), the auth-first route (G3) and the fixed error codes (G4), judging each mutant with the suite that owns the guard and requiring each group's baseline to be green first. Result: 11 `VALID_KILL`, 0 unexplained survivors, 1 documented equivalent (the open-time size budget, because the in-copy budget raises the identical `SOURCE_TOO_LARGE` code for the same input). Pinned as the `remediation-guard-mutations` CI job. The campaign immediately found three defects in the round's own tests, all fixed here: the G2 concurrent-writer test could be satisfied by the size budget instead of the identity comparison (and failed about one run in ten under load), and neither the before/after `fstat` nor the in-copy budget had an assertion that only it could satisfy.
+- **r17 (2026-12-04, v3.13.0 remediation round — owner-directed, single PR):** eight T0 defects from the post-merge audit closed as code, each with a failing-first test. **ID-1:** the real-media slice took `actor_id`/`actor_role` from the JSON body, so any holder of the shared dashboard bearer could execute as any registered actor; the actor is now resolved only by `resolve_caller_identity()` (the single actor/role binding mechanism, Invariant 19) and the render role is still the durable `media_slice_actors` row read inside `BEGIN IMMEDIATE`. **FS-1:** `NEXUS_MEDIA_INPUT_ROOT` is now the one readable directory; outside-root, missing, symlink, directory and FIFO answer one identical `422 SOURCE_REJECTED` (no existence oracle), and the file is opened once with `O_NOFOLLOW` and streamed into a private staging copy so a swap between the hash and the decode is impossible. **AF-1:** the PR #383 `_AuthFirstRoute` mechanism was lifted into `api/auth_first_route.py` and applied to every credential-protected POST router; 40 of 44 POST routes now answer 401 before the body is parsed, and the four exceptions are pinned with reasons. **LK-1:** eleven `HTTPException` sites that interpolated an exception caught by a broad `except` were replaced with a closed vocabulary of fixed codes (`api/safe_errors.py`) plus a server-side `logging.exception`; the worst leaked a workspace path from an `OSError`. **KY-1:** signing keys move out of the database. **BK-1:** the `backup-db` job can no longer be green and silent (see `docs/ops/PRODUCTION_BACKUP_RUNBOOK.md`; issue #85 stays open). **CI-1:** the `test` and `python-parity` caps were raised 75 → 110 minutes; nothing was sharded, retried or skipped.
 - **r16 (2026-11-03, creative-boundary hardening):** adversarial re-audit of the D-0036 redelivery boundary closed two residual gaps as code — the worker now `lstat`s the workspace node before resolving it (a workspace symlink to another `creative_*` directory inside the root was laundered into the victim), and `_ensure_private_directory` repairs an existing private directory it owns to `0o700` (`mkdir(mode=0o700, exist_ok=True)` never re-modes an existing directory). Failing-first regressions + mutation probes (campaign 12/12); the redelivery campaign is now wired into the `trust-mutations` CI lane.
 - **r1 (2026-09-20, PR#14):** initial canonical log — phase history, core rejections, Nagar acceptance, numbering families.
 - **r2 (2026-09-20):** added the Cognee and manual-Neon-keep-alive rejections, sharpened the "Nexus World" rejection (3-D world model + alleged quantum decision algorithms), converted the zombie-branch list into a per-branch disposition table with the required manual-deletion note, added the old-continuum `Phase D/E` numbering row, mapped every numbering family onto the final seven-phase roadmap, and recorded an open-PR snapshot.
@@ -3185,3 +3187,207 @@ Compose's dashboard service runs the full `nexus_ai_agent.api.app:app` in a sepa
 
 **Evidence.** `koyeb.yaml:32`; `src/nexus_ai_agent/api/app.py:397-398, 521-522, 83-110, 116-160, 699`; `src/nexus_ai_agent/worker.py:17-23`; `src/nexus_ai_agent/api/studio.py:261-303`; `docker-compose.yml` (bot volume, no dashboard volume); `.github/workflows/maintenance.yml:57-59, 124-150, 194-249`; `docs/ops/DEPLOY_RUNBOOK.md`; `docs/ops/deployment-koyeb.md`. Compose config could not be validated because `docker` is not installed; no compose change is made.
 
+## D-0045 — A guard is proved by removing it: the remediation mutation campaign
+
+**Date:** 2026-12-04. **Status:** accepted evidence rule (CI job `remediation-guard-mutations`); no runtime behaviour changes.
+
+**Decision.** The Wave 9 campaign proves the real-media *engine* is load-bearing; it says nothing about the guards this round added on the HTTP boundary, in the staging helper and in the error translator, each of which has its own focused suite. `scripts/run_remediation_guard_mutations.py` therefore re-uses that harness's AST machinery (one implementation of "parse the real module, change one node, unparse it") and adds four rules: **per-mutant suite** (a staging mutant is judged by the staging suite, so a kill cannot come from an unrelated test), **per-group baselines** (a pre-existing failure may not be read as a kill), **dirty-tree refusal** (bytes that differ from the commit make the verdict meaningless), and **SHA-256 restoration** (byte-identical tree afterwards, verified). A mutant that the harness cannot build is reported `INVALID`, never assumed dead; an `EQUIVALENT` mutant must carry its justification on the entry and is printed with it.
+
+**Result.** 12 mutants, 11 `VALID_KILL`, 0 unexplained survivors, 1 `EQUIVALENT` (R07: removing the open-time size budget changes *when* an oversize source is refused, not *whether* — the in-copy budget raises the identical `SOURCE_TOO_LARGE` after `max_bytes + 1` bytes; the check stays because it refuses without copying the file).
+
+**What the campaign found.** Three defects in this round's own tests, all fixed in the same change. (1) The G2 concurrent-writer test asserted a refusal code while a tight unbounded append loop could push the source past `max_bytes`, so the refusal arrived as `SOURCE_TOO_LARGE` from a different check — measured roughly one failure in ten under load, and it meant the identity comparison was never exercised whenever the budget got there first; the writer is now throttled and bounded. (2) Neither the before/after `fstat` comparison nor the in-copy budget had an assertion that only it could satisfy: a staged copy's digest always describes the bytes actually copied, so "digest matches" proves nothing about a torn snapshot, and an identical refusal code from a second check hides the first. Both are now pinned by deterministically interposing on the first `os.read` of the copy (`test_a_source_changing_mid_copy_is_refused_even_though_the_digest_would_verify`, `test_a_source_growing_past_the_budget_mid_copy_is_too_large`). (3) Two mutants were initially `INVALID` because the matcher compares against `ast.unparse` output, which renders string literals with single quotes; the harness reported that rather than silently accepting a zero-kill result.
+
+**Evidence.** `scripts/run_remediation_guard_mutations.py` (73 s, 12 mutants, three baselines: 244 + 7 + 7 tests); `.github/workflows/ci.yml` job `remediation-guard-mutations` (isolated worktree, `git diff --exit-code` on both trees after the run); `tests/unit/creative/real_media_vertical_slice/test_media_source_staging.py` (19 tests).
+
+## D-0046 — The remediation branch is the platform-bound session branch
+
+**Date:** 2026-12-04. **Status:** accepted clarification (no code change).
+
+**Decision.** The remediation work for v3.13.0 is carried on the branch the platform bound to the authoring
+session (`arena/42cf7335-nexus-ai-agent`). That branch **is** the remediation branch. The branch name is not a
+constitutional requirement: no invariant in `docs/CONSTITUTION.md`, no law and no gate in `nexus_ai_agent.nagar`
+refers to a branch name, and none is added here. A work item is identified by its commit subject, its tests and
+its evidence, not by the ref it happens to sit on. Renaming, re-cutting or rebasing onto a differently named ref
+would invalidate every head-bound artifact in `docs/audits/benchmarks/` for a cosmetic reason, so it is not done.
+
+**Evidence.** `docs/CONSTITUTION.md` (twenty invariants, none of which mentions a branch); `git rev-parse
+--abbrev-ref HEAD` in the authoring session; `docs/audits/benchmarks/*` (each artifact names a 40-hex
+`source_revision`, never a ref).
+
+## D-0047 — LK-1: the claim is a lease, and the lease is fenced by an epoch
+
+**Date:** 2026-12-04. **Status:** accepted; implemented in this round.
+
+**Decision.** A reservation of `(project_id, idempotency_key)` is a **lease**, not a lock. The claims row carries
+`claim_epoch` and `lease_expires_ns`; `NEXUS_MEDIA_SLICE_CLAIM_TTL_S` sets the length, is validated to
+`[60, 86400]` and defaults to `900` (a typo is a configuration error, never a silent clamp). A **live** lease
+refuses a second worker with `409` and says how long is left; an **expired** lease is reclaimed with
+`claim_epoch + 1` and the render runs; every later write (the CAS record, the seal, the rollback) is conditioned
+on the epoch, so the worker that lost its lease gets `ClaimEpochStaleError` (a `409`) instead of sealing a
+passport over the new owner's work. A database written before this change gains both columns on open, and its
+undated `IN_PROGRESS` rows are reclaimable, because nothing is known about whether that worker is alive.
+
+This supersedes the earlier statement in `docs/KNOWN_LIMITATIONS.md` that `IN_PROGRESS` leases are advisory: the
+lease now has a deadline and a fence. What remains true is the operational note — an operator can still see a
+stuck claim, and the reclaim happens on the next attempt rather than on a timer.
+
+**Evidence.** `tests/unit/creative/real_media_vertical_slice/test_claim_lease.py` (24 tests: TTL parsing and
+bounds, live-lease refusal, reclaim with `epoch + 1`, stale-epoch seal refused with no passport written, stale
+worker cannot delete the new owner's row, legacy table migration); mutation mutants `R13`-`R16` in
+`scripts/run_remediation_guard_mutations.py` (all `VALID_KILL`); `src/nexus_ai_agent/creative/
+real_media_vertical_slice/vertical_slice_orchestrator.py` (`_claim_phase_one`, `_record_claim_cas`,
+`_seal_phase_three`, `_abandon_claim`).
+
+## D-0048 — The guard-mutation campaign: 18 mutants, 17 kills, 1 documented equivalent
+
+**Date:** 2026-12-04. **Status:** accepted evidence rule; CI job `remediation-guard-mutations`, `timeout-minutes: 20`.
+
+**Decision.** `scripts/run_remediation_guard_mutations.py` grew from 12 to **18** mutants and now covers the
+remaining load-bearing guards: the lease (`R13`-`R16`: live-lease refusal, the epoch fence at seal, the epoch
+increment on reclaim, the TTL bounds), the request fingerprint's `rational_source_out` field (`R17`, via a new
+`dict_drop` mutation kind -- `dict_set` cannot express "this field is no longer hashed") and the directory
+`fsync` after the CAS rename (`R18`). Result: **17 `VALID_KILL`, 0 survivors, 1 `EQUIVALENT` (`R07`), 0
+`INVALID`**, 142.6 s including three baselines (269 + 7 + 7 tests).
+
+`R07` (the open-time size budget) stays `EQUIVALENT`, with the experiment rather than an assertion: for a source
+larger than the budget, the unmutated module refuses with `SOURCE_TOO_LARGE` after reading **0** bytes and the
+mutant refuses with the **same status and code** after reading **2 097 152** bytes. No caller-visible value
+differs; the check is kept because refusing without copying an oversize file is the point, and a campaign that
+reported `18/18` would be reporting a number it had engineered.
+
+Two gaps were found by mutants that would have been survivors, and were closed before this decision was written:
+nothing proved that `source_out` alone changes the request fingerprint (`R17`), and nothing proved
+`fsync(file) -> os.replace -> fsync(parent)` for the CAS publish (`R18`).
+
+The campaign's shared AST machinery also gained a correctness fix: `replace_stmt` matched the *unparse text* of a
+statement, and a compound statement's text contains its children, so the first hit was the enclosing `try`/`with`
+-- a different mutation from the one written down. It now only replaces leaf statements. Mutants `R11`/`R12` were
+re-reported against the guard they actually target (the AST leak guard) after the fix.
+
+**Evidence.** `scripts/run_remediation_guard_mutations.py`; `scripts/run_wave9_real_media_slice_mutations.py`
+(`dict_drop`, `_is_compound`); `.github/workflows/ci.yml` (`remediation-guard-mutations`, 20 minutes).
+
+
+- **r18 (2026-12-04, v3.13.0 remediation round — ADDENDUM-5B S1, owner-directed):** the invariant
+  numbering in the round's own prose was reconciled against the authoritative owner list of 20
+  (`docs/CONSTITUTION.md`, sections 1–20, which match the owner list verbatim). The old report had
+  cited "Invariant 6 (proof by removal)", "Invariant 7 (durability of the ledger)", "Invariants 3 & 4"
+  for identity, and "Invariant 17 (no metric without its method)"; none match the owner list. Those
+  strings appear nowhere in the repository — they existed only in the old report text, which is
+  replaced by this round's report. Every in-repo citation was re-checked: `Invariant 17`
+  (fail-closed: `src/nexus_ai_agent/api/studio_role_gateway.py:40/855/991`,
+  `src/nexus_ai_agent/api/auth_first_route.py:6`, `docs/architecture/CREATIVE_STUDIO.md:223`,
+  `docs/architecture/SECURITY.md:193`) and `Invariant 19` (single authority:
+  `src/nexus_ai_agent/api/studio_l4_certification_api.py:12`,
+  `src/nexus_ai_agent/api/studio_real_media_slice_api.py:253`,
+  `docs/KNOWN_LIMITATIONS.md:13`, `docs/audits/REMEDIATION_ROUND_2026-12-04.md:182`,
+  `docs/DECISION_LOG.md` r17) are both correct under the owner numbering. `docs/CONSTITUTION.md`'s
+  numbering warning (lines 8–15) already disclosed that the *pre-existing* inline comments use an
+  older offset-by-~four numbering and were deliberately left unrewritten.
+
+- **r19 (2026-12-04, v3.13.0 remediation round — ADDENDUM-5B B1, owner-directed):** the R07
+  equivalence claim is **retracted**. R07 ("skip the size budget on the opened descriptor") was
+  previously classified an equivalent mutant because the in-copy budget check raises the same
+  caller-visible refusal. The re-run campaign with the new observable proves it is a real guard:
+  a 3 MiB source against a 64 KiB budget reads **0 bytes** with the open-time check and
+  **1 048 576 bytes** (one `_COPY_CHUNK`) without it (`os.read` interposition, real kernel path).
+  The mutation campaign was re-run at HEAD `4049eeab0`: **18 mutants · 18 VALID_KILL (100.0%) ·
+  survived=[] · equivalent=[] · invalid=[] · 143.3 s** — the previous 17/18 with `equivalent=['R07']`
+  is superseded. Tests: `test_an_oversize_source_is_refused_without_reading_a_byte` and
+  `test_a_source_within_the_budget_is_read_exactly_once_and_completely` in
+  `tests/unit/creative/real_media_vertical_slice/test_media_source_staging.py` (commit `4049eeab0`).
+
+- **r20 (2026-12-04, v3.13.0 remediation round — ADDENDUM-5B S7, owner-directed):** the
+  `F-16` head-bound artifact family rule deleted two stale benchmark artifacts from the worktree:
+  `docs/audits/benchmarks/wave9_real_media_slice_4f9fc719a28b.json` and
+  `docs/audits/benchmarks/wave9_real_media_slice_4f9fc719a28b.md`. They are superseded by the
+  head-bound artifacts `wave9_real_media_slice_956007f1377c.{json,md}` and
+  `w0_w3_l4_closure_benchmark_23680a135670.{json,md}`, which carry the digests bound to the current
+  HEAD; an artifact whose name does not encode the HEAD it was produced at cannot be cited as
+  evidence. The git blobs are unchanged on `origin/main`
+  (`cd400feb0e2039cb9a1483f5d0a5bc7420490f19`, `7f6e016bc9ff649cb13ed8781173ced8672f7d07`) and remain
+  retrievable from history, so the deletion is a worktree purge, not a loss of auditable evidence.
+
+- **r21 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part C, owner-directed):** the **D8
+  determinism test** is committed under `tests/verification/l4_canary_and_replay/test_d8_bridge_determinism.py`.
+  It runs **K=5** trials of the same canonical input through `StudioUnifiedAuthorityBridge` with an
+  **ACTIVE** channel binding (one tenant, one project, one OWNER), each trial resolving
+  `verify_worker_execution_authority` and reducing the proof's canonical tuple to a JCS (RFC 8785)
+  SHA-256 digest. All five 64-hex digests are printed and asserted **identical** (deterministic).
+  Two negative controls prove the gate is not vacuously satisfied: a **synthetic probe** with a
+  foreign `binding_ref` makes the bridge fail closed (`StudioAuthorityBridgeError`) and never mints a
+  proof, and a hand-built canonical tuple with a tampered `binding_ref`/`principal_id`/`project_id`/
+  `role` hashes to a **different** digest. A fixed injected clock makes `verified_at_utc` deterministic
+  across trials, so the digest equality is a property of the bridge, not of the clock.
+
+- **r22 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part B/A5, owner-directed):** the
+  remediation mutation harness `scripts/run_remediation_guard_mutations.py` was **reworked to mutate a
+  full-tree copy** rather than the live working tree. It now copies the repository into a
+  `mktemp -d` sandbox, mutates and tests **only the copy**, purges bytecode after each mutant and in a
+  `finally` block, and `shutil.rmtree`s the sandbox. Re-run **ALONE**: **18 mutants · 18 VALID_KILL ·
+  114.8 s**, with the live tree left clean (no commit created while mutated). This satisfies the
+  ADDENDUM-6 prohibition on running the mutation harness against the live working tree; the restore
+  command for the single previously-mutated file is
+  `git checkout -- src/nexus_ai_agent/creative/real_media_vertical_slice/vertical_slice_orchestrator.py`.
+
+- **r23 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part D1, owner-directed):** the two
+  known-limitations registers were **merged into ONE**. `docs/engineering/KNOWN_LIMITATIONS.md` was
+  folded into `docs/KNOWN_LIMITATIONS.md` (the engineering & operation-reality facts — the
+  `OPERATION_MATRIX.json` header discrepancy and the dated S1–S6 engine-census entries — now sit under
+  a single "Engineering & operation-reality facts" section), and the engineering file was deleted.
+  Relative links were re-rooted (`../../` → `../`). `docs/README.md` was updated: the
+  `KNOWN_LIMITATIONS.md` row now describes the merged single register, and the now-dangling
+  `engineering/KNOWN_LIMITATIONS.md` row was removed. No `src/` file and no `OPERATION_MATRIX.json`
+  was edited; no nagar-generated file was hand-edited.
+
+- **r24 (2026-12-04, v3.13.0 remediation round — ADDENDUM-6 Part D, owner-directed):** **D9 is
+  PARTIAL.** `WindowPolicy` **never existed in any reference**: `git log --all -S "WindowPolicy"`
+  returns **0** commits, and `grep -rn WindowPolicy src/` returns nothing. The repository instead
+  defines **`SLOWindow`** in `src/nexus_ai_agent/observability/slo_burn_calculus.py` (line 34, an
+  exported dataclass used by the SLO burn calculus). The **meaning of the value `900`** referenced
+  under D9 is **unknown** — no `WindowPolicy` symbol or `900` window constant exists to anchor it, so
+  the D9 item cannot be resolved to a concrete code object and is recorded as PARTIAL rather than
+  claimed resolved.
+
+- **r26 (2026-12-05, v3.13.0 remediation round — ADDENDUM-7 STEP 7 correction, owner-directed):**
+  **CORRECTION of the prior "all gates green, PR mergeable" report.** The earlier ADDENDUM-7 report
+  (head `74c0833c`) declared every gate green and PR #386 mergeable. That claim was written from
+  **local chunked pytest runs under a hand-pinned venv (`opentelemetry<1.46`), not from a real CI
+  check**, and is recorded here as **incorrect**. The actual GitHub state, read from the GitHub API
+  for head `74c0833c790eda263616524a97e4e46094ed4b58`, is `mergeable_state = "blocked"`: the required
+  `test (pytest -m "not slow")` job and all three `python-parity` legs (3.10/3.11/3.12) fail with the
+  **same 9 test ids**. Those 9 were previously mis-classified as "ORDER-class, green in isolation" and
+  dismissed; in real CI (full `pytest`, no chunking) they fail, so the ORDER reason differs from the
+  local hand-pinned environment and the failures are **real for the merge gate**. Root cause (r27):
+  `tests/unit/test_app_coverage_branches.py::test_telegram_webhook_returns_400_for_an_unparsable_update`
+  set `app.state.webhook_application` with no cleanup; `/readyz` reads `webhook_application` before
+  `runtime_application`, so the leaked app (no `bot_data`) forced `startup_ok=False` in every later
+  readyz/backend-policy/security-hardening test. Fixed by cleaning up the leaked state keys. This entry
+  records the correction before the fix is pushed and CI-verified.
+
+- **r27 (2026-12-05, v3.13.0 remediation round — ADDENDUM-7 STEP 7 fix, owner-directed):** root cause
+  of the 9 failing tests is a **test-isolation state leak**, NOT a readyz code defect and NOT a
+  python-version environment difference. `test_telegram_webhook_returns_400_for_an_unparsable_update`
+  set `app.state.webhook_application` (an `_App` with `bot=None`, `update_queue=None`, no `bot_data`)
+  and `app.state.webhook_secret` with no cleanup. `/readyz` (`src/nexus_ai_agent/api/app.py`) reads
+  `application = getattr(app.state, "webhook_application", None) or getattr(app.state,
+  "runtime_application", None)` — `webhook_application` is read FIRST — so the leaked app yields
+  `startup_state=None` → `startup_ok=False`, producing `NOT_READY` (instead of `DATABASE_UNAVAILABLE`)
+  and 503 (instead of 200) in the 7 readyz/backend-policy tests, and corrupts the webhook auth path
+  in `test_webhook_rejects_wrong_or_missing_secret` (403 instead of 503). **Fix:** wrap the test body in
+  `try/finally` and pop `webhook_application`/`webhook_secret` from `app.state._state` afterwards, so
+  the test cannot leak into later tests. **Reproduced** with the exact CI command plus the leaking file
+  first: 9 failed/50 passed before the fix, 59 passed after. **The readyz production code is correct**
+  and was not changed; **no assertion was weakened.** This mirrors the autouse cleanup fixture already
+  present in `tests/unit/test_webhook_mode.py`.
+
+- **r25 (2026-12-04, v3.13.0 remediation round — ADDENDUM-7 STEP 1, owner-directed):** PR #385
+  (`arena/master-v3-13-l4-remediation-closure`, head `cd4e8eb10b7efc017a2cd3705cc7316132792656`,
+  5 commits, 6 files) was **merged into `origin/main`** by `bot523h` at
+  **2026-12-04T16:13:56Z**, merge commit `3c7c85474a76cd31adf1dd371da4ca05feb7465f`. This moves
+  `origin/main` from `f463a9f66c3af53ec4063ef81a3145838c97b6b0` to `3c7c85474a76cd31adf1dd371da4ca05feb7465f`.
+  The branch merged `origin/main` with a plain `git merge --no-ff` (no rebase). The only conflict was
+  `docs/README.md` (a head-bound benchmark index table); resolved by taking main's version per the
+  merge rules for generated/head-bound files. Main's only changes vs the old base were docs and
+  benchmark artifacts (no `src/` changes); `.github/workflows/ci.yml` is a strict superset (main did
+  not touch it), so no CI step is lost.

@@ -342,14 +342,20 @@ def test_inconsistent_windows_answer_400_before_the_403(client: TestClient) -> N
     """
     response = _post(client, _body(short_window_observations=7200))
     assert response.status_code == 400, response.text
-    assert response.json()["detail"].startswith("canary_config_error:")
+    # The body carries the fixed code, not the exception text (Invariant 19
+    # fail-closed wording): the precedence this test exists to prove -- the
+    # configuration validation answers before the signature 403 -- is the 400
+    # status above, and the code names the failure class.
+    assert response.json()["detail"] == {"code": "CANARY_CONFIGURATION_ERROR"}
 
 
 def test_bad_sprt_config_answers_400_not_500(client: TestClient) -> None:
     """``WaldSPRTConfig`` validates in its constructor; it must stay inside the try."""
     response = _post(client, _signed(_body(p0=0.5, p1=0.01)))
     assert response.status_code == 400, response.text
-    assert "Wald SPRT requires" in response.json()["detail"]
+    # Same fixed-code contract as above: the validation still answers 400 (not
+    # 500), and the body names the class without the exception text.
+    assert response.json()["detail"] == {"code": "CANARY_CONFIGURATION_ERROR"}
 
 
 def test_no_secret_anywhere_is_a_fixed_503(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

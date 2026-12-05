@@ -253,7 +253,9 @@ class TestPreviewReadbackEndpoint:
             headers=_headers(),
         )
         assert response.status_code == 400, response.text[:300]
-        assert "invalid_operation" in response.json()["detail"]
+        # G4 / LK-1: the body carries a fixed machine code, never the
+        # exception's own text (which could name a path or an internal value).
+        assert response.json()["detail"] == {"code": "INVALID_OPERATION"}
 
     def test_an_empty_operation_list_is_rejected_by_the_schema(self, deployment: Any) -> None:
         client = deployment["client"]
@@ -679,9 +681,11 @@ def _deps(tmp_path: Path) -> Any:
         "NEXUS_IBPC_APPROVAL_KEY_RING", json.dumps({"k1": base64.b64encode(b"k" * 32).decode()})
     )
     os.environ.setdefault("NEXUS_IBPC_APPROVAL_ACTIVE_KEY_ID", "k1")
+    # The unconfigured path is what this fixture is *for*: the router must refuse
+    # rather than invent a queue or a registry, so None is the point, not an error.
     return IBPCServiceDeps(
-        queue=None,
-        registry=None,
+        queue=None,  # type: ignore[arg-type]
+        registry=None,  # type: ignore[arg-type]
         workspace_root=workspace,
         revision_provider=lambda: 0,
         now=_Clock(),
@@ -745,6 +749,7 @@ class TestTheRuntimeProjections:
         try:
             outside = tmp_path / "outside"
             outside.mkdir()
+            assert runtime.dr is not None, "disaster recovery was requested but not wired"
             link = Path(runtime.dr.backup_root) / "sneaky"
             link.symlink_to(outside, target_is_directory=True)
             with pytest.raises(ValueError, match="escapes the backup root"):
@@ -806,9 +811,12 @@ class TestTheRuntimeProjections:
                 connection.commit()
             finally:
                 connection.close()
+            assert runtime.dr is not None, "disaster recovery was requested but not wired"
             manifest = runtime.dr.create_hot_backup(database_path=database)
             # A stray *file* beside the bundles is not a bundle.
-            (Path(runtime.dr.backup_root) / "README.txt").write_text("not a bundle")
+            dr = runtime.dr
+            assert dr is not None, "disaster recovery was requested but not wired"
+            (Path(dr.backup_root) / "README.txt").write_text("not a bundle")
             status = runtime.dr_status()
             assert status["bundles"] == [manifest.bundle_id]
             assert status["wired"] is True
@@ -921,7 +929,7 @@ class TestTheRouterHelpers:
     def test_operations_are_normalised_without_mutating_the_caller_list(self) -> None:
         from nexus_ai_agent.api.studio_ibpc import _normalise_operations
 
-        original = [
+        original: list[dict[str, Any]] = [
             {"operation": "preview.sample_cut", "span": [0, "1/2"], "deltas": [{"a": 1}]},
             {"operation": "preview.sample_cut", "span": "already-fine"},
             {"operation": "preview.sample_cut", "span": [0, 1, 2]},

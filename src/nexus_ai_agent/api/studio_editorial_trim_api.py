@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
+from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
 __all__ = [
@@ -184,7 +185,8 @@ def _parse_editorial_clip(raw: object) -> Any:
             audio_lead_lag_offset=lead_lag,
         )
     except (EditorialTrimError, TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"invalid_clip:{exc}") from exc
+        log_api_failure("INVALID_CLIP", exc)
+        raise HTTPException(status_code=400, detail=safe_detail("INVALID_CLIP")) from exc
 
 
 def _allen_closure_sync(payload: Mapping[str, object]) -> dict[str, object]:
@@ -235,7 +237,8 @@ def _allen_closure_sync(payload: Mapping[str, object]) -> dict[str, object]:
             span = RationalTimeSpan(start=start_rt, end=end_rt)
             clip_intervals.append(TimelineClipInterval(clip_id=cid, span=span))
         except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"invalid_span:{exc}") from exc
+            log_api_failure("INVALID_SPAN", exc)
+            raise HTTPException(status_code=400, detail=safe_detail("INVALID_SPAN")) from exc
 
     topology = analyze_timeline_topology(clip_intervals)
     return {
@@ -371,7 +374,8 @@ def _editorial_trim_sync(payload: Mapping[str, object]) -> dict[str, object]:
 
         raise HTTPException(status_code=400, detail=f"unsupported_operator:{operator}")
     except (EditorialTrimError, TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"trim_error:{exc}") from exc
+        log_api_failure("TRIM_ERROR", exc)
+        raise HTTPException(status_code=400, detail=safe_detail("TRIM_ERROR")) from exc
 
 
 @router.post("/editorial/allen-closure", dependencies=[Depends(require_studio_caller)])

@@ -187,8 +187,8 @@ class TestWorkbenchApi:
         assert "may not seal" in response.json()["detail"]
 
     def test_corrupt_content_address_is_422(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ) -> None:  # type: ignore[no-untyped-def]
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         real = tmp_path / "real-cas"
         real.mkdir()
         link = tmp_path / "cas-link"
@@ -402,7 +402,9 @@ class TestProjectScopeFallback:
         monkeypatch.setitem(sys.modules, "nexus_ai_agent.api.studio_web", None)
         monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", " one , two ,,")
         assert api._configured_project_ids() == frozenset({"one", "two"})
-        assert api._enforce_project_scope("one") is None
+        # A permitted project returns None, i.e. raises nothing; asserting
+        # ``is None`` on a ``-> None`` function is what mypy rejects, not the call.
+        api._enforce_project_scope("one")
         with pytest.raises(Exception, match="not exposed"):
             api._enforce_project_scope("three")
 
