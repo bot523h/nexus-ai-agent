@@ -72,6 +72,8 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "8d24b4c0772d1889b35601258dc7ac4ebe4a1943",
+  "superseded_by": "a36cb386fb7e4cbc7bab38a6355fb57c6100739c",
+  "superseded_reason": "the head-binding gate changed after this revision; re-measured at a36cb386fb7e",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",

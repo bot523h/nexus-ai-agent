@@ -1,0 +1,82 @@
+{
+  "benchmarks": {
+    "container_decode_trim_encode_verify": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.120921,
+      "median": 0.120752,
+      "min": 0.118973,
+      "per_second": 8.281,
+      "seconds": [
+        0.123039,
+        0.118973,
+        0.120752
+      ],
+      "std": 0.001664
+    },
+    "full_vertical_slice": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.285807,
+      "median": 0.28598,
+      "min": 0.282161,
+      "per_second": 3.497,
+      "seconds": [
+        0.28598,
+        0.282161,
+        0.28928
+      ],
+      "std": 0.002909
+    },
+    "portrait_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.199125,
+      "median": 0.198216,
+      "min": 0.197961,
+      "per_second": 5.045,
+      "seconds": [
+        0.198216,
+        0.197961,
+        0.201199
+      ],
+      "std": 0.00147
+    },
+    "scene_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.326276,
+      "median": 0.315979,
+      "min": 0.312861,
+      "per_second": 3.165,
+      "seconds": [
+        0.349989,
+        0.315979,
+        0.312861
+      ],
+      "std": 0.016815
+    }
+  },
+  "fixture": {
+    "audio_sample_rate": 48000,
+    "audio_seconds": 1.0,
+    "frame_rate": "24/1",
+    "frames": 12,
+    "height": 64,
+    "width": 96
+  },
+  "generated_at": "2026-12-05T11:43:18.022967+00:00",
+  "git": {
+    "branch": "arena/cd6f2811-nexus-ai-agent",
+    "dirty": false,
+    "head_sha": "a36cb386fb7e4cbc7bab38a6355fb57c6100739c",
+    "short": "a36cb386fb7e"
+  },
+  "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
+  "python": "3.11.2",
+  "schema": "nexus.benchmark.wave9.v2",
+  "source_revision": "a36cb386fb7e4cbc7bab38a6355fb57c6100739c",
+  "trials": 3,
+  "truth": {
+    "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
+    "l4": false,
+    "production": false
+  },
+  "warmups": 1
+}
