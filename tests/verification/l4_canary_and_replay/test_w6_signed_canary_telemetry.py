@@ -342,14 +342,20 @@ def test_inconsistent_windows_answer_400_before_the_403(client: TestClient) -> N
     """
     response = _post(client, _body(short_window_observations=7200))
     assert response.status_code == 400, response.text
-    assert response.json()["detail"].startswith("canary_config_error:")
+    # L4-1 / LK-1: the refusal is a fixed machine code; the exception text,
+    # which named the offending field value, no longer reaches the client.
+    assert response.json()["detail"]["code"] == "CANARY_CONFIG_INVALID"
 
 
 def test_bad_sprt_config_answers_400_not_500(client: TestClient) -> None:
     """``WaldSPRTConfig`` validates in its constructor; it must stay inside the try."""
     response = _post(client, _signed(_body(p0=0.5, p1=0.01)))
     assert response.status_code == 400, response.text
-    assert "Wald SPRT requires" in response.json()["detail"]
+    # L4-1: the validation text (which names the offending probabilities) is a
+    # server-side diagnostic, so the body carries only the fixed code.
+    detail = response.json()["detail"]
+    assert detail["code"] == "CANARY_CONFIG_INVALID"
+    assert "Wald SPRT" not in str(detail)
 
 
 def test_no_secret_anywhere_is_a_fixed_503(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

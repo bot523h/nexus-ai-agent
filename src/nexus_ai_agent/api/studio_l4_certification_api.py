@@ -42,6 +42,7 @@ from fastapi.routing import APIRoute
 from starlette.responses import Response
 
 from nexus_ai_agent.api.auth_first import AuthFirstRoute, authenticate_studio_caller
+from nexus_ai_agent.api.error_codes import public_error_detail
 from nexus_ai_agent.api.studio_editorial_trim_api import (
     _float_sequence,
     _non_empty_str,
@@ -610,7 +611,7 @@ def _verify_bound_actor(
         except ValueError as exc:
             raise HTTPException(
                 status_code=503,
-                detail=f"invalid_actor_binding_secret_configuration:{exc}",
+                detail=public_error_detail(exc, code="ACTOR_BINDING_SECRET_MISCONFIGURED"),
             ) from exc
         if not verify_actor_binding_signature(
             caller_id,
@@ -731,7 +732,9 @@ async def replay_verify(
     try:
         return await asyncio.to_thread(_run_replay)
     except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"replay_error:{exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=public_error_detail(exc, code="REPLAY_REJECTED")
+        ) from exc
 
 
 @router.post("/canary-evaluate", dependencies=[Depends(require_studio_caller)], response_model=None)
@@ -893,7 +896,9 @@ async def canary_evaluate(
             gate = _build_gate()
             gate.evaluate(**_gate_kwargs(), telemetry_signature=None)
         except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"canary_config_error:{exc}") from exc
+            raise HTTPException(
+                status_code=400, detail=public_error_detail(exc, code="CANARY_CONFIG_INVALID")
+            ) from exc
 
         eff_sw_fail, eff_sw_obs, eff_lw_fail, eff_lw_obs = fold_window_counts(
             canary_observations=observations,
@@ -944,13 +949,27 @@ def _raise_http_for_cert_error(exc: Exception) -> NoReturn:
         UnauthorizedCertificationRoleError,
     )
 
+    # LK-1 / L4-1: the refusal is a fixed machine code.  The domain message
+    # (an actor id, an attempt token, a ledger path) is logged, never echoed.
     if isinstance(exc, UnauthenticatedCertificationActorError):
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=401,
+            detail=public_error_detail(exc, code="CERTIFICATION_ACTOR_UNAUTHENTICATED"),
+        ) from exc
     if isinstance(exc, UnauthorizedCertificationRoleError):
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=403,
+            detail=public_error_detail(exc, code="CERTIFICATION_ROLE_UNAUTHORIZED"),
+        ) from exc
     if isinstance(exc, StaleCertificationAttemptError):
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=409,
+            detail=public_error_detail(exc, code="CERTIFICATION_ATTEMPT_STALE"),
+        ) from exc
+    raise HTTPException(
+        status_code=400,
+        detail=public_error_detail(exc, code="CERTIFICATION_REQUEST_INVALID"),
+    ) from exc
 
 
 @router.post(
@@ -1206,7 +1225,12 @@ async def l4_certification_readiness(request: Request) -> dict[str, object] | JS
     try:
         return await asyncio.to_thread(_probe)
     except L4CertificationError as exc:
-        raise HTTPException(status_code=503, detail=f"ledger_integrity_error:{exc}") from exc
+        # L4-1: a hash-chain verdict names ledger rows and keyring paths.  The
+        # probe answers a fixed code; the chain errors go to the log.
+        raise HTTPException(
+            status_code=503,
+            detail=public_error_detail(exc, code="L4_LEDGER_INTEGRITY_ERROR"),
+        ) from exc
     except (OSError, sqlite3.Error) as exc:
         # W4: a keyring or ledger on a vanished/unreadable volume raises
         # OSError (or sqlite3.Error) from the read path.  That is "not ready",
