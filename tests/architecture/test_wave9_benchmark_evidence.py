@@ -240,29 +240,54 @@ def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
         assert superseded_by, (
             f"{artifact.name} names {revision}, but code changed afterwards: {unexpected}"
         )
-        newer = [
+        assert _reaches_head_bound_evidence(artifact, artifacts, head), (
+            f"{artifact.name}: the supersession chain from {revision} never reaches live evidence"
+        )
+
+
+def _reaches_head_bound_evidence(
+    artifact: Path, artifacts: list[Path], head: str, _depth: int = 0
+) -> bool:
+    """Follow ``superseded_by`` until an artifact that no code change invalidates.
+
+    Every hop must name a real artifact, a descendant revision and a valid
+    report; the chain must terminate in a run that is still head-bound.  A
+    historical artifact therefore cannot be the last word on the current tree.
+    """
+    if _depth > 8:
+        return False
+    report = json.loads(artifact.read_text(encoding="utf-8"))
+    revision = str(report.get("source_revision") or "")
+    if revision == head or not _code_changed_since(revision, head):
+        return True
+    successor_revision = str(report.get("superseded_by") or "")
+    if not successor_revision or not _ensure_history(successor_revision):
+        return False
+    successor = next(
+        (
             candidate
             for candidate in artifacts
             if json.loads(candidate.read_text(encoding="utf-8")).get("source_revision")
-            == superseded_by
-        ]
-        assert newer, f"{artifact.name}: superseded_by {superseded_by!r} names no artifact"
-        assert _ensure_history(superseded_by), superseded_by
-        assert (
-            subprocess.run(
-                ["git", "merge-base", "--is-ancestor", revision, superseded_by],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                check=False,
-            ).returncode
-            == 0
-        ), f"{artifact.name}: {superseded_by} is not a descendant"
-        successor = json.loads(newer[0].read_text(encoding="utf-8"))
-        assert BENCHMARK.validate_artifact(successor) == [], newer[0].name
-        assert not (superseded_by != head and _code_changed_since(superseded_by, head)), (
-            f"{artifact.name}: {newer[0].name} is itself no longer head-bound"
-        )
+            == successor_revision
+        ),
+        None,
+    )
+    if successor is None:
+        return False
+    if BENCHMARK.validate_artifact(json.loads(successor.read_text(encoding="utf-8"))) != []:
+        return False
+    if (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", revision, successor_revision],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        != 0
+    ):
+        return False
+    return _reaches_head_bound_evidence(successor, artifacts, head, _depth + 1)
 
 
 def test_markdown_report_states_the_truth_level_and_every_tier() -> None:
