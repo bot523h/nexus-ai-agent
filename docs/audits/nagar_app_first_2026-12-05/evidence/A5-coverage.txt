@@ -1,4 +1,4 @@
-tested parent sha: bbbe1f779ce286eb59220d3e307042a6ef256a6d plus uncommitted storage/test changes; source SHA256: 5103c1f7307f848802c039267a63327eac2a2f6ea6600db536d459d9b74465ff baseline: 3c7c8547
+tested_sha: 5cb135699f81cc2d5463a16c36ae5fe8865072d1 source SHA256: 5103c1f7307f848802c039267a63327eac2a2f6ea6600db536d459d9b74465ff baseline: 3c7c8547
 method: executable added lines and branch arcs whose source line is changed, via git diff -U0 + coverage JSON; not all paths in changed functions
 src/nexus_ai_agent/storage/unified_cloud.py changed statements 67 / 67 missing [] changed branch arcs 20 / 20 missing []
 whole module {'covered_lines': 217, 'num_statements': 371, 'percent_covered': 55.34591194968554, 'percent_covered_display': '55', 'missing_lines': 154, 'excluded_lines': 0, 'percent_statements_covered': 58.490566037735846, 'percent_statements_covered_display': '58', 'num_branches': 106, 'num_partial_branches': 9, 'covered_branches': 47, 'missing_branches': 59, 'percent_branches_covered': 44.339622641509436, 'percent_branches_covered_display': '44'}

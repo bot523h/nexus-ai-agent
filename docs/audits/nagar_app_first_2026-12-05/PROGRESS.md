@@ -95,3 +95,7 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ### A5 بازآزمایی اولیه پس از Dropbox
 
 تست status 409 با metadata ظاهراً معتبر تقویت شد: UC17 ابتدا زنده بود، سپس با این آزمون کشته شد؛ ۱۸/۱۸ mutant در tree اصلاح‌شده کشته شدند. پس از جابه‌جایی validation به بعد از بستن HTTP client، coverage خطوط افزودهٔ storage `67/67` و branchهای آغازشده در خط تغییرکرده `20/20`، handler `13/13` و `8/8` شد؛ کل storage `217/371` خط و `47/106` branch. `evidence/A5-coverage.txt` به‌صراحت parent و وضعیت dirty را ثبت می‌کند؛ mutation و coverage باید بعد از commit دوباره بر SHA ثابت اجرا و گزارش به‌روز شود.
+
+### A5 نتایج روی SHA ثابت `5cb135699f81cc2d5463a16c36ae5fe8865072d1`
+
+`make lint`, `make types`, `mypy --strict` هشت فایل Python تغییرکرده: PASS؛ تست‌های هدفمند و board `191 passed, 1 warning`؛ `nagar --check`, `--federation` و version lockstep: PASS. مجموعهٔ coverage: `34 passed`؛ خطوط افزودهٔ storage `67/67` و branch مبدأ تغییرکرده `20/20`؛ کل ماژول `217/371` و `47/106`. handler `13/13` و `8/8` بر همان روش محدود. mutation `18/18 killed`، SHA قبل و بعد `5103c1f7307f848802c039267a63327eac2a2f6ea6600db536d459d9b74465ff`، `git diff --exit-code` منبع exit 0. `evidence/A5-mutations.txt` و `A5-coverage.txt` را ببینید؛ پس از commit گزارش، گیت SHA جدید دوباره لازم است.
