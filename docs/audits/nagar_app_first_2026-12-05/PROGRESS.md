@@ -113,3 +113,7 @@ WAITING_ON_PRS: مانیتور محلی فقط وضعیت را چاپ می‌ک�
 ### رویداد WRITTEN
 
 تست `test_written_transition_is_visible_before_verification` در main روی ترتیب رویدادها RED شد (`evidence/P2-written-transition-red.txt`)، و سپس `cloud_upload_written` بدون کلید خام، پیش از `cloud_upload_ok` اضافه شد؛ تست‌های storage و handler `35 passed`. این رویداد log است، نه journal پایدار؛ پس نیاز به تداوم و بازیابی عملیات پس از crash باز است. mutation و coverage قبلی به SHA جدید قابل تعمیم خودکار نیستند.
+
+### بازآزمایی پس از رویداد WRITTEN
+
+روی `ccd1f114b3f1f3031b820691d79619eccf674678`: تست‌های هدفمند و board `192 passed, 1 warning`، lint/types/strict و دو gate NAGAR و version lockstep پاس؛ mutation `18/18` و SHA فایل storage پیش و پس برابر `c0fc23a7c8711d12cec58bf44c1ccadade08b2f7de38e544258886f7a2efd069`. coverage با ۳۵ تست در `evidence/A5-coverage.txt` آمده است. گیت‌ها پس از commit مستندات برای HEAD تازه باید تکرار شوند. وضعیت PRهای وابسته هنوز منتظر poll بعدی است.
