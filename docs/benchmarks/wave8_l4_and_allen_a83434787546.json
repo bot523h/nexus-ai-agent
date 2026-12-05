@@ -1,0 +1,254 @@
+{
+  "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+  "git": {
+    "branch": "arena/cd6f2811-nexus-ai-agent",
+    "dirty": false,
+    "head_sha": "a8343478754611c98b13575ba0b7fbdae14e29b1",
+    "short": "a83434787546"
+  },
+  "head_sha": "a8343478754611c98b13575ba0b7fbdae14e29b1",
+  "iterations_per_trial": 1,
+  "live_multi_region_cluster_verified": false,
+  "measured_at_utc": "2026-12-05T11:12:23+00:00",
+  "ok": true,
+  "python": "3.11.2",
+  "schema": "nexus.wave8.l4_and_allen_benchmark.v1",
+  "source_revision": "a8343478754611c98b13575ba0b7fbdae14e29b1",
+  "trials": 3,
+  "truth": {
+    "execution_scope": "single-host deterministic canary replay; no production or multi-region claim",
+    "l4": false,
+    "production": false
+  },
+  "workloads": {
+    "allen_interval_algebra_16node_closure": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+      "max_ms": 11.917639,
+      "median_ms": 11.666455,
+      "min_ms": 11.296135,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 11.917639,
+      "samples_ms": [
+        11.917639,
+        11.296135,
+        11.666455
+      ],
+      "stddev_ms": 0.31264930467218366,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            11.917639
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            11.296135
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            11.666455
+          ]
+        }
+      ]
+    },
+    "deterministic_replay_oracle_k5": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+      "max_ms": 31.708217,
+      "median_ms": 31.503414,
+      "min_ms": 31.351862,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 31.708217,
+      "samples_ms": [
+        31.708217,
+        31.503414,
+        31.351862
+      ],
+      "stddev_ms": 0.17883938955479992,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            31.708217
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            31.503414
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            31.351862
+          ]
+        }
+      ]
+    },
+    "l4_certification_orchestrator_wal_e2e": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+      "max_ms": 187.215618,
+      "median_ms": 153.483224,
+      "min_ms": 148.517766,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 187.215618,
+      "samples_ms": [
+        148.517766,
+        153.483224,
+        187.215618
+      ],
+      "stddev_ms": 21.055695696314988,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            148.517766
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            153.483224
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            187.215618
+          ]
+        }
+      ]
+    },
+    "nonlinear_trim_calculus_6ops_exact_q": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+      "max_ms": 3.062075,
+      "median_ms": 3.055449,
+      "min_ms": 3.00294,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 3.062075,
+      "samples_ms": [
+        3.055449,
+        3.00294,
+        3.062075
+      ],
+      "stddev_ms": 0.032398680996814165,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            3.055449
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            3.00294
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            3.062075
+          ]
+        }
+      ]
+    },
+    "universal_surface_contracts_94_ops": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+      "max_ms": 1.781965,
+      "median_ms": 1.690313,
+      "min_ms": 1.684917,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 1.781965,
+      "samples_ms": [
+        1.781965,
+        1.684917,
+        1.690313
+      ],
+      "stddev_ms": 0.05453977176336552,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            1.781965
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            1.684917
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            1.690313
+          ]
+        }
+      ]
+    },
+    "wald_sprt_w1_ks_slo_canary_gate": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+      "max_ms": 0.906229,
+      "median_ms": 0.811464,
+      "min_ms": 0.769579,
+      "n": 3.0,
+      "ok": true,
+      "p95_ms": 0.906229,
+      "samples_ms": [
+        0.769579,
+        0.906229,
+        0.811464
+      ],
+      "stddev_ms": 0.0700095004862435,
+      "trials": [
+        {
+          "error": "",
+          "name": "trial_1",
+          "samples_ms": [
+            0.769579
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_2",
+          "samples_ms": [
+            0.906229
+          ]
+        },
+        {
+          "error": "",
+          "name": "trial_3",
+          "samples_ms": [
+            0.811464
+          ]
+        }
+      ]
+    }
+  },
+  "worktree_dirty": false
+}
