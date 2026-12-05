@@ -72,6 +72,8 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "a36cb386fb7e4cbc7bab38a6355fb57c6100739c",
+  "superseded_by": "1ea1ffefb3f7e711b9a1fe04146e814dc7567665",
+  "superseded_reason": "the mutation-campaign anchors changed after this revision; re-measured at 1ea1ffefb3f7",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
