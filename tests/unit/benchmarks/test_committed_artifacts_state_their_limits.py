@@ -29,12 +29,20 @@ GRANDFATHERED_JSON: frozenset[str] = frozenset(
         "nef_federation_benchmark_27360bffaf1d.json",
         "nef_federation_benchmark_2ce15d6af4f1.json",
         "nef_federation_benchmark_3946cd1f2b75.json",
+        # The Fast-Merge forward-merged main, which carried these two 9035ee8f3175
+        # artifacts. They predate this round's iteration-policy (no
+        # ``iterations_per_trial``; the marketplace one also carries no revision
+        # field) and are pre-existing evidence, so they are grandfathered exactly
+        # like the rows above rather than rewritten. Any artifact added from this
+        # round on must still conform.
+        "nef_federation_benchmark_9035ee8f3175.json",
         "stage5_workbench_memory_ca0d717aea9d.json",
         "wave6_playground_marketplace_18680ac3cd56.json",
         "wave6_playground_marketplace_27360bffaf1d.json",
         "wave6_playground_marketplace_29d127649017.json",
         "wave6_playground_marketplace_2ce15d6af4f1.json",
         "wave6_playground_marketplace_a47ee3b35a08.json",
+        "wave6_playground_marketplace_9035ee8f3175.json",
     }
 )
 GRANDFATHERED_MD: frozenset[str] = frozenset(
