@@ -149,10 +149,22 @@ def test_every_state_changing_route_refuses_a_missing_marker(
     assert ibpc_calls == [], "a marker-less request must never reach an IBPC handler"
 
 
-def test_the_marker_is_checked_before_the_session(lane: TestClient, ibpc_calls: list[str]) -> None:
-    """An anonymous forged POST gets 403, not 401: no session lookup is performed."""
+def test_an_anonymous_forged_post_is_401_before_the_marker_and_the_lane(
+    lane: TestClient, ibpc_calls: list[str]
+) -> None:
+    """An anonymous POST is refused with 401 — the credential comes first (AF-1).
+
+    The earlier round answered ``403`` here so that an anonymous forged POST
+    never touched the session store.  The v3.13.0 remediation requires ``401``
+    first on *every* body-bearing POST route (Invariant 17, defect AF-1), so the
+    ordering is now credential -> marker -> body.  What this test really
+    protects is unchanged and still asserted: the IBPC lane is never reached,
+    and a marker-less POST from an *authenticated* caller is still ``403`` with
+    the documented detail — see
+    ``test_every_state_changing_route_refuses_a_missing_marker``.
+    """
     response = lane.post(f"{API_PREFIX}/projects/p/ibpc/sessions", json={})
-    assert response.status_code == 403
+    assert response.status_code == 401
     assert ibpc_calls == []
 
 

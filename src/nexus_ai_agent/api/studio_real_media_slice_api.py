@@ -254,7 +254,13 @@ def _assurance(identity: Any) -> str:
 
 
 def _http_exception(exc: Exception) -> HTTPException:
-    """Translate every engine error to its documented HTTP status."""
+    """Translate every engine error to its documented status and a fixed code.
+
+    LK-1: the *code* is a constant chosen here.  The exception's own text never
+    reaches the client — it names filesystem paths and container internals — and
+    goes to the server log instead.
+    """
+    from nexus_ai_agent.api.error_codes import public_error_detail
     from nexus_ai_agent.creative.real_media_vertical_slice.media_container_io import (
         MediaResourceLimitExceededError,
         MediaSliceConfigurationError,
@@ -279,19 +285,55 @@ def _http_exception(exc: Exception) -> HTTPException:
                 "message": "actor role does not match the durable record",
             },
         )
-    if isinstance(exc, (ProjectNotAllowedError, ActorNotAuthorizedError)):
-        return HTTPException(status_code=403, detail=str(exc))
-    if isinstance(exc, (IdempotencyConflictError, SliceStateError, SliceRevisionDecisionError)):
-        return HTTPException(status_code=409, detail=str(exc))
-    if isinstance(exc, (SliceRequestValidationError, TypeError, ValueError)):
-        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, ProjectNotAllowedError):
+        return HTTPException(
+            status_code=403,
+            detail=public_error_detail(exc, code="PROJECT_NOT_ALLOWED"),
+        )
+    if isinstance(exc, ActorNotAuthorizedError):
+        return HTTPException(
+            status_code=403,
+            detail=public_error_detail(exc, code="ACTOR_NOT_AUTHORIZED"),
+        )
+    if isinstance(exc, IdempotencyConflictError):
+        return HTTPException(
+            status_code=409,
+            detail=public_error_detail(exc, code="IDEMPOTENCY_CONFLICT"),
+        )
+    if isinstance(exc, SliceStateError):
+        return HTTPException(
+            status_code=409,
+            detail=public_error_detail(exc, code="SLICE_STATE_CONFLICT"),
+        )
+    if isinstance(exc, SliceRevisionDecisionError):
+        return HTTPException(
+            status_code=409,
+            detail=public_error_detail(exc, code="REVISION_DECISION_REFUSED"),
+        )
+    if isinstance(exc, SliceRequestValidationError | TypeError | ValueError):
+        return HTTPException(
+            status_code=422,
+            detail=public_error_detail(exc, code="SLICE_REQUEST_INVALID"),
+        )
     if isinstance(exc, MediaResourceLimitExceededError):
-        return HTTPException(status_code=400, detail=str(exc))
+        return HTTPException(
+            status_code=400,
+            detail=public_error_detail(exc, code="MEDIA_RESOURCE_LIMIT_EXCEEDED"),
+        )
     if isinstance(exc, MediaSliceConfigurationError):
-        return HTTPException(status_code=503, detail=str(exc))
+        return HTTPException(
+            status_code=503,
+            detail=public_error_detail(exc, code="MEDIA_SLICE_NOT_CONFIGURED"),
+        )
     if isinstance(exc, MediaSliceError):
-        return HTTPException(status_code=400, detail=str(exc))
-    return HTTPException(status_code=500, detail="real-media slice failed")
+        return HTTPException(
+            status_code=400,
+            detail=public_error_detail(exc, code="MEDIA_SLICE_ERROR"),
+        )
+    return HTTPException(
+        status_code=500,
+        detail=public_error_detail(exc, code="REAL_MEDIA_SLICE_FAILED"),
+    )
 
 
 @router.get("/operations")
