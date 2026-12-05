@@ -113,15 +113,29 @@ def test_engine_uses_wal_and_persists_a_durable_key(
     connection = sqlite3.connect(db_path)
     try:
         mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-        row = connection.execute("SELECT key_hex FROM media_slice_keyring WHERE id = 1").fetchone()
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(media_slice_keyring)")}
+        row = connection.execute(
+            "SELECT key_id, fingerprint_hex FROM media_slice_keyring WHERE id = 1"
+        ).fetchone()
     finally:
         connection.close()
     assert mode == "wal"
     assert row is not None
-    assert len(bytes.fromhex(row[0])) == 32
+    # KY-1: the database keeps a fingerprint, never key material.
+    assert "key_hex" not in columns, columns
+    assert columns == {"id", "key_id", "fingerprint_hex", "created_at"}, columns
+    assert len(str(row[1])) == 64
+    assert all(character in "0123456789abcdef" for character in str(row[1]))
     keyfile = db_path.with_name(db_path.name + ".keyring")
     assert keyfile.exists()
     assert stat.S_IMODE(os.stat(keyfile).st_mode) == 0o600
+    key = bytes.fromhex(keyfile.read_text(encoding="utf-8").strip())
+    assert len(key) == 32
+    for name in (db_path.name, db_path.name + "-wal", db_path.name + "-shm"):
+        sibling = db_path.with_name(name)
+        if sibling.exists():
+            assert stat.S_IMODE(os.stat(sibling).st_mode) == 0o600, name
+            assert key.hex().encode() not in sibling.read_bytes(), name
     assert orchestrator.allowed_projects == {"proj-a", "proj-b"}
     with orchestrator:
         assert orchestrator.cas_dir.exists()
