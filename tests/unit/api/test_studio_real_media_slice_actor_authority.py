@@ -112,6 +112,8 @@ def bound_actor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pat
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", TOKEN)
     monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
     monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
+    monkeypatch.setenv("NEXUS_MEDIA_INPUT_ROOT", str(tmp_path))
+    monkeypatch.setenv("NEXUS_MEDIA_SLICE_STAGE_DIR", str(tmp_path / "stage"))
     monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
     monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
     monkeypatch.delenv("NEXUS_ENV", raising=False)

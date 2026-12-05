@@ -39,6 +39,7 @@ import asyncio
 import functools
 import os
 import re
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Final, TypeVar
@@ -47,10 +48,20 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from nexus_ai_agent.api.studio_session import require_studio_caller
+from nexus_ai_agent.creative.real_media_vertical_slice.media_container_io import DEFAULT_LIMITS
+from nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging import (
+    INPUT_ROOT_ENV,
+    MediaSourceRejectCode,
+    MediaSourceRejected,
+    StagedSource,
+    discard_staged_source,
+    stage_media_source,
+)
 
 __all__ = [
     "GATEWAY_ASSURED_ACTOR",
     "IDENTITY_ASSURANCE",
+    "SOURCE_REJECTED_CODE",
     "reset_cached_orchestrators",
     "router",
 ]
@@ -61,6 +72,10 @@ router = APIRouter(prefix="/api/v1/studio/real-media-slice", tags=["studio-real-
 IDENTITY_ASSURANCE: Final[str] = "SHARED_CREDENTIAL_ASSERTED_ACTOR"
 #: The assurance when a single-use, actor-bound gateway assertion supplied it.
 GATEWAY_ASSURED_ACTOR: Final[str] = "GATEWAY_ASSERTED_ACTOR"
+#: The one public body for every refused input path (no existence oracle).
+SOURCE_REJECTED_CODE: Final[str] = "SOURCE_REJECTED"
+#: Where private staging copies live when the deployment does not name a place.
+STAGE_DIR_ENV: Final[str] = "NEXUS_MEDIA_SLICE_STAGE_DIR"
 _FRACTION_TEXT = re.compile(r"^-?\d+(/\d+)?$")
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
@@ -126,6 +141,10 @@ def _require_configured() -> None:
     Runs *after* the 401 check and *before* the body is read, so a misconfigured
     deployment answers ``503`` rather than a ``422`` that would suggest the
     request itself was at fault (Invariant 17: 401 -> 503 -> 400/422 -> 403).
+
+    Two independent settings are required: the durable store/CAS pair, and the
+    one directory tree a request may read media from (``FS-1``).  An unset input
+    root is *not* "any path is allowed" — it fails closed here.
     """
     db_path = os.getenv("NEXUS_MEDIA_SLICE_DB_PATH", "").strip()
     cas_dir = os.getenv("NEXUS_MEDIA_SLICE_CAS_DIR", "").strip()
@@ -134,6 +153,45 @@ def _require_configured() -> None:
             status_code=503,
             detail={"code": "MEDIA_SLICE_STORAGE_NOT_CONFIGURED"},
         )
+    root = os.getenv(INPUT_ROOT_ENV, "").strip()
+    if not root or not os.path.isdir(os.path.realpath(root)):
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "MEDIA_INPUT_ROOT_NOT_CONFIGURED"},
+        )
+
+
+def _stage_source(user_path: str) -> StagedSource:
+    """Copy the caller's input out of the authorized root, or refuse it.
+
+    Every refusal — outside the root, missing, symlink, wrong type, over budget,
+    changed while it was read — becomes the *same* ``422 SOURCE_REJECTED`` body,
+    so the answer cannot be used to probe for files.  The real reason is kept for
+    the server's own logs by the exception, never rendered.
+    """
+    root = os.getenv(INPUT_ROOT_ENV, "").strip() or None
+    stage_root = os.getenv(STAGE_DIR_ENV, "").strip() or os.path.join(
+        tempfile.gettempdir(), "nx-media-stage"
+    )
+    try:
+        return stage_media_source(
+            root,
+            user_path,
+            max_bytes=DEFAULT_LIMITS.max_file_bytes,
+            stage_dir=stage_root,
+        )
+    except MediaSourceRejected as exc:
+        if exc.code is MediaSourceRejectCode.ROOT_UNSET:
+            raise HTTPException(
+                status_code=503, detail={"code": "MEDIA_INPUT_ROOT_NOT_CONFIGURED"}
+            ) from exc
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": SOURCE_REJECTED_CODE,
+                "message": "the input source was rejected",
+            },
+        ) from exc
 
 
 def _orchestrator() -> Any:
@@ -266,31 +324,38 @@ async def execute(request: Request) -> dict[str, object]:
     identity = _caller_identity()
     _require_configured()
     body = await _body(request, ExecuteBody)
-    _require_project(body.project_id)
-    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
-        SliceActor,
-        VerticalSliceRequest,
-    )
-
+    staged = _stage_source(body.source_path)
     try:
-        slice_request = VerticalSliceRequest(
-            project_id=body.project_id,
-            idempotency_key=body.idempotency_key,
-            source_path=body.source_path,
-            source_in=_fraction(body.source_in, "source_in"),
-            source_out=_fraction(body.source_out, "source_out"),
-            frame_rate=_fraction(body.frame_rate, "frame_rate"),
-            operations=tuple(body.operations),
-            crossfade_law=body.crossfade_law,
-            export_profile=body.export_profile,
+        _require_project(body.project_id)
+        from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+            SliceActor,
+            VerticalSliceRequest,
         )
-        actor = SliceActor(actor_id=identity.actor_id)
-        orchestrator = _orchestrator()
-        result = await asyncio.to_thread(orchestrator.execute_vertical_slice, slice_request, actor)
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001 - mapped deliberately
-        raise _http_exception(exc) from exc
+
+        try:
+            slice_request = VerticalSliceRequest(
+                project_id=body.project_id,
+                idempotency_key=body.idempotency_key,
+                source_path=staged.staged_path,
+                source_ref=staged.relative_path,
+                source_in=_fraction(body.source_in, "source_in"),
+                source_out=_fraction(body.source_out, "source_out"),
+                frame_rate=_fraction(body.frame_rate, "frame_rate"),
+                operations=tuple(body.operations),
+                crossfade_law=body.crossfade_law,
+                export_profile=body.export_profile,
+            )
+            actor = SliceActor(actor_id=identity.actor_id)
+            orchestrator = _orchestrator()
+            result = await asyncio.to_thread(
+                orchestrator.execute_vertical_slice, slice_request, actor
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - mapped deliberately
+            raise _http_exception(exc) from exc
+    finally:
+        discard_staged_source(staged)
     return {
         "identity_assurance": _assurance(identity),
         "passport": result.passport.as_dict(),
@@ -303,6 +368,7 @@ async def execute(request: Request) -> dict[str, object]:
             "bit_exact": result.passport.bit_exact,
         },
         "cas_sha256": result.passport.cas_sha256,
+        "source_ref": result.passport.source_ref,
         "frame_count": result.passport.frame_count,
         "replayed": result.replayed,
     }

@@ -57,6 +57,8 @@ def _api_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", TOKEN)
     monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
     monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
+    monkeypatch.setenv("NEXUS_MEDIA_INPUT_ROOT", str(tmp_path))
+    monkeypatch.setenv("NEXUS_MEDIA_SLICE_STAGE_DIR", str(tmp_path / "stage"))
     monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
     monkeypatch.delenv("NEXUS_ENV", raising=False)
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_DB_PATH", str(tmp_path / "api.db"))
@@ -186,7 +188,7 @@ def test_execute_seals_and_replays(client: TestClient, media: Path) -> None:
     assert payload["replayed"] is False
     assert payload["frame_count"] == 6
     assert len(payload["cas_sha256"]) == 64
-    assert payload["passport"]["schema"] == "nexus.media_slice.passport.v1"
+    assert payload["passport"]["schema"] == "nexus.media_slice.passport.v2"
     assert payload["passport"]["sequence"] == 1
     quality = payload["quality"]
     assert quality["bit_exact"] is True

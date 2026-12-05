@@ -97,7 +97,11 @@ __all__ = [
     "configured_projects",
 ]
 
-PASSPORT_SCHEMA: Final[str] = "nexus.media_slice.passport.v1"
+#: Current passport schema.  ``v2`` added ``source_ref``: the caller's input
+#: path *relative to the authorized root* (never an absolute server path).
+PASSPORT_SCHEMA: Final[str] = "nexus.media_slice.passport.v2"
+#: Earlier schemas still verify against their original signed payload shape.
+LEGACY_PASSPORT_SCHEMAS: Final[tuple[str, ...]] = ("nexus.media_slice.passport.v1",)
 ZERO_SHA256: Final[str] = "0" * 64
 ALLOWED_ROLES: Final[frozenset[str]] = frozenset({"studio_admin", "renderer"})
 CROSSFADE_LAWS: Final[tuple[str, ...]] = ("cut", "dissolve_12f", "dissolve_24f")
@@ -186,6 +190,10 @@ class VerticalSliceRequest:
     operations: tuple[str, ...]
     crossfade_law: str = "cut"
     export_profile: str = "lossless_avi"
+    #: The caller's own path, relative to the deployment's authorized input
+    #: root.  The engine never sees, and never records, the absolute server path
+    #: of the staged copy it actually decodes.
+    source_ref: str = ""
 
     def __post_init__(self) -> None:
         if not _PROJECT_ID.fullmatch(self.project_id):
@@ -253,10 +261,21 @@ class RealMediaArtifactPassport:
     bit_exact: bool
     created_at: str
     signature_hex: str = ""
+    #: The input path relative to the authorized root (schema ``v2`` only).
+    source_ref: str = ""
+
+    def signed_shape(self) -> str:
+        """The schema whose signed payload this passport uses.
+
+        ``v1`` passports predate ``source_ref``, so their signature covers one
+        field fewer.  Dispatching on the *recorded* schema keeps every passport
+        sealed before this change verifiable instead of silently invalid.
+        """
+        return "v2" if self.schema not in LEGACY_PASSPORT_SCHEMAS else "v1"
 
     def signable(self) -> dict[str, object]:
         """Every signed field, in a deterministic order, without the signature."""
-        return {
+        payload: dict[str, object] = {
             "schema": self.schema,
             "project_id": self.project_id,
             "idempotency_key": self.idempotency_key,
@@ -289,6 +308,9 @@ class RealMediaArtifactPassport:
             "bit_exact": self.bit_exact,
             "created_at": self.created_at,
         }
+        if self.signed_shape() == "v2":
+            payload["source_ref"] = self.source_ref
+        return payload
 
     def as_dict(self) -> dict[str, object]:
         payload = self.signable()
@@ -333,6 +355,7 @@ class RealMediaArtifactPassport:
             bit_exact=bool(data["bit_exact"]),
             created_at=str(data["created_at"]),
             signature_hex=str(data.get("signature_hex", "")),
+            source_ref=str(data.get("source_ref", "")),
         )
 
 
@@ -704,6 +727,7 @@ class RealMediaVerticalSliceOrchestrator:
             "crossfade_law": request.crossfade_law,
             "operations": list(request.operations),
             "export_profile": request.export_profile,
+            "source_ref": request.source_ref,
         }
         return hashlib.sha256(_canonical(payload)).hexdigest()
 
@@ -932,6 +956,7 @@ class RealMediaVerticalSliceOrchestrator:
                 actor_id=actor.actor_id,
                 actor_role=db_role,
                 source_file_sha256=stream.source_file_sha256,
+                source_ref=request.source_ref,
                 source_in=_fraction_text(request.source_in),
                 source_out=_fraction_text(request.source_out),
                 frame_rate=_fraction_text(request.frame_rate),
@@ -1104,7 +1129,7 @@ class RealMediaVerticalSliceOrchestrator:
             )
         passport = RealMediaArtifactPassport.from_dict(json.loads(str(row["passport_json"])))
         reasons: list[str] = []
-        if passport.schema != PASSPORT_SCHEMA:
+        if passport.schema != PASSPORT_SCHEMA and passport.schema not in LEGACY_PASSPORT_SCHEMAS:
             reasons.append("SCHEMA_MISMATCH")
         expected_signature = hmac.new(
             self._signing_key, _canonical(passport.signable()), hashlib.sha256
