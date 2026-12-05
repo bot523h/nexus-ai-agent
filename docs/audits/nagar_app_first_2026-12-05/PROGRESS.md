@@ -37,3 +37,11 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ## A2 — RED اولیه (ناقص)
 
 در worktree جداگانهٔ `origin/main@3c7c85474a76cd31adf1dd371da4ca05feb7465f`، با `PYTHONPATH=<worktree>/src` و تست `tests/unit/storage/test_unified_cloud_honesty.py`، نتیجه `7 failed in 0.45s` و exit 1 بود؛ جزئیات `evidence/P2-main-red.txt`. هر هفت شکست assertion رفتاری است، نه ImportError: Internxt؛ readback ناموجود؛ محتوای خراب؛ رکورد legacy با provider مشخص؛ probe بدون verification؛ نوشتن ناقص مقصد؛ نبود state/digest. تست legacy روی main از امضای قدیمی استفاده می‌کند تا fallback نادرست را نشان دهد، نه TypeError. worktree با `git worktree remove` حذف شد. موارد timeout، بدنهٔ خطای HTTP، هم‌زمانی و جدول providerها هنوز تکمیل نشده‌اند؛ A2 هنوز PASS نیست. گام بعد: اصلاح قرارداد storage و آزمون‌های باقی‌مانده، بدون دست‌کاری دادهٔ واقعی.
+
+## A3 — اصلاح اولیه storage (هنوز کامل یا تأییدشده نیست)
+
+در tree مبتنی بر `4b9c59ba097f514d4eabf9845fd25e710b9c335f`، ۱۲ تست جدید روی worktree `origin/main@3c7c8547…` با `12 failed` اجرا شدند؛ شاهد `evidence/P2-main-red.txt`، مقدار آزمایشی timeout در traceback حذف شده است. با اصلاح اولیه، `pytest tests/unit/storage/test_unified_cloud_honesty.py tests/unit/test_unified_cloud.py`: `18 passed`. `ruff check` و `mypy --strict` روی فایل storage پاس شدند. خروجی هنوز در SHA commit نهایی gate نشده است. ادعای ۱۰۰٪ coverage یا mutation مجاز نیست.
+
+رفتار اولیه: توانایی readback صریح؛ Internxt از upload کنار گذاشته شده؛ بازخوانی و SHA؛ staged download/rename؛ bind اختیاری provider/size؛ unbound probe بدون verified؛ WRITTEN_UNVERIFIED در خطا و بدون fallback پس از نوشتن. محدودیت مهم: قفل هم‌کلید فقط در یک instance و read_bytes در adapterهای HTTP؛ journal پایدار برای نوشتهٔ نامطمئن وجود ندارد، فقط نتیجه و log؛ SHA در مدل legacy وجود ندارد. این موارد باید گزارش و next_work شوند. P2 هنوز جدول providerها و بعضی موارد edge را ندارد؛ P3 هنوز coverage، mutation و ارزیابی امنیت/هم‌زمانی ندارد. گام بعد: handler مجاز با آزمون RED، سپس گیت‌ها و گزارش.
+
+بررسی تصحیح ادعای مالک: handler پایه در `handlers.py:861-865` پس از نبود `result.data` در شاخهٔ `elif local_path.exists()` فایل را ارسال می‌کند؛ بنابراین ادعای «هیچ‌وقت ارسال نمی‌شود» با کد پایه تأیید نشد. مشکل واقعی فقدان اتصال provider و بررسی اندازه/verification است.

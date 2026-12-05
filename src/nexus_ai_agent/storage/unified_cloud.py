@@ -18,8 +18,11 @@ fabricating empty results.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import tempfile
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -420,6 +423,7 @@ class UnifiedCloudStorage:
         # File-to-provider mapping (in-memory, refreshed on startup)
         self._file_map: dict[str, str] = {}
         self._upload_index = 0  # Round-robin counter
+        self._upload_locks: dict[str, asyncio.Lock] = {}
         self._cache_dir = cache_dir or Path("data/cache")
 
     @property
@@ -460,15 +464,40 @@ class UnifiedCloudStorage:
                 return provider
         return None
 
+    # Explicit adapter capability, not inferred from a thrown exception. This is
+    # a code capability, not proof that any deployment or credential works.
+    _READBACK_CAPABILITIES = {
+        "mega": True,
+        "dropbox": True,
+        "pcloud": True,
+        "google_drive": True,
+        "rclone": True,
+        "github_releases": True,
+        "internxt": False,
+        "huggingface": False,
+    }
+
+    @staticmethod
+    def _file_digest(path: Path) -> tuple[int, str]:
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                size += len(chunk)
+                digest.update(chunk)
+        return size, digest.hexdigest()
+
     async def upload_file(
         self,
         local_path: Path,
         *,
         remote_key: str | None = None,
     ) -> dict[str, Any]:
-        """Upload a file to the best available cloud provider.
+        """Only acknowledge an upload after matching bytes are read back.
 
-        Returns dict with: success, provider, remote_key, size, error.
+        A failed write may have reached the remote: expose uncertainty and do
+        not retry another provider. Locks serialize same-key uploads in this
+        instance only; cross-process coordination is not provided here.
         """
         if not self._providers:
             return {
@@ -477,8 +506,10 @@ class UnifiedCloudStorage:
                 "remote_key": None,
                 "size": 0,
                 "error": "❌ هیچ سرویس ابری تنظیم نشده.",
+                "error_code": "not_configured",
+                "verified": False,
+                "state": "PENDING",
             }
-
         if not local_path.exists():
             return {
                 "success": False,
@@ -486,11 +517,11 @@ class UnifiedCloudStorage:
                 "remote_key": None,
                 "size": 0,
                 "error": "❌ فایل یافت نشد.",
+                "error_code": "file_not_found",
+                "verified": False,
+                "state": "PENDING",
             }
-
         size = local_path.stat().st_size
-        # Only default the key when it is absent; an explicit empty string is
-        # an invalid key and must be rejected, not silently replaced.
         key = local_path.name if remote_key is None else remote_key
         try:
             key = _validate_remote_key(key)
@@ -501,88 +532,164 @@ class UnifiedCloudStorage:
                 "remote_key": None,
                 "size": size,
                 "error": f"❌ invalid remote_key: {exc}",
+                "error_code": "invalid_key",
+                "verified": False,
+                "state": "PENDING",
             }
-        provider = self._select_provider(size)
+        lock = self._upload_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            return await self._upload_verified(local_path, key)
 
-        if provider is None:
-            return {
-                "success": False,
-                "provider": None,
-                "remote_key": None,
-                "size": size,
-                "error": "❌ سرویس ابری در دسترس نیست.",
-            }
-
-        # Try upload with fallback
-        last_err = None
-        for p in [provider] + [pr for pr in self._providers if pr != provider]:
-            if not p.is_configured():
+    async def _upload_verified(self, local_path: Path, key: str) -> dict[str, Any]:
+        size, digest = self._file_digest(local_path)
+        fingerprint = _remote_key_fingerprint(key)
+        selected = self._select_provider(size)
+        candidates = (
+            [selected] + [p for p in self._providers if p is not selected]
+            if selected is not None
+            else []
+        )
+        for provider in candidates:
+            if not provider.is_configured() or not self._READBACK_CAPABILITIES.get(
+                provider.name, False
+            ):
                 continue
             try:
-                await p.upload(local_path=local_path, remote_key=key)
-                self._file_map[key] = p.name
-                key_fingerprint = _remote_key_fingerprint(key)
-                log.info(
-                    "cloud_upload_ok",
-                    provider=p.name,
-                    remote_key_sha256=key_fingerprint,
-                    size=size,
+                await provider.upload(local_path=local_path, remote_key=key)
+                with tempfile.TemporaryDirectory(prefix="nagar-readback-") as directory:
+                    readback = Path(directory) / "payload"
+                    await provider.download(remote_key=key, local_path=readback)
+                    read_size, read_digest = self._file_digest(readback)
+                final_size, final_digest = self._file_digest(local_path)
+                if (size, digest) != (read_size, read_digest) or (size, digest) != (
+                    final_size,
+                    final_digest,
+                ):
+                    raise StorageError("readback integrity mismatch")
+            except Exception as exc:
+                # Do not leak provider exception messages, which may carry tokens.
+                log.warning(
+                    "cloud_upload_unverified",
+                    provider=provider.name,
+                    remote_key_sha256=fingerprint,
+                    error_type=type(exc).__name__,
                 )
                 return {
-                    "success": True,
-                    "provider": p.name,
+                    "success": False,
+                    "provider": provider.name,
                     "remote_key": key,
-                    "remote_key_sha256": key_fingerprint,
+                    "remote_key_sha256": fingerprint,
                     "size": size,
-                    "error": None,
+                    "sha256": digest,
+                    "error": (
+                        "Upload may have been written but could not be verified; "
+                        "reconcile before retry."
+                    ),
+                    "error_code": "written_unverified",
+                    "verified": False,
+                    "state": "WRITTEN_UNVERIFIED",
                 }
-            except (ProviderUnavailable, StorageError) as e:
-                last_err = e
-                log.warning(
-                    "cloud_upload_fallback",
-                    provider=p.name,
-                    remote_key_sha256=_remote_key_fingerprint(key),
-                    error_type=type(e).__name__,
-                )
-                continue
-
-        error_type = type(last_err).__name__ if last_err is not None else "StorageError"
+            self._file_map[key] = provider.name
+            log.info(
+                "cloud_upload_ok", provider=provider.name, remote_key_sha256=fingerprint, size=size
+            )
+            return {
+                "success": True,
+                "provider": provider.name,
+                "remote_key": key,
+                "remote_path": key,
+                "remote_key_sha256": fingerprint,
+                "size": size,
+                "sha256": digest,
+                "verified": True,
+                "state": "VERIFIED",
+                "read_back_verified_at": datetime.now(timezone.utc).isoformat(),
+                "error": None,
+            }
         return {
             "success": False,
             "provider": None,
             "remote_key": None,
-            "remote_key_sha256": _remote_key_fingerprint(key),
+            "remote_key_sha256": fingerprint,
             "size": size,
-            "error": f"❌ آپلود ناموفق: {error_type}",
+            "error": (
+                "No configured provider supports durable read-back; configure a readable provider."
+            ),
+            "error_code": "readback_unsupported",
+            "verified": False,
+            "state": "PENDING",
         }
 
-    async def download_file(self, remote_key: str, local_path: Path) -> dict[str, Any]:
-        """Download a file from cloud. Tries all providers until found."""
+    async def download_file(
+        self,
+        remote_key: str,
+        local_path: Path,
+        *,
+        provider: str | None = None,
+        expected_size: int | None = None,
+        expected_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """Download through the bound provider, or explicitly unverified legacy probe."""
+        provenance = "bound" if provider else "unbound_probe"
         try:
             remote_key = _validate_remote_key(remote_key)
         except StorageError as exc:
-            return {"success": False, "provider": None, "error": f"❌ invalid remote_key: {exc}"}
-        # Check our mapping first
-        preferred = self._file_map.get(remote_key)
-        candidates = list(self._providers)
-        if preferred:
-            # Move preferred provider to front
-            preferred_provider = self._provider_names.get(preferred)
-            if preferred_provider:
-                candidates = [preferred_provider] + [
-                    p for p in candidates if p != preferred_provider
-                ]
-
-        for provider in candidates:
-            if not provider.is_configured():
-                continue
+            return {
+                "success": False,
+                "provider": None,
+                "verified": False,
+                "provenance": provenance,
+                "error_code": "invalid_key",
+                "error": f"❌ invalid remote_key: {exc}",
+            }
+        if provider:
+            candidates = [p for p in self._providers if p.name == provider and p.is_configured()]
+        else:
+            candidates = [p for p in self._providers if p.is_configured()]
+            log.warning(
+                "cloud_download_unbound_probe",
+                remote_key_sha256=_remote_key_fingerprint(remote_key),
+            )
+        for candidate in candidates:
             try:
-                await provider.download(remote_key=remote_key, local_path=local_path)
-                return {"success": True, "provider": provider.name, "error": None}
-            except (ProviderUnavailable, StorageError):
-                continue
-
-        return {"success": False, "provider": None, "error": "❌ فایل در هیچ سرویس ابری یافت نشد."}
+                local_path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(
+                    prefix=".nagar-download-", dir=local_path.parent
+                ) as directory:
+                    staged = Path(directory) / "payload"
+                    await candidate.download(remote_key=remote_key, local_path=staged)
+                    size, digest = self._file_digest(staged)
+                    if expected_size is not None and size != expected_size:
+                        raise StorageError("download size mismatch")
+                    if expected_sha256 is not None and digest != expected_sha256:
+                        raise StorageError("download digest mismatch")
+                    staged.replace(local_path)
+                return {
+                    "success": True,
+                    "provider": candidate.name,
+                    "error": None,
+                    "verified": bool(
+                        provider and (expected_size is not None or expected_sha256 is not None)
+                    ),
+                    "provenance": provenance,
+                    "size": size,
+                    "sha256": digest,
+                }
+            except Exception as exc:
+                log.warning(
+                    "cloud_download_failed",
+                    provider=candidate.name,
+                    remote_key_sha256=_remote_key_fingerprint(remote_key),
+                    error_type=type(exc).__name__,
+                )
+        return {
+            "success": False,
+            "provider": provider,
+            "verified": False,
+            "provenance": provenance,
+            "error_code": "not_found_on_provider" if provider else "not_found",
+            "error": "File unavailable or integrity check failed on requested provider.",
+        }
 
     async def list_all_files(self, prefix: str = "") -> list[dict[str, Any]]:
         """List files from all providers."""

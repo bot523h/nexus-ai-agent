@@ -139,3 +139,92 @@ async def test_verified_upload_reports_digest_and_state(tmp_path: Path) -> None:
     assert result.get("verified") is True
     assert result.get("state") == "VERIFIED"
     assert result.get("sha256") == hashlib.sha256(b"payload").hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_http_200_empty_readback_is_not_durable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "artifact"
+    source.write_bytes(b"payload")
+    real_client = httpx.AsyncClient
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        return real_client(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"")),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    result = await UnifiedCloudStorage(dropbox_token=secrets.token_urlsafe()).upload_file(source)
+    assert result["success"] is False
+    assert result.get("state") == "WRITTEN_UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_http_timeout_after_acceptance_is_observable_and_redacted(tmp_path: Path) -> None:
+    secret = secrets.token_urlsafe()
+
+    class TimeoutProvider(MemoryProvider):
+        async def upload(self, *, local_path: Path, remote_key: str) -> None:
+            await super().upload(local_path=local_path, remote_key=remote_key)
+            raise httpx.ReadTimeout(secret)
+
+    source = tmp_path / "artifact"
+    source.write_bytes(b"payload")
+    provider = TimeoutProvider()
+    result = await UnifiedCloudStorage(mega_provider=provider).upload_file(source)
+    assert result["success"] is False
+    assert provider.objects["artifact"] == b"payload"
+    assert result.get("state") == "WRITTEN_UNVERIFIED"
+    assert secret not in repr(result)
+
+
+@pytest.mark.asyncio
+async def test_same_size_wrong_digest_is_not_accepted(tmp_path: Path) -> None:
+    class WrongDigest(MemoryProvider):
+        async def download(self, *, remote_key: str, local_path: Path) -> None:
+            local_path.write_bytes(b"PAYLOAD")
+
+    source = tmp_path / "artifact"
+    source.write_bytes(b"payload")
+    result = await UnifiedCloudStorage(mega_provider=WrongDigest()).upload_file(source)
+    assert result["success"] is False
+    assert result.get("state") == "WRITTEN_UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_bound_download_size_mismatch_preserves_destination(tmp_path: Path) -> None:
+    provider = MemoryProvider()
+    provider.objects["artifact"] = b"wrong length"
+    target = tmp_path / "output"
+    target.write_bytes(b"existing")
+    storage = UnifiedCloudStorage(mega_provider=provider)
+    if "provider" in inspect.signature(storage.download_file).parameters:
+        result = await storage.download_file("artifact", target, provider="mega", expected_size=7)
+    else:
+        result = await storage.download_file("artifact", target)
+    assert result["success"] is False
+    assert target.read_bytes() == b"existing"
+
+
+@pytest.mark.asyncio
+async def test_same_key_uploads_are_serialized_within_instance(tmp_path: Path) -> None:
+    import asyncio
+
+    class YieldProvider(MemoryProvider):
+        async def upload(self, *, local_path: Path, remote_key: str) -> None:
+            await super().upload(local_path=local_path, remote_key=remote_key)
+            await asyncio.sleep(0)
+
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    storage = UnifiedCloudStorage(mega_provider=YieldProvider())
+    results = await asyncio.gather(
+        storage.upload_file(first, remote_key="same"),
+        storage.upload_file(second, remote_key="same"),
+    )
+    assert all(result.get("verified") is True for result in results)
+    assert all(result.get("state") == "VERIFIED" for result in results)
