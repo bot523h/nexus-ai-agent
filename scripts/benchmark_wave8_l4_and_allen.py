@@ -461,6 +461,8 @@ def _render_markdown(report: dict[str, Any]) -> str:
         f"- Trials: **{report['trials']}** "
         f"(iterations per trial: **{report['iterations_per_trial']}**)",
         f"- Measured at: `{report['measured_at_utc']}` on CPython `{report['python']}`",
+        "- Limit: N=3 deterministic single-host replay — **not a production tail estimate**",
+        "  and not L4 evidence; the p95 shown is the observed 3-sample upper bound.",
         "",
         "| # | Workload | Samples | Median (ms) | p95 (ms) | Stddev (ms) | Min (ms) | Max (ms) |",
         "|---|---|---:|---:|---:|---:|---:|---:|",
