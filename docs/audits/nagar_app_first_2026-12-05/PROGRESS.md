@@ -103,3 +103,9 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ### محدودیت مدل وضعیت
 
 `WRITTEN_UNVERIFIED` در نتیجه/log و `VERIFIED` هنگام موفقیت وجود دارد، اما `WRITTEN` میانی به‌صورت رکورد یا حالت مستقل عملیاتی ثبت نمی‌شود؛ بنابراین P3 در این جزء کامل نیست. شمارهٔ خطوط جدول providerها پس از ویرایش Dropbox به SHA جدید تطبیق داده شد. هیچ migration یا journal جدید اضافه نشده است.
+
+## بازبینی انتظار — 2026-12-05T07:53Z
+
+poll پانزده‌دقیقه‌ای REST: #386 در `6b6b83b60dd98c53911a12b2b2263471c1b34d78` و #387 در `a6cb632aabdc97cd020ecbce3d59fab1ae329012` همچنان open و merged=false هستند. lease فعال generation 1 با heartbeat تمدید شد. پیش از این heartbeat، روی `1a812fedf8fa0cb1b8ad4b3b201a51768a3cf905` گیت‌های lint/types/strict، `191 passed`, `nagar --check`, federation، version و ۱۸/۱۸ mutation پاس بودند؛ docs integrity `120 passed, 1 failed` به‌علت چهار مدرک indexنشده؛ referee همهٔ diff صفر بود. CI همان SHA هنوز pending بود و checkهای cancelled نیز داشت؛ سبز ادعا نمی‌شود. این commit heartbeat SHA را عوض می‌کند و CI باید برای SHA جدید دوباره بررسی شود.
+
+WAITING_ON_PRS: مانیتور محلی فقط وضعیت را چاپ می‌کند و عامل خودکار برای ادامهٔ B یا heartbeat دائمی نیست؛ پس از پایان نشست، از زنده‌بودن یا ادامهٔ خودکار آن اطمینان وجود ندارد. از این سند و تابلو ادامه دهید؛ نه PR #388 و نه #386/#387 بدون احراز شروط merge نمی‌شوند.
