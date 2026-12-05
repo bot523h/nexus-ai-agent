@@ -72,6 +72,8 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "1ea1ffefb3f7e711b9a1fe04146e814dc7567665",
+  "superseded_by": "1d0a341afbd4ddaadf8c5d381c33b8ce1b1be501",
+  "superseded_reason": "a CI-visible test assertion and two mutation anchors changed after this revision; re-measured at 1d0a341afbd4",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
