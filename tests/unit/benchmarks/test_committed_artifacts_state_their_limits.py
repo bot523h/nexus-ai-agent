@@ -121,8 +121,11 @@ def test_every_markdown_says_it_is_not_a_production_tail_estimate(
     directory: Path,
 ) -> None:
     """p95 at N=3 is the maximum of three samples; that is not a tail."""
-    if not directory.is_dir():
-        pytest.skip(f"{directory.name} does not exist in this checkout")
+    assert directory.is_dir(), (
+        f"{directory} must exist in this checkout: the committed artifacts are part "
+        f"of the repository, and a missing directory means a generated artifact was "
+        f"deleted without regenerating its replacement"
+    )
     offenders: set[str] = set()
     for path in sorted(directory.glob("*.md")):
         lowered = path.read_text(encoding="utf-8").lower()
