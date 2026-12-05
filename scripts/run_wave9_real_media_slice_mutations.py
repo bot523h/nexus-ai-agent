@@ -965,10 +965,10 @@ MUTATIONS: Final[tuple[Mutation, ...]] = (
     Mutation(
         "M75",
         "api",
-        "execute",
+        "_caller_actor",
         "kwarg_expr",
-        match="role",
-        arg="_caller_header_role(request) or body.actor_role",
+        match="header_role",
+        arg='request.headers.get("X-Studio-Caller-Role", "")',
         description="X5: take the actor role from the caller header again",
     ),
     Mutation(
