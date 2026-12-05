@@ -103,6 +103,9 @@ SEQUENTIAL = MEMORY / "sequential_inference.py"
 EVALUATION = MEMORY / "evaluation_harness.py"
 
 ROLE_GATEWAY = API / "studio_role_gateway.py"
+#: AF-1: the auth-before-body wrapper lives in one shared module since the
+#: v3.13.0 remediation; the Workbench route class is a thin subclass of it.
+AUTH_FIRST = API / "auth_first.py"
 WORKBENCH_API = API / "studio_workbench_api.py"
 
 WB_TESTS = "tests/unit/creative/studio_workbench"
@@ -1111,12 +1114,11 @@ MUTATIONS: tuple[Mutation, ...] = (
     # ---------------------------------------------------------------- #
     Mutation(
         "A24_auth_pre_check_removed_from_the_wrapper",
-        WORKBENCH_API,
-        "        async def _auth_first(request: Request) -> Response:\n"
-        '            require_studio_caller(request, request.headers.get("authorization"))\n'
-        "            return await original(request)\n",
-        "        async def _auth_first(request: Request) -> Response:\n"
-        "            return await original(request)\n",
+        AUTH_FIRST,
+        "    from nexus_ai_agent.api.studio_session import require_studio_caller\n"
+        "\n"
+        '    require_studio_caller(request, request.headers.get("authorization"))\n',
+        "    return None\n",
         "the wrapper's pre-check is the only decision that runs the credential "
         "test before FastAPI reads or parses the body; without it an "
         "unauthenticated caller's invalid JSON is answered 422 json_invalid "
@@ -1130,12 +1132,16 @@ MUTATIONS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "A25_pre_check_resolves_the_caller_identity",
-        WORKBENCH_API,
-        '            require_studio_caller(request, request.headers.get("authorization"))\n',
-        "            resolve_caller_identity(\n"
-        '                header_role=request.headers.get("X-Studio-Caller-Role"),\n'
-        '                role_signature=request.headers.get("X-Studio-Role-Signature"),\n'
-        "            )\n",
+        AUTH_FIRST,
+        '    require_studio_caller(request, request.headers.get("authorization"))\n',
+        "    from nexus_ai_agent.api.studio_workbench_api import (\n"
+        "        resolve_caller_identity as _resolve_caller_identity,\n"
+        "    )\n"
+        "\n"
+        "    _resolve_caller_identity(\n"
+        '        header_role=request.headers.get("X-Studio-Caller-Role"),\n'
+        '        role_signature=request.headers.get("X-Studio-Role-Signature"),\n'
+        "    )\n",
         "the pre-check authenticates the shared credential only; resolving the "
         "caller identity spends the gateway nonce before the body has even "
         "been validated, so a request that dies at 401 or 422 burns a "
@@ -1180,7 +1186,9 @@ def _family(mutation: Mutation) -> str:
         return "W"
     if mutation.path.parent == API:
         return "A"
-    return "M" if mutation.path.parent == MEMORY else "?"
+    if mutation.path.parent == MEMORY:
+        return "M"
+    return "?"
 
 
 def audit_mutant_ids() -> list[str]:

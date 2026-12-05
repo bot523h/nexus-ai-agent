@@ -142,7 +142,9 @@ def test_video_edit_rejects_unsafe_url_with_400(
         "/creative/video-edit", content=urlencode({"video_url": url}), headers=headers
     )
     assert response.status_code == 400, f"{url} must be rejected before a job is created"
-    assert "rejected" in response.json()["detail"]
+    # LK-1: the refusal is a fixed machine code — the URL and the resolved
+    # host no longer travel back in `detail`.
+    assert response.json()["detail"]["code"] == "VIDEO_URL_REJECTED"
 
 
 def test_video_edit_accepts_safe_url_shape(

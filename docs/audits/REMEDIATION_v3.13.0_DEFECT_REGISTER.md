@@ -27,7 +27,7 @@ multi-region deployment, or production readiness: `OPERATION_TRUTH.json` keeps
 | DOC-1 | T2 | FIXED | This document, plus the backup-honesty note in the disaster-recovery runbook. | `docs/audits/`, `docs/ops/` |
 | EX-1 | T2 | DEFERRED | No specification of this defect could be located — see below. | — |
 | AR-1 | T2 | DEFERRED | No specification of this defect could be located — see below. | — |
-| PG-1 | T2 | BLOCKED-ENV | The three PostgreSQL-backed integration tests cannot be collected here: `psycopg` reports `no pq wrapper available` (no `psycopg_binary` wheel installed in this sandbox). | `tests/integration/test_graph.py`, `test_checkpoint_*.py` |
+| PG-1 | T2 | DEFERRED | The three PostgreSQL-backed integration modules could not be collected or run here until `psycopg[binary]` was added to this sandbox (they reported `no pq wrapper available`); once it was, they collect and pass — no residual PG defect was identified. Any further finding is the auditor's to state. | `tests/integration/test_graph.py`, `test_checkpoint_*.py` |
 
 ## Deferred, with reasons
 
