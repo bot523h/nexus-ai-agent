@@ -1,0 +1,29 @@
+# NAGAR App-First — وضعیت ادامه
+
+آخرین بازبینی: 2026-12-05T07:17Z (UTC). شاخه: `arena/94b89642-nexus-ai-agent`.
+
+## وضعیت و بازگشت
+
+- Base: `3c7c85474a76cd31adf1dd371da4ca05feb7465f`؛ commit مربوط به claim: `b014410bc78e193d0e701d8199d4b3a22ec411e6` (push شده).
+- Claim: `task-nagar-app-first-owner-20261205`؛ شروع lease در `2026-12-05T07:09:48Z`، TTL برابر ۲۴ ساعت. پیش از ادامه، lease، `origin/main`، PRها و referee را دوباره بررسی کنید.
+- P0/P1: انجام‌شده. تست `tests/unit/test_agent_board.py`: `134 passed` در commit claim؛ referee چهار منبع خوانا و exit 0.
+- P2: **UNVERIFIED / ناقص**. تنها بازتولید زیر و بررسی مصرف‌کننده انجام شد؛ مجموعهٔ تست RED، بررسی worktree و جدول کامل providerها انجام نشده است.
+- P3–P10: **UNVERIFIED / انجام‌نشده**. هیچ اصلاح storage یا UI، کمپین mutation، آزمون مرورگر جدید، ماتریس، گزارش نهایی یا PR جدید ساخته نشده است.
+
+## توقف سخت: اطلاعات provider رکورد قدیمی به مصرف‌کنندهٔ ممنوع محدود است
+
+در `src/nexus_ai_agent/storage/models.py:348-357` رکورد `CloudFile` شامل `user_id`, `file_name`, `provider`, `remote_path` و `file_size` است. مصرف‌کنندهٔ `/download` در `src/nexus_ai_agent/bot/handlers.py:830-854` رکورد را با user و نام پیدا می‌کند، ولی فقط `cloud_file.remote_path or display_name` و مسیر مقصد را به `download_file` می‌دهد؛ فیلد `cloud_file.provider` و هویت کاربر عبور داده نمی‌شوند. این handler در محدودهٔ ممنوع مأموریت است. `unified_cloud.py:420-423,559-585` فقط map در حافظه دارد که در ساخت نمونه خالی می‌شود و سپس providerها را تا اولین موفقیت امتحان می‌کند.
+
+**مشاهدهٔ MOCK در کد `b014410bc78e193d0e701d8199d4b3a22ec411e6`:** با `httpx.MockTransport` یک پاسخ Internxt HTTP 201 ساخته شد؛ آپلود `{success: True, provider: internxt}` برگرداند. پس از ساخت نمونهٔ تازه، برای یک رکورد قدیمی Internxt با `remote_path` خالی، همان دو آرگومان handler به دانلود فرستاده شد؛ provider ساختگی MEGA برای همان کلید محتوای دیگری برگرداند و نتیجه `{success: True, provider: mega, error: None}` بود. SHA-256 ورودی `ffe6d16dfbeee5611a5c398d28e71a68be11e4722fb8c68cf1d2fb541b6da894` و SHA-256 دانلود `53f565cbf8c8080c09147b641fcabb6711bfb5f04283a30ff760fed7b4abd1fc` بود؛ `same_content: False`. داده و credential آزمایشی در فایل باقی نماندند. این آزمون تولیدی یا REAL-E2E نیست.
+
+دستورهای بررسی: `rg -n 'class CloudFile|remote_path' src/nexus_ai_agent/storage`, `nl -ba src/nexus_ai_agent/bot/handlers.py | sed -n '770,788p;824,860p'`, `nl -ba src/nexus_ai_agent/storage/unified_cloud.py | sed -n '410,425p;559,587p'`. بازتولید بالا با اجرای اسکریپت موقت `python` در shell و `tempfile.TemporaryDirectory`, `httpx.MockTransport` و provider درون‌حافظه‌ای انجام شد؛ اسکریپت و تست رسمی ذخیره نشده‌اند.
+
+**استنباط:** دو رکورد متعلق به کاربران مختلف یا providerهای مختلف می‌توانند همان نام/کلید را داشته باشند و از دید امضای فعلی یکسان باشند. پس ماژول به‌تنهایی نمی‌تواند تشخیص دهد رکورد انتخاب‌شده قدیمی و متعلق به Internxt است، بدون آنکه دانلودهای دیگر را به‌صورت نامتمایز مسدود کند یا اطلاعات هویتی را حدس بزند. برای گزارش مطمئن «غیرقابل‌بازیابی» و پرهیز از fallback به دادهٔ دیگری، دست‌کم عبور دادن provider رکورد از handler به یک API سازگار در storage لازم است. تغییر فهرست فایل‌های ممنوع یا فرض نادرستِ یکتایی کلید مجاز نیست. این مانع، مورد ۲ توقف سخت مالک است؛ پیش از ادامه نیاز به تصمیم/واگذاری محدوده از مالک یا Conductor دارد. نیاز یا عدم نیاز به migration هنوز اثبات نشده است.
+
+## تداخل خارجی
+
+در `b014410b…`: `git merge-tree --write-tree HEAD 6b6b83b60dd98c53911a12b2b2263471c1b34d78` برای PR #386 روی `docs/README.md` exit 1 داد. همان تعارض با `origin/main` نیز بازتولید شد و متعلق به این شاخه نیست. PR #387 با head `a6cb632aabdc97cd020ecbce3d59fab1ae329012` exit 0 داد. نه PRها و نه `docs/README.md` تغییر نکردند.
+
+## گام بعد
+
+Conductor باید دربارهٔ واگذاری محدود handler و قرارداد عبور provider برای رکورد قدیمی تصمیم بگیرد. پس از رفع مانع، با بررسی دوبارهٔ lease/referee و تغییرات upstream از P2 ادامه دهید؛ tests/coverage/mutation و شواهد مرورگر را جعل نکنید. فایل `CAPABILITY_BASELINE_2026-12-05.fa.md` هنوز untracked و پیش‌نویس بازبینی‌نشده است؛ انتقال آن در P8 هنوز انجام نشده است.
