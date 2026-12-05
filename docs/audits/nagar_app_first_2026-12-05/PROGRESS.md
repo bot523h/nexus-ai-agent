@@ -91,3 +91,7 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ## A2/A3 — اصلاح پاسخ نامعتبر Dropbox
 
 در tree مبتنی بر `5dcd7e60…`، مشخص شد پاسخ upload با HTTP 200 و body خالی/خطا یا HTTP 409 می‌تواند در صورت وجود bytes همسان قبلی، به موفقیت دروغ منجر شود. هفت حالت روی `origin/main@3c7c8547…` با assertion رفتاری RED شدند (`evidence/P2-http-metadata-red.txt`). `_DropboxProvider.upload` اکنون فقط HTTP 200 با JSON metadata شامل id غیرخالی و `path_lower` منطبق را می‌پذیرد؛ سایر پاسخ‌ها به نتیجهٔ نامطمئن می‌رسند. تست‌های storage در tree اصلاح‌شده `29 passed`. این تغییر از adapter خام نیز انتظار metadata واقعی دارد؛ سرویس Dropbox زنده آزموده نشده و autorename ممکن است یک remote orphan ایجاد کند. گام بعد: تکرار mutation، پوشش و gate روی SHA جدید؛ اعداد قبلی A5 به نسخهٔ جدید خودکار تعمیم نمی‌یابند.
+
+### A5 بازآزمایی اولیه پس از Dropbox
+
+تست status 409 با metadata ظاهراً معتبر تقویت شد: UC17 ابتدا زنده بود، سپس با این آزمون کشته شد؛ ۱۸/۱۸ mutant در tree اصلاح‌شده کشته شدند. پس از جابه‌جایی validation به بعد از بستن HTTP client، coverage خطوط افزودهٔ storage `67/67` و branchهای آغازشده در خط تغییرکرده `20/20`، handler `13/13` و `8/8` شد؛ کل storage `217/371` خط و `47/106` branch. `evidence/A5-coverage.txt` به‌صراحت parent و وضعیت dirty را ثبت می‌کند؛ mutation و coverage باید بعد از commit دوباره بر SHA ثابت اجرا و گزارش به‌روز شود.

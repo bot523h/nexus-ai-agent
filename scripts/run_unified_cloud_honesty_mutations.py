@@ -76,6 +76,25 @@ MUTANTS = [
         "provider and (expected_size is not None or expected_sha256 is not None)",
         "not provider or (expected_size is not None or expected_sha256 is not None)",
     ),
+    (
+        "UC17",
+        (
+            "if resp.status_code != 200:\n"
+            '            raise StorageError(f"Dropbox upload failed: {resp.status_code}")'
+        ),
+        'if False:\n            raise StorageError(f"Dropbox upload failed: {resp.status_code}")',
+    ),
+    (
+        "UC18",
+        (
+            "if (\n            not isinstance(metadata, dict)\n"
+            '            or not isinstance(metadata.get("id"), str)\n'
+            '            or not metadata["id"]\n'
+            '            or metadata.get("path_lower") != _nexus_path(remote_key).lower()\n'
+            "        ):"
+        ),
+        "if False:",
+    ),
 ]
 
 

@@ -346,7 +346,7 @@ async def test_dropbox_conflict_is_not_reported_as_success(
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/upload"):
-            return httpx.Response(409, json={"error": "conflict"})
+            return httpx.Response(409, json={"id": "file", "path_lower": "/nexus/artifact"})
         return httpx.Response(200, content=b"payload")
 
     def client(**kwargs: Any) -> httpx.AsyncClient:
