@@ -13,7 +13,7 @@ import shutil
 from collections.abc import Callable
 from typing import Any
 
-import psutil  # type: ignore
+import psutil  # type: ignore[import-untyped]
 
 
 def default_probes(*, max_ram_mb: int, disk_path: str = "/") -> dict[str, Callable[[], float]]:

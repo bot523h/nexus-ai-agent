@@ -31,8 +31,8 @@ a test fails if any other POST route is outside the mechanism.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Callable
-from typing import Final
+from collections.abc import Callable, Coroutine
+from typing import Any, Final
 
 from fastapi import Request, Response
 from fastapi.routing import APIRoute
@@ -59,7 +59,12 @@ EXEMPT_ENDPOINTS: Final[frozenset[str]] = frozenset(
     }
 )
 
-Authenticator = Callable[[Request], None | Awaitable[None]]
+_RouteHandler = Callable[[Request], Coroutine[Any, Any, Response]]
+
+#: A credential check.  Its return value is **discarded**: a check may return
+#: the session it resolved (the principal surface does) or ``None`` (the shared
+#: bearer check does), and it may be a coroutine function, which is awaited.
+Authenticator = Callable[[Request], object]
 
 
 def authenticate_studio_caller(request: Request) -> None:
@@ -89,7 +94,10 @@ class AuthFirstRoute(APIRoute):
 
     authenticate: Authenticator | None = None
 
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+    def get_route_handler(self) -> _RouteHandler:
+        # Declaring the *coroutine* return type (narrower than ``APIRoute``'s
+        # ``Awaitable``) is what makes this a valid override; every handler
+        # ``APIRoute`` can wrap is an ``async def``, so no cast is needed.
         original = super().get_route_handler()
         authenticate = type(self).authenticate
         if authenticate is None or is_exempt(self.name):
