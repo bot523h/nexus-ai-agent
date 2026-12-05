@@ -106,9 +106,14 @@ async def test_unified_cloud_success_log_uses_fingerprint_not_object_key(
     assert log_spy.records == [
         (
             "info",
+            "cloud_upload_written",
+            {"provider": "mega", "remote_key_sha256": result["remote_key_sha256"], "size": 7},
+        ),
+        (
+            "info",
             "cloud_upload_ok",
             {"provider": "mega", "remote_key_sha256": result["remote_key_sha256"], "size": 7},
-        )
+        ),
     ]
     assert "private/family-video.mp4" not in repr(log_spy.records)
 

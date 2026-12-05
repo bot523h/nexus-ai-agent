@@ -109,3 +109,7 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 poll پانزده‌دقیقه‌ای REST: #386 در `6b6b83b60dd98c53911a12b2b2263471c1b34d78` و #387 در `a6cb632aabdc97cd020ecbce3d59fab1ae329012` همچنان open و merged=false هستند. lease فعال generation 1 با heartbeat تمدید شد. پیش از این heartbeat، روی `1a812fedf8fa0cb1b8ad4b3b201a51768a3cf905` گیت‌های lint/types/strict، `191 passed`, `nagar --check`, federation، version و ۱۸/۱۸ mutation پاس بودند؛ docs integrity `120 passed, 1 failed` به‌علت چهار مدرک indexنشده؛ referee همهٔ diff صفر بود. CI همان SHA هنوز pending بود و checkهای cancelled نیز داشت؛ سبز ادعا نمی‌شود. این commit heartbeat SHA را عوض می‌کند و CI باید برای SHA جدید دوباره بررسی شود.
 
 WAITING_ON_PRS: مانیتور محلی فقط وضعیت را چاپ می‌کند و عامل خودکار برای ادامهٔ B یا heartbeat دائمی نیست؛ پس از پایان نشست، از زنده‌بودن یا ادامهٔ خودکار آن اطمینان وجود ندارد. از این سند و تابلو ادامه دهید؛ نه PR #388 و نه #386/#387 بدون احراز شروط merge نمی‌شوند.
+
+### رویداد WRITTEN
+
+تست `test_written_transition_is_visible_before_verification` در main روی ترتیب رویدادها RED شد (`evidence/P2-written-transition-red.txt`)، و سپس `cloud_upload_written` بدون کلید خام، پیش از `cloud_upload_ok` اضافه شد؛ تست‌های storage و handler `35 passed`. این رویداد log است، نه journal پایدار؛ پس نیاز به تداوم و بازیابی عملیات پس از crash باز است. mutation و coverage قبلی به SHA جدید قابل تعمیم خودکار نیستند.

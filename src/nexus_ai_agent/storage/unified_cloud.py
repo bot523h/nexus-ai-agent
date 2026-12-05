@@ -567,6 +567,12 @@ class UnifiedCloudStorage:
                 continue
             try:
                 await provider.upload(local_path=local_path, remote_key=key)
+                log.info(
+                    "cloud_upload_written",
+                    provider=provider.name,
+                    remote_key_sha256=fingerprint,
+                    size=size,
+                )
                 with tempfile.TemporaryDirectory(prefix="nagar-readback-") as directory:
                     readback = Path(directory) / "payload"
                     await provider.download(remote_key=key, local_path=readback)

@@ -356,3 +356,26 @@ async def test_dropbox_conflict_is_not_reported_as_success(
     result = await UnifiedCloudStorage(dropbox_token=secrets.token_urlsafe()).upload_file(source)
     assert result["success"] is False
     assert result.get("state") == "WRITTEN_UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_written_transition_is_visible_before_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Recorder:
+        def __init__(self) -> None:
+            self.events: list[str] = []
+
+        def info(self, event: str, **details: Any) -> None:
+            self.events.append(event)
+
+        def warning(self, event: str, **details: Any) -> None:
+            self.events.append(event)
+
+    source = tmp_path / "artifact"
+    source.write_bytes(b"payload")
+    recorder = Recorder()
+    monkeypatch.setattr("nexus_ai_agent.storage.unified_cloud.log", recorder)
+    result = await UnifiedCloudStorage(mega_provider=MemoryProvider()).upload_file(source)
+    assert result["success"] is True
+    assert recorder.events == ["cloud_upload_written", "cloud_upload_ok"]
