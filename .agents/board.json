@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-05T08:09:58Z",
+  "updated_at": "2026-12-05T09:53:59Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1501,11 +1501,13 @@
         "docs/README.md",
         "tests/unit/storage/test_unified_cloud_honesty.py",
         "src/nexus_ai_agent/bot/handlers.py",
-        "tests/unit/test_cloud_download_app_first.py"
+        "tests/unit/test_cloud_download_app_first.py",
+        "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
+        "docs/audits/benchmarks/"
       ],
       "prerequisites": [],
       "agent_branch": "arena/94b89642-nexus-ai-agent",
-      "claimed_at": "2026-12-05T08:09:58Z",
+      "claimed_at": "2026-12-05T09:53:59Z",
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
