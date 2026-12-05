@@ -43,7 +43,7 @@ from typing import Any, Final, Literal, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from nexus_ai_agent.api.auth_first import authenticate_studio_caller, auth_first_route_class
+from nexus_ai_agent.api.auth_first import auth_first_route_class, authenticate_studio_caller
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
 PRODUCTION_DR_PREFIX: Final = "/api/studio/v2/production-dr"

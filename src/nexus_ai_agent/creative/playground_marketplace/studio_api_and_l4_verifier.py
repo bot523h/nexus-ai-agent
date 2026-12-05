@@ -47,7 +47,7 @@ from typing import Any, Final
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from nexus_ai_agent.api.auth_first import authenticate_studio_caller, auth_first_route_class
+from nexus_ai_agent.api.auth_first import auth_first_route_class, authenticate_studio_caller
 from nexus_ai_agent.api.studio_session import require_studio_caller
 from nexus_ai_agent.creative.artifact_passport import verify_artifact_passport
 from nexus_ai_agent.creative.playground_marketplace.appearance_catalog import (

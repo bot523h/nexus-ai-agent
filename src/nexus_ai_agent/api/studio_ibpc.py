@@ -17,7 +17,7 @@ from nexus_ai_agent.adapters.studio_principal_auth import (
     StudioPrincipalAuthStore,
     durable_studio_auth_path,
 )
-from nexus_ai_agent.api.auth_first import authenticate_studio_caller, auth_first_route_class
+from nexus_ai_agent.api.auth_first import auth_first_route_class, authenticate_studio_caller
 from nexus_ai_agent.api.studio_session import require_studio_caller
 from nexus_ai_agent.creative.packs.runtime import build_runtime_registry
 from nexus_ai_agent.creative.studio.production_dr import DisasterRecoveryError
