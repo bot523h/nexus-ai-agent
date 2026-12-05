@@ -1,0 +1,54 @@
+FFFFFFF                                                                  [100%]
+=================================== FAILURES ===================================
+_______________ test_internxt_acceptance_is_not_durable_success ________________
+tests/unit/storage/test_unified_cloud_honesty.py:63: in test_internxt_acceptance_is_not_durable_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:26:35 [info     ] cloud_upload_ok                provider=internxt remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+__________ test_unreadable_first_provider_is_not_reported_as_verified __________
+tests/unit/storage/test_unified_cloud_honesty.py:74: in test_unreadable_first_provider_is_not_reported_as_verified
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:26:35 [info     ] cloud_upload_ok                provider=mega remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+______________ test_corrupted_readback_is_not_reported_as_success ______________
+tests/unit/storage/test_unified_cloud_honesty.py:84: in test_corrupted_readback_is_not_reported_as_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:26:35 [info     ] cloud_upload_ok                provider=mega remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+___________ test_bound_legacy_record_must_not_fallback_after_restart ___________
+tests/unit/storage/test_unified_cloud_honesty.py:101: in test_bound_legacy_record_must_not_fallback_after_restart
+    assert result["success"] is False
+E   assert True is False
+________________ test_unbound_probe_does_not_claim_verification ________________
+tests/unit/storage/test_unified_cloud_honesty.py:113: in test_unbound_probe_does_not_claim_verification
+    assert result.get("verified") is False
+E   AssertionError: assert None is False
+E    +  where None = <built-in method get of dict object at 0x7f41d5ce0380>('verified')
+E    +    where <built-in method get of dict object at 0x7f41d5ce0380> = {'success': True, 'provider': 'mega', 'error': None}.get
+___________ test_failed_download_cannot_replace_existing_destination ___________
+tests/unit/storage/test_unified_cloud_honesty.py:129: in test_failed_download_cannot_replace_existing_destination
+    assert target.read_bytes() == b"existing"
+E   AssertionError: assert b'partial' == b'existing'
+E     
+E     At index 0 diff: b'p' != b'e'
+E     Use -v to get more diff
+________________ test_verified_upload_reports_digest_and_state _________________
+tests/unit/storage/test_unified_cloud_honesty.py:139: in test_verified_upload_reports_digest_and_state
+    assert result.get("verified") is True
+E   AssertionError: assert None is True
+E    +  where None = <built-in method get of dict object at 0x7f41d5ce0540>('verified')
+E    +    where <built-in method get of dict object at 0x7f41d5ce0540> = {'success': True, 'provider': 'mega', 'remote_key': 'artifact', 'remote_key_sha256': 'c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c', ...}.get
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:26:35 [info     ] cloud_upload_ok                provider=mega remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_internxt_acceptance_is_not_durable_success
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_unreadable_first_provider_is_not_reported_as_verified
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_corrupted_readback_is_not_reported_as_success
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_bound_legacy_record_must_not_fallback_after_restart
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_unbound_probe_does_not_claim_verification
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_failed_download_cannot_replace_existing_destination
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_verified_upload_reports_digest_and_state
+7 failed in 0.45s
