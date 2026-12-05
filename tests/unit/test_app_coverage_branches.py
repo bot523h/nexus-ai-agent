@@ -121,17 +121,24 @@ def test_telegram_webhook_returns_400_for_an_unparsable_update(
         update_queue: Any = None
 
     client.app.state.webhook_application = _App()
-
-    # update_id is present (so parse_update does not short-circuit to None),
-    # but the payload is malformed for PTB's Update.de_json.
-    payload = {"update_id": 1, "message": "not-a-message-object"}
-    response = client.post(
-        "/webhook/telegram",
-        json=payload,
-        headers={"X-Telegram-Bot-Api-Secret-Token": "shared-secret"},
-    )
-    assert response.status_code == 400
-    assert response.json()["error"] == "unparsable update"
+    try:
+        # update_id is present (so parse_update does not short-circuit to None),
+        # but the payload is malformed for PTB's Update.de_json.
+        payload = {"update_id": 1, "message": "not-a-message-object"}
+        response = client.post(
+            "/webhook/telegram",
+            json=payload,
+            headers={"X-Telegram-Bot-Api-Secret-Token": "shared-secret"},
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "unparsable update"
+    finally:
+        # /readyz reads app.state.webhook_application before runtime_application;
+        # a leaked webhook_application with no bot_data would force startup_ok
+        # False in every later readyz test (order-dependent failure). Remove the
+        # state we set so this test cannot leak into the rest of the suite.
+        for key in ("webhook_application", "webhook_secret"):
+            client.app.state._state.pop(key, None)
 
 
 # --------------------------------------------------------------------------- #

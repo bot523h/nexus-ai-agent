@@ -3349,6 +3349,38 @@ re-reported against the guard they actually target (the AST leak guard) after th
   the D9 item cannot be resolved to a concrete code object and is recorded as PARTIAL rather than
   claimed resolved.
 
+- **r26 (2026-12-05, v3.13.0 remediation round — ADDENDUM-7 STEP 7 correction, owner-directed):**
+  **CORRECTION of the prior "all gates green, PR mergeable" report.** The earlier ADDENDUM-7 report
+  (head `74c0833c`) declared every gate green and PR #386 mergeable. That claim was written from
+  **local chunked pytest runs under a hand-pinned venv (`opentelemetry<1.46`), not from a real CI
+  check**, and is recorded here as **incorrect**. The actual GitHub state, read from the GitHub API
+  for head `74c0833c790eda263616524a97e4e46094ed4b58`, is `mergeable_state = "blocked"`: the required
+  `test (pytest -m "not slow")` job and all three `python-parity` legs (3.10/3.11/3.12) fail with the
+  **same 9 test ids**. Those 9 were previously mis-classified as "ORDER-class, green in isolation" and
+  dismissed; in real CI (full `pytest`, no chunking) they fail, so the ORDER reason differs from the
+  local hand-pinned environment and the failures are **real for the merge gate**. Root cause (r27):
+  `tests/unit/test_app_coverage_branches.py::test_telegram_webhook_returns_400_for_an_unparsable_update`
+  set `app.state.webhook_application` with no cleanup; `/readyz` reads `webhook_application` before
+  `runtime_application`, so the leaked app (no `bot_data`) forced `startup_ok=False` in every later
+  readyz/backend-policy/security-hardening test. Fixed by cleaning up the leaked state keys. This entry
+  records the correction before the fix is pushed and CI-verified.
+
+- **r27 (2026-12-05, v3.13.0 remediation round — ADDENDUM-7 STEP 7 fix, owner-directed):** root cause
+  of the 9 failing tests is a **test-isolation state leak**, NOT a readyz code defect and NOT a
+  python-version environment difference. `test_telegram_webhook_returns_400_for_an_unparsable_update`
+  set `app.state.webhook_application` (an `_App` with `bot=None`, `update_queue=None`, no `bot_data`)
+  and `app.state.webhook_secret` with no cleanup. `/readyz` (`src/nexus_ai_agent/api/app.py`) reads
+  `application = getattr(app.state, "webhook_application", None) or getattr(app.state,
+  "runtime_application", None)` — `webhook_application` is read FIRST — so the leaked app yields
+  `startup_state=None` → `startup_ok=False`, producing `NOT_READY` (instead of `DATABASE_UNAVAILABLE`)
+  and 503 (instead of 200) in the 7 readyz/backend-policy tests, and corrupts the webhook auth path
+  in `test_webhook_rejects_wrong_or_missing_secret` (403 instead of 503). **Fix:** wrap the test body in
+  `try/finally` and pop `webhook_application`/`webhook_secret` from `app.state._state` afterwards, so
+  the test cannot leak into later tests. **Reproduced** with the exact CI command plus the leaking file
+  first: 9 failed/50 passed before the fix, 59 passed after. **The readyz production code is correct**
+  and was not changed; **no assertion was weakened.** This mirrors the autouse cleanup fixture already
+  present in `tests/unit/test_webhook_mode.py`.
+
 - **r25 (2026-12-04, v3.13.0 remediation round — ADDENDUM-7 STEP 1, owner-directed):** PR #385
   (`arena/master-v3-13-l4-remediation-closure`, head `cd4e8eb10b7efc017a2cd3705cc7316132792656`,
   5 commits, 6 files) was **merged into `origin/main`** by `bot523h` at
