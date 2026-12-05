@@ -173,6 +173,35 @@ def test_bad_fraction_is_422(client: TestClient, media: Path) -> None:
     assert response.status_code == 422
 
 
+def test_the_three_forbidden_errors_map_to_403_and_to_a_fixed_code() -> None:
+    """The status/code table itself, not only the paths that reach it.
+
+    ``ActorRoleMismatchError`` can no longer be raised over HTTP (ID-1 removed
+    the asserted role), so the 403 it maps to would otherwise be unobservable —
+    and a mutant that turns it into a 401 would survive.  The table is asserted
+    where it lives.
+    """
+    from nexus_ai_agent.api.studio_real_media_slice_api import _http_exception
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorNotAuthorizedError,
+        ActorRoleMismatchError,
+        ProjectNotAllowedError,
+    )
+
+    forbidden = {
+        _http_exception(ActorRoleMismatchError("claimed role disagrees")): "ACTOR_ROLE_MISMATCH",
+        _http_exception(
+            ProjectNotAllowedError("project proj-z is not allowed")
+        ): "PROJECT_NOT_ALLOWED",
+        _http_exception(ActorNotAuthorizedError("unknown actor: ghost")): "ACTOR_NOT_AUTHORIZED",
+    }
+    for raised, code in forbidden.items():
+        assert raised.status_code == 403, (code, raised.status_code)
+        assert raised.detail["code"] == code, raised.detail
+        assert "ghost" not in str(raised.detail)
+        assert "proj-z" not in str(raised.detail)
+
+
 def test_operations_endpoint_lists_the_catalogue(client: TestClient) -> None:
     response = client.get(f"{BASE}/operations", headers=AUTH)
     assert response.status_code == 200
