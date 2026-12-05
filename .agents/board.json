@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-11-27T11:51:02Z",
+  "updated_at": "2026-12-05T07:09:48Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1471,6 +1471,46 @@
     }
   ],
   "claims": [
+    {
+      "task": "task-nagar-app-first-owner-20261205",
+      "title": "NAGAR app-first capability audit and storage honesty",
+      "zone": "pr-backlog-studio",
+      "priority": "P0",
+      "status": "active",
+      "scope": "Owner-delegated, bounded storage read-back honesty, app-first evidence and optional Studio UI message; no edits to paths owned by PR #386 or #387.",
+      "acceptance_criteria": [
+        "Reproduce storage acknowledgement without recoverability, then add fail-closed, digest-verified read-back with regression tests.",
+        "Record browser and media evidence honestly; preserve production status NOT READY and do not change operation truth.",
+        "Run focused tests, line and branch coverage and mutation campaign; report blocked work and exact SHAs."
+      ],
+      "evidence_required": [
+        "Before/after regression commands and observed outputs.",
+        "Multi-source ownership referee before each push.",
+        "Targeted coverage, mutation outcomes, lint, type and truth gate results."
+      ],
+      "exclusive_paths": [
+        ".agents/board.json",
+        "src/nexus_ai_agent/storage/unified_cloud.py",
+        "tests/unit/test_unified_cloud.py",
+        "tests/unit/storage/test_unified_cloud_",
+        "scripts/run_unified_cloud_honesty_mutations.py",
+        "docs/audits/NAGAR_APP_FIRST_ARCHITECTURE_AUDIT_2026-12-05.fa.md",
+        "docs/audits/NAGAR_APP_CAPABILITY_TRUTH_MATRIX_2026-12-05.json",
+        "docs/audits/nagar_app_first_2026-12-05/",
+        "src/nexus_ai_agent/web/studio_surface/studio.js",
+        "tests/unit/test_studio_app_first_error_messages.py",
+        "docs/README.md"
+      ],
+      "prerequisites": [],
+      "agent_branch": "arena/94b89642-nexus-ai-agent",
+      "claimed_at": "2026-12-05T07:09:48Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "base_sha": "3c7c85474a76cd31adf1dd371da4ca05feb7465f",
+      "note_fa": "واگذاری مستقیم مالک (Majid) در پرامپت مأموریت NAGAR App-First، ۲۰۲۶-۱۲-۰۵",
+      "note": ""
+    },
     {
       "task": "task-131",
       "title": "Architecture & documentation suite + board rewrite",
