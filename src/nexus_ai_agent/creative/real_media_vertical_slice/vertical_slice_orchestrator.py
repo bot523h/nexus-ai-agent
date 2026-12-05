@@ -19,15 +19,19 @@ a slow render never blocks another project's claim.
 The signing key is durable, not per-process: an orchestrator restarted on the
 same database must verify every passport the previous process sealed.
 
-**Actor authority.** The ``media_slice_actors`` row is the single authority for
-the actor role.  The request body's ``actor_role`` and the optional
-``X-Studio-Caller-Role`` header are *claims* only: both are compared with the
-durable role inside the same ``BEGIN IMMEDIATE`` that guards the claim, and a
-disagreement is an :class:`ActorRoleMismatchError` (HTTP 403).  The role written
-into the passport and into a revision decision always comes from the row.  The
-``actor_id`` itself is still asserted by the caller; it is authenticated only by
-the shared dashboard credential (``identity_assurance`` =
-``SHARED_CREDENTIAL_ASSERTED_ACTOR``).
+**Actor authority.** Two authorities, neither of them the request body.
+
+*Who* is acting comes from the verified principal: the HTTP router calls
+:func:`nexus_ai_agent.api.studio_workbench_api.resolve_caller_identity`, which
+binds the request to the deployment's server-side actor id.  No body field and
+no header can name an actor.
+*Which role* comes from the durable ``media_slice_actors`` row, re-read inside
+the same ``BEGIN IMMEDIATE`` that guards the claim and again inside the seal
+transaction (Invariant 17).  An inactive or missing row is refused
+(:class:`ActorNotAuthorizedError`, HTTP 403); a row whose role disagrees with a
+role an in-process caller asserted is an :class:`ActorRoleMismatchError`
+(HTTP 403).  The role written into the passport and into a revision decision
+always comes from the row.
 """
 
 from __future__ import annotations
@@ -146,20 +150,26 @@ class SliceRevisionDecisionError(MediaSliceError):
 class SliceActor:
     """The authenticated Law R31 actor bound to an operation.
 
-    ``role`` is the role the caller *claims* and ``caller_header_role`` is the
-    optional ``X-Studio-Caller-Role`` value; both are consistency claims only.
-    The durable ``media_slice_actors`` row decides the effective role.
+    ``actor_id`` is *not* chosen by the HTTP caller: the router derives it from
+    the verified principal (:func:`nexus_ai_agent.api.studio_workbench_api.resolve_caller_identity`)
+    and never from the request body or a header.  The effective role is always
+    the durable ``media_slice_actors`` row.
+
+    ``role`` exists only for in-process callers (benchmarks, tests, the Studio
+    workbench) that already know the role they expect.  When it is ``None`` the
+    durable row alone decides; when it is set it must agree with the row or the
+    operation is refused with :class:`ActorRoleMismatchError`.  There is no
+    header field at all: ``X-Studio-Caller-Role`` is ignored on this surface.
     """
 
     actor_id: str
-    role: str
+    role: str | None = None
     status: str = "ACTIVE"
-    caller_header_role: str | None = None
 
     def __post_init__(self) -> None:
         if not self.actor_id:
             raise SliceRequestValidationError("actor_id must be non-empty")
-        if self.role not in ALLOWED_ROLES:
+        if self.role is not None and self.role not in ALLOWED_ROLES:
             raise ActorNotAuthorizedError(f"role {self.role!r} is not permitted")
 
 
@@ -654,8 +664,9 @@ class RealMediaVerticalSliceOrchestrator:
     def _require_actor(self, connection: sqlite3.Connection, actor: SliceActor) -> str:
         """Law R31: the durable row is the authority; return its role.
 
-        The claimed ``role`` and the optional caller-role header must both agree
-        with the row; any disagreement is an :class:`ActorRoleMismatchError`.
+        A role an in-process caller asserted must agree with the row; a
+        disagreement is an :class:`ActorRoleMismatchError`.  The HTTP surface
+        asserts no role at all, so there the row alone decides.
         """
         row = connection.execute(
             "SELECT role, status FROM media_slice_actors WHERE actor_id = ?",
@@ -668,10 +679,8 @@ class RealMediaVerticalSliceOrchestrator:
         db_role = str(row["role"])
         if db_role not in ALLOWED_ROLES:
             raise ActorNotAuthorizedError(f"actor {actor.actor_id} has no render role")
-        if actor.role != db_role:
+        if actor.role is not None and actor.role != db_role:
             raise ActorRoleMismatchError("claimed actor role does not match the durable actor role")
-        if actor.caller_header_role is not None and actor.caller_header_role != db_role:
-            raise ActorRoleMismatchError("caller-role header does not match the durable actor role")
         return db_role
 
     def _transaction(self) -> _ImmediateTransaction:

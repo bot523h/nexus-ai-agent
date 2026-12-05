@@ -46,6 +46,9 @@ def synthetic_audio() -> np.ndarray:
 
 BASE = "/api/v1/studio/real-media-slice"
 TOKEN = "wave9-test-token"
+#: The deployment binds its shared credential to one server-side actor id; the
+#: actor is never named by the request (see the actor-authority test module).
+#: An X-Studio-Caller-Role header is present on purpose: this router ignores it.
 AUTH = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": "studio_admin"}
 
 
@@ -53,6 +56,7 @@ AUTH = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": "studio_admi
 def _api_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", TOKEN)
     monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a")
+    monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
     monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
     monkeypatch.delenv("NEXUS_ENV", raising=False)
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_DB_PATH", str(tmp_path / "api.db"))
@@ -99,8 +103,6 @@ def _body(media: Path, **overrides: object) -> dict[str, object]:
         "source_out": "6/24",
         "frame_rate": "24/1",
         "operations": ["portrait.retouch_skin", COLOR_OPERATIONS[1]],
-        "actor_id": "renderer-1",
-        "actor_role": "studio_admin",
     }
     payload.update(overrides)
     return payload
@@ -136,24 +138,32 @@ def test_project_allowlist_is_403(client: TestClient, media: Path) -> None:
     assert response.status_code == 403
 
 
-def test_role_escalation_is_403(client: TestClient, media: Path) -> None:
-    # A header that disagrees with the durable role is refused.
-    viewer = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": "viewer"}
-    response = client.post(f"{BASE}/execute", json=_body(media), headers=viewer)
-    assert response.status_code == 403
-    # The header is optional: a correct body with no header is still accepted.
-    unbound = {"Authorization": f"Bearer {TOKEN}"}
-    assert client.post(f"{BASE}/execute", json=_body(media), headers=unbound).status_code == 200
-    mismatch = {
-        "Authorization": f"Bearer {TOKEN}",
-        "X-Studio-Caller-Role": "renderer",
-    }
-    assert client.post(f"{BASE}/execute", json=_body(media), headers=mismatch).status_code == 403
+def test_caller_role_header_is_ignored(client: TestClient, media: Path) -> None:
+    """``X-Studio-Caller-Role`` is inert here: it can neither select nor elevate.
+
+    The role is the durable ``media_slice_actors`` row, so a header that claims
+    something else changes nothing — in either direction.
+    """
+    for claimed in ("viewer", "renderer", "studio_admin", "  "):
+        headers = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": claimed}
+        response = client.post(f"{BASE}/execute", json=_body(media), headers=headers)
+        assert response.status_code == 200, (claimed, response.text)
+        assert response.json()["passport"]["actor_role"] == "studio_admin"
+    assert (
+        client.post(
+            f"{BASE}/execute", json=_body(media), headers={"Authorization": f"Bearer {TOKEN}"}
+        ).status_code
+        == 200
+    )
 
 
-def test_unknown_actor_is_403(client: TestClient, media: Path) -> None:
-    response = client.post(f"{BASE}/execute", json=_body(media, actor_id="ghost"), headers=AUTH)
-    assert response.status_code == 403
+def test_body_actor_fields_are_rejected(client: TestClient, media: Path) -> None:
+    """A stale client that still names an actor gets 422, not an impersonation."""
+    for field in ("actor_id", "actor_role", "principal_id"):
+        response = client.post(
+            f"{BASE}/execute", json=_body(media, **{field: "ghost"}), headers=AUTH
+        )
+        assert response.status_code == 422, (field, response.text)
 
 
 def test_bad_fraction_is_422(client: TestClient, media: Path) -> None:
@@ -227,8 +237,6 @@ def test_decision_endpoint_accepts_and_rejects(client: TestClient, media: Path) 
             "project_id": "proj-a",
             "idempotency_key": "api-k1",
             "decision": "ACCEPT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
             "note": "ok",
         },
         headers=AUTH,
@@ -241,8 +249,6 @@ def test_decision_endpoint_accepts_and_rejects(client: TestClient, media: Path) 
             "project_id": "proj-a",
             "idempotency_key": "api-k1",
             "decision": "MAYBE",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )
@@ -253,8 +259,6 @@ def test_decision_endpoint_accepts_and_rejects(client: TestClient, media: Path) 
             "project_id": "proj-a",
             "idempotency_key": "nope",
             "decision": "REJECT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )
@@ -315,8 +319,6 @@ def test_decision_internal_failure_is_500(
             "project_id": "proj-a",
             "idempotency_key": "missing",
             "decision": "ACCEPT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )
@@ -342,8 +344,6 @@ def test_decision_reraises_http_exceptions_untouched(
             "project_id": "proj-a",
             "idempotency_key": "missing",
             "decision": "ACCEPT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )

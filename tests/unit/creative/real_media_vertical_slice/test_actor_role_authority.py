@@ -5,7 +5,11 @@ authorization, the role written into the passport and the role written into a
 revision decision must come from ``media_slice_actors``, never from the request
 body and never from the ``X-Studio-Caller-Role`` header.  A caller that holds
 only the shared dashboard credential must not be able to *claim* a role the
-database does not grant it.
+database does not grant it.  The header is gone from the engine's actor model
+entirely (defect ID-1): the HTTP router derives the actor from the verified
+principal and passes no role at all, so ``role=None`` — "the durable row
+decides" — is the production path and a concrete ``role`` only models an
+in-process caller that already knows what it expects.
 
 Every test uses the real SQLite store and a real on-disk media file; there are
 no mocks.  The two fault-injection seams (``before_seal`` and a monkeypatched
@@ -77,11 +81,15 @@ def _request(source: Path, *, key: str = "k1") -> VerticalSliceRequest:
 
 def _actor(
     actor_id: str = "renderer-1",
-    role: str = "studio_admin",
-    *,
-    header: str | None = None,
+    role: str | None = "studio_admin",
 ) -> SliceActor:
-    return SliceActor(actor_id=actor_id, role=role, caller_header_role=header)
+    """An in-process actor.
+
+    ``role=None`` means "the durable row decides", which is what the HTTP surface
+    now always uses (the body carries no role).  A concrete ``role`` models an
+    in-process caller that already knows the role it expects.
+    """
+    return SliceActor(actor_id=actor_id, role=role)
 
 
 def _count(db_path: Path, table: str) -> int:
@@ -147,20 +155,25 @@ def test_body_role_escalation_is_actor_role_mismatch(
     assert _count(db_path, "media_slice_passports") == 0
 
 
-def test_header_mismatch_is_refused_but_absent_header_is_accepted(
+def test_no_asserted_role_takes_the_durable_role_and_is_accepted(
     engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path], input_media: Path
 ) -> None:
-    """Guards the forged caller-role header while keeping it optional, never authoritative."""
+    """``role=None`` (what the HTTP surface always passes) trusts the row alone."""
+    orchestrator, db_path, _ = engine
+    result = orchestrator.execute_vertical_slice(_request(input_media), _actor(role=None))
+    assert result.replayed is False
+    assert result.passport.actor_role == "studio_admin"
+    assert _count(db_path, "media_slice_passports") == 1
+
+
+def test_a_disagreeing_asserted_role_is_refused_and_writes_no_passport(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path], input_media: Path
+) -> None:
+    """An in-process caller that asserts a role the row does not grant is refused."""
     orchestrator, db_path, _ = engine
     with pytest.raises(_mismatch_error()):
-        orchestrator.execute_vertical_slice(
-            _request(input_media), _actor(header="renderer"), before_seal=None
-        )
+        orchestrator.execute_vertical_slice(_request(input_media), _actor(role="renderer"))
     assert _count(db_path, "media_slice_passports") == 0
-    # A correct body with no header at all must still be accepted.
-    result = orchestrator.execute_vertical_slice(_request(input_media), _actor(header=None))
-    assert result.replayed is False
-    assert _count(db_path, "media_slice_passports") == 1
 
 
 # --------------------------------------------------------------------------- #

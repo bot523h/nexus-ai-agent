@@ -1,24 +1,36 @@
 """HTTP surface for the real-media vertical slice.
 
-Security order is explicit and tested: **401** (authenticate) → **422** (parse and
-validate the body) → **403** (project allowlist, then server-bound caller role).
-The body is parsed by hand rather than by a FastAPI parameter so that ordering
-cannot drift with framework internals.
+Security order is explicit and tested: **401** (authenticate) → **503**
+(misconfiguration) → **422** (parse and validate the body) → **403** (project
+allowlist, then the durable actor row).  The body is parsed by hand rather than
+by a FastAPI parameter so that ordering cannot drift with framework internals.
 
 The durable engine is imported lazily inside the handlers: a minimal CI job that
 only collects the app must not need PyAV, NumPy or SQLite at import time.  Every
 blocking engine call runs through :func:`asyncio.to_thread`, so a multi-second
 render never stalls the event loop.
 
-**Identity assurance.** These routes authenticate the caller with the shared
-dashboard credential only, so the ``actor_id`` is a client *claim* asserted by
-that credential.  The role is not a claim the caller can choose: the
-``media_slice_actors`` row is the single authority, and a body/header role that
-disagrees with it is refused with ``403`` and the fixed code
-``ACTOR_ROLE_MISMATCH``.  Every response therefore states
-``identity_assurance = SHARED_CREDENTIAL_ASSERTED_ACTOR`` (in the response body
-only, never inside the signed passport).  The ``X-Studio-Caller-Role`` header is
-accepted as a consistency check only; it never selects a role and is optional.
+**Identity: one binding mechanism.** The actor is *derived*, never claimed.  Each
+handler calls
+:func:`nexus_ai_agent.api.studio_workbench_api.resolve_caller_identity` — the
+single caller-binding mechanism of the Studio surface — and takes ``actor_id``
+from the :class:`~nexus_ai_agent.api.studio_workbench_api.CallerIdentity` it
+returns.  Consequences, all tested:
+
+* no request body of this router carries ``actor_id``, ``actor_role`` or
+  ``principal_id``; the models forbid extra fields, so a stale client that still
+  sends one gets ``422`` and no claim, passport or decision is written;
+* ``X-Studio-Caller-Role`` (and every other caller-role header) is **ignored**
+  here: it is never read, so it can neither select nor elevate a role;
+* the effective role is the durable ``media_slice_actors`` row, re-verified
+  inside the claim's ``BEGIN IMMEDIATE`` and again inside the seal transaction.
+  A row that is missing, not ``ACTIVE`` or role-changed is refused with ``403``.
+
+``identity_assurance`` states where the actor came from: ``SHARED_CREDENTIAL_
+ASSERTED_ACTOR`` when the request was authenticated by the deployment's shared
+bearer/session credential, and ``GATEWAY_ASSERTED_ACTOR`` when a single-use
+gateway assertion supplied a per-actor identity.  It appears in the response body
+only, never inside the signed passport.
 """
 
 from __future__ import annotations
@@ -37,7 +49,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
 __all__ = [
-    "CALLER_ROLE_HEADER",
+    "GATEWAY_ASSURED_ACTOR",
     "IDENTITY_ASSURANCE",
     "reset_cached_orchestrators",
     "router",
@@ -45,9 +57,10 @@ __all__ = [
 
 router = APIRouter(prefix="/api/v1/studio/real-media-slice", tags=["studio-real-media-slice"])
 
-CALLER_ROLE_HEADER: Final[str] = "X-Studio-Caller-Role"
-#: The actor_id is asserted by the shared dashboard credential, not proven per user.
+#: The default assurance: one deployment-wide credential stands behind the actor.
 IDENTITY_ASSURANCE: Final[str] = "SHARED_CREDENTIAL_ASSERTED_ACTOR"
+#: The assurance when a single-use, actor-bound gateway assertion supplied it.
+GATEWAY_ASSURED_ACTOR: Final[str] = "GATEWAY_ASSERTED_ACTOR"
 _FRACTION_TEXT = re.compile(r"^-?\d+(/\d+)?$")
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
@@ -56,7 +69,7 @@ _ModelT = TypeVar("_ModelT", bound=BaseModel)
 class ExecuteBody(BaseModel):
     """A vertical-slice execution request."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     project_id: str
     idempotency_key: str
@@ -65,27 +78,23 @@ class ExecuteBody(BaseModel):
     source_out: str
     frame_rate: str
     operations: list[str]
-    actor_id: str
-    actor_role: str
     crossfade_law: str = "cut"
     export_profile: str = "lossless_avi"
 
 
 class VerifyBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     project_id: str
     idempotency_key: str
 
 
 class DecisionBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     project_id: str
     idempotency_key: str
     decision: str
-    actor_id: str
-    actor_role: str
     note: str = ""
 
 
@@ -111,11 +120,26 @@ def reset_cached_orchestrators() -> None:
     _orchestrator_cached.cache_clear()
 
 
-def _orchestrator() -> Any:
+def _require_configured() -> None:
+    """Fail closed with a fixed code when this surface is not configured.
+
+    Runs *after* the 401 check and *before* the body is read, so a misconfigured
+    deployment answers ``503`` rather than a ``422`` that would suggest the
+    request itself was at fault (Invariant 17: 401 -> 503 -> 400/422 -> 403).
+    """
     db_path = os.getenv("NEXUS_MEDIA_SLICE_DB_PATH", "").strip()
     cas_dir = os.getenv("NEXUS_MEDIA_SLICE_CAS_DIR", "").strip()
     if not db_path or not cas_dir:
-        raise HTTPException(status_code=503, detail="real-media slice storage is not configured")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "MEDIA_SLICE_STORAGE_NOT_CONFIGURED"},
+        )
+
+
+def _orchestrator() -> Any:
+    db_path = os.getenv("NEXUS_MEDIA_SLICE_DB_PATH", "").strip()
+    cas_dir = os.getenv("NEXUS_MEDIA_SLICE_CAS_DIR", "").strip()
+    _require_configured()
     return _orchestrator_cached(db_path, cas_dir)
 
 
@@ -149,10 +173,26 @@ def _require_project(project_id: str) -> None:
         raise HTTPException(status_code=403, detail="project is not allowlisted")
 
 
-def _caller_header_role(request: Request) -> str | None:
-    """The optional ``X-Studio-Caller-Role`` claim; it never selects a role."""
-    value = request.headers.get(CALLER_ROLE_HEADER, "").strip()
-    return value or None
+def _caller_identity() -> Any:
+    """Resolve the caller through the one Studio caller-binding mechanism.
+
+    ``X-Studio-Caller-Role`` is deliberately **not** passed: on this surface the
+    header is ignored, so it can neither select nor elevate a role.  The
+    returned identity names the server-bound actor; the durable
+    ``media_slice_actors`` row still decides the role.
+
+    Raises ``HTTPException`` 503 (gateway misconfigured) or 403 (a header that
+    claims a role this principal was not granted) from the reference resolver —
+    both after the 401 check that :func:`require_studio_caller` already made.
+    """
+    from nexus_ai_agent.api.studio_workbench_api import resolve_caller_identity
+
+    return resolve_caller_identity()
+
+
+def _assurance(identity: Any) -> str:
+    """State where ``identity.actor_id`` came from, never more."""
+    return GATEWAY_ASSURED_ACTOR if getattr(identity, "elevated", False) else IDENTITY_ASSURANCE
 
 
 def _http_exception(exc: Exception) -> HTTPException:
@@ -223,6 +263,8 @@ async def operations(request: Request) -> dict[str, object]:
 async def execute(request: Request) -> dict[str, object]:
     """Render a slice, seal its passport and report real measured quality."""
     require_studio_caller(request, request.headers.get("authorization"))
+    identity = _caller_identity()
+    _require_configured()
     body = await _body(request, ExecuteBody)
     _require_project(body.project_id)
     from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
@@ -242,11 +284,7 @@ async def execute(request: Request) -> dict[str, object]:
             crossfade_law=body.crossfade_law,
             export_profile=body.export_profile,
         )
-        actor = SliceActor(
-            actor_id=body.actor_id,
-            role=body.actor_role,
-            caller_header_role=_caller_header_role(request),
-        )
+        actor = SliceActor(actor_id=identity.actor_id)
         orchestrator = _orchestrator()
         result = await asyncio.to_thread(orchestrator.execute_vertical_slice, slice_request, actor)
     except HTTPException:
@@ -254,7 +292,7 @@ async def execute(request: Request) -> dict[str, object]:
     except Exception as exc:  # noqa: BLE001 - mapped deliberately
         raise _http_exception(exc) from exc
     return {
-        "identity_assurance": IDENTITY_ASSURANCE,
+        "identity_assurance": _assurance(identity),
         "passport": result.passport.as_dict(),
         "quality": {
             "psnr_db": result.passport.psnr_db,
@@ -274,6 +312,8 @@ async def execute(request: Request) -> dict[str, object]:
 async def verify_passport(request: Request) -> dict[str, object]:
     """Verify schema, HMAC, Merkle root, chain link and the on-disk CAS bytes."""
     require_studio_caller(request, request.headers.get("authorization"))
+    _caller_identity()
+    _require_configured()
     body = await _body(request, VerifyBody)
     _require_project(body.project_id)
     orchestrator = _orchestrator()
@@ -293,6 +333,8 @@ async def verify_passport(request: Request) -> dict[str, object]:
 async def decision(request: Request) -> dict[str, object]:
     """Record an atomic ACCEPT/REJECT revision decision under Law R31."""
     require_studio_caller(request, request.headers.get("authorization"))
+    identity = _caller_identity()
+    _require_configured()
     body = await _body(request, DecisionBody)
     _require_project(body.project_id)
     from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
@@ -300,11 +342,7 @@ async def decision(request: Request) -> dict[str, object]:
     )
 
     orchestrator = _orchestrator()
-    actor = SliceActor(
-        actor_id=body.actor_id,
-        role=body.actor_role,
-        caller_header_role=_caller_header_role(request),
-    )
+    actor = SliceActor(actor_id=identity.actor_id)
     try:
         result = await asyncio.to_thread(
             orchestrator.accept_or_reject_revision,
@@ -319,7 +357,7 @@ async def decision(request: Request) -> dict[str, object]:
     except Exception as exc:  # noqa: BLE001 - mapped deliberately
         raise _http_exception(exc) from exc
     return {
-        "identity_assurance": IDENTITY_ASSURANCE,
+        "identity_assurance": _assurance(identity),
         "project_id": result.project_id,
         "idempotency_key": result.idempotency_key,
         "decision": result.decision,
