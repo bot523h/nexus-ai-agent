@@ -99,3 +99,7 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ### A5 نتایج روی SHA ثابت `5cb135699f81cc2d5463a16c36ae5fe8865072d1`
 
 `make lint`, `make types`, `mypy --strict` هشت فایل Python تغییرکرده: PASS؛ تست‌های هدفمند و board `191 passed, 1 warning`؛ `nagar --check`, `--federation` و version lockstep: PASS. مجموعهٔ coverage: `34 passed`؛ خطوط افزودهٔ storage `67/67` و branch مبدأ تغییرکرده `20/20`؛ کل ماژول `217/371` و `47/106`. handler `13/13` و `8/8` بر همان روش محدود. mutation `18/18 killed`، SHA قبل و بعد `5103c1f7307f848802c039267a63327eac2a2f6ea6600db536d459d9b74465ff`، `git diff --exit-code` منبع exit 0. `evidence/A5-mutations.txt` و `A5-coverage.txt` را ببینید؛ پس از commit گزارش، گیت SHA جدید دوباره لازم است.
+
+### محدودیت مدل وضعیت
+
+`WRITTEN_UNVERIFIED` در نتیجه/log و `VERIFIED` هنگام موفقیت وجود دارد، اما `WRITTEN` میانی به‌صورت رکورد یا حالت مستقل عملیاتی ثبت نمی‌شود؛ بنابراین P3 در این جزء کامل نیست. شمارهٔ خطوط جدول providerها پس از ویرایش Dropbox به SHA جدید تطبیق داده شد. هیچ migration یا journal جدید اضافه نشده است.

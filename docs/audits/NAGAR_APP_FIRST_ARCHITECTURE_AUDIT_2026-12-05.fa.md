@@ -20,9 +20,9 @@
 
 | Provider | upload | download | list_files | get_usage | محدودیت |
 |---|---|---|---|---|---|
-| Dropbox | REAL `storage/unified_cloud.py:167` | REAL `:188` | REAL `:203` | REAL `:225` | HTTP mock آزموده شد، سرویس زنده نه؛ upload از `read_bytes` استفاده می‌کند. |
-| pCloud | REAL `:262` | REAL `:277` | REAL `:295` | STUB `:311` | پاسخ‌های API و ساختار لینک به‌طور زنده تأیید نشده‌اند؛ `read_bytes`. |
-| Internxt | STUB `:333` | UNSUPPORTED `:347` | UNSUPPORTED `:350` | STUB `:356` | مسیر durable اکنون قبل از نوشتن fail-closed است؛ adapter خام به‌تنهایی اثبات دوام نیست. |
+| Dropbox | REAL `storage/unified_cloud.py:167` | REAL `:199` | REAL `:214` | REAL `:236` | HTTP mock آزموده شد، سرویس زنده نه؛ upload از `read_bytes` استفاده می‌کند. |
+| pCloud | REAL `:273` | REAL `:288` | REAL `:306` | STUB `:322` | پاسخ‌های API و ساختار لینک به‌طور زنده تأیید نشده‌اند؛ `read_bytes`. |
+| Internxt | STUB `:344` | UNSUPPORTED `:358` | UNSUPPORTED `:361` | STUB `:367` | مسیر durable اکنون قبل از نوشتن fail-closed است؛ adapter خام به‌تنهایی اثبات دوام نیست. |
 | MEGA | REAL `storage/providers/mega.py:31` | REAL `:42` | REAL `:62` | UNSUPPORTED | وابسته به کلاینت خارجی و credential؛ هیچ تست سرویس زنده. |
 | Google Drive / rclone | REAL `storage/providers/rclone.py:45` | REAL `:67` | REAL `:90` | UNSUPPORTED | نیاز به binary و remote تنظیم‌شده؛ backend مشخص‌شده با rclone می‌تواند متفاوت باشد. |
 | GitHub Releases | REAL `storage/providers/github_releases.py:69` | REAL `:92` | REAL `:113` | UNSUPPORTED | upload کل فایل را در حافظه می‌خواند؛ رفتار release زنده آزموده نشده است. |
@@ -31,8 +31,8 @@
 ## ۴. نتایج و سطح حقیقت
 
 - **P2 [MOCK]:** ۲۳ آزمون storage با fail رفتاری روی `origin/main@3c7c8547…` ثبت شدند (شواهد `P2-main-red*.txt` و `P2-same-size-red.txt`)، از جمله HTTP 201، readback خراب، خطای timeout، هم‌کلیدی و fallback به provider اشتباه. برخی edgeها و آزمایش سرویس واقعی همچنان بازند.
-- **P3 [UNIT-ONLY/MOCK]:** قابلیت readback صریح، SHA در readback آپلود، وضعیت `WRITTEN_UNVERIFIED`، مسیر موقت و rename، و binding اختیاری provider/size پیاده شده‌اند. شکست پس از اقدام به نوشتن به caller و log اطلاع داده می‌شود؛ journal پایدار مجزا اثبات نشده است. `CloudFile` فاقد SHA است؛ بازخوانی با اندازه و provider به‌تنهایی صحت محتوای هم‌اندازه را تضمین نمی‌کند.
-- **P4 [UNIT-ONLY]:** کمپین `UC01..UC18` در پوشهٔ موقت ۱۸/۱۸ mutant را کشت؛ UC11 ابتدا زنده بود و با دادهٔ متفاوتِ هم‌اندازه آزمون تقویت شد. SHA-256 منبع قبل و بعد `5103c1f7307f848802c039267a63327eac2a2f6ea6600db536d459d9b74465ff` بود. در tree آزمون، storage روی خطوط اجرایی افزوده ۶۷/۶۷ و branchهای مبدأ تغییرکرده ۲۰/۲۰؛ handler به‌ترتیب ۱۳/۱۳ و ۸/۸ بود. این روش همهٔ مسیرهای توابع تغییرکرده را نمی‌شمارد. کل ماژول storage: ۲۱۷/۳۷۱ خط و ۴۷/۱۰۶ branch، با مجموعهٔ تست انتخابی؛ شمارش و روش در `evidence/A5-coverage.txt` است. شواهد روی SHA نهایی باید تکرار شوند.
+- **P3 [UNIT-ONLY/MOCK]:** قابلیت readback صریح، SHA در readback آپلود، وضعیت `WRITTEN_UNVERIFIED`، مسیر موقت و rename، و binding اختیاری provider/size پیاده شده‌اند. شکست پس از اقدام به نوشتن به caller و log اطلاع داده می‌شود؛ journal پایدار مجزا اثبات نشده است؛ گذار میانی WRITTEN به‌صورت وضعیت مستقل ثبت نمی‌شود، بنابراین مدل وضعیت خواسته‌شده کامل نیست. `CloudFile` فاقد SHA است؛ بازخوانی با اندازه و provider به‌تنهایی صحت محتوای هم‌اندازه را تضمین نمی‌کند.
+- **P4 [UNIT-ONLY]:** کمپین `UC01..UC18` در پوشهٔ موقت ۱۸/۱۸ mutant را کشت؛ UC11 ابتدا زنده بود و با دادهٔ متفاوتِ هم‌اندازه آزمون تقویت شد؛ UC17 نیز با پاسخ 409 دارای metadata ظاهراً معتبر کشته شد. SHA-256 منبع قبل و بعد `5103c1f7307f848802c039267a63327eac2a2f6ea6600db536d459d9b74465ff` بود. در tree آزمون، storage روی خطوط اجرایی افزوده ۶۷/۶۷ و branchهای مبدأ تغییرکرده ۲۰/۲۰؛ handler به‌ترتیب ۱۳/۱۳ و ۸/۸ بود. این روش همهٔ مسیرهای توابع تغییرکرده را نمی‌شمارد. کل ماژول storage: ۲۱۷/۳۷۱ خط و ۴۷/۱۰۶ branch، با مجموعهٔ تست انتخابی؛ شمارش و روش در `evidence/A5-coverage.txt` است. شواهد روی SHA نهایی باید تکرار شوند.
 - **P5 [UNVERIFIED]:** گردش مرورگر خواسته‌شده تا دانلود و screenshotهای آن اجرا نشده است؛ برچسب REAL-E2E داده نمی‌شود. Chromium و FFmpeg موجودند. رندر محلی پیشین در فایل baseline ثبت شده، اما معادل دانلود UI نیست.
 - **P6 [UNIT-ONLY]:** تست Node روی main RED و پس از اصلاح، با suite سطح UI، `23 passed` بود: 401 پیام ورود و 403 پیام فقدان دسترسی نشان می‌دهد. آزمون Chromium محلی روی کد `e490ca47…` پس از اصلاح، پیام دسترسی 403 را مشاهده کرد؛ گردش کامل و سرویس تولیدی همچنان اثبات نشده‌اند (`evidence/A6-browser.txt`).
 - **ماتریس:** `NAGAR_APP_CAPABILITY_TRUTH_MATRIX_2026-12-05.json` شامل ۱۲۳ ردیف: ۱۱۴ snapshot عملیات و ۹ ردیف سطح محصول. شمارش: UNVERIFIED=۱۱۷، MOCK=۱، UNIT-ONLY=۳، NOT-IMPLEMENTED=۱، BLOCKED-ENV=۱. دسته‌بندی API برای ردیف‌های registry فقط گروه‌بندی حسابرسی است و ادعای دسترسی API نیست.
