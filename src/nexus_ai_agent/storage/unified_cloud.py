@@ -182,8 +182,19 @@ class _DropboxProvider:
         data = local_path.read_bytes()
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(url, headers=headers, content=data)
-            if resp.status_code not in (200, 409):
+            if resp.status_code != 200:
                 raise StorageError(f"Dropbox upload failed: {resp.status_code}")
+            try:
+                metadata = resp.json()
+            except ValueError as exc:
+                raise StorageError("Dropbox upload response is not valid metadata") from exc
+            if (
+                not isinstance(metadata, dict)
+                or not isinstance(metadata.get("id"), str)
+                or not metadata["id"]
+                or metadata.get("path_lower") != _nexus_path(remote_key).lower()
+            ):
+                raise StorageError("Dropbox upload response is not valid metadata")
 
     async def download(self, *, remote_key: str, local_path: Path) -> None:
         if not self._token:

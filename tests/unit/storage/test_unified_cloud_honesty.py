@@ -301,3 +301,58 @@ async def test_unsupported_provider_is_skipped_before_safe_fallback(
     assert result.get("verified") is True
     assert result["provider"] == "github_releases"
     assert not fake_http
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b'{"error":"rejected"}',
+        b"[]",
+        b"{}",
+        b'{"id":"","path_lower":"/nexus/artifact"}',
+        b'{"id":"file","path_lower":"/wrong"}',
+    ],
+)
+async def test_http_200_invalid_upload_metadata_is_not_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    source = tmp_path / "artifact"
+    source.write_bytes(b"payload")
+    real_client = httpx.AsyncClient
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/upload"):
+            return httpx.Response(200, content=body)
+        return httpx.Response(200, content=b"payload")
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    result = await UnifiedCloudStorage(dropbox_token=secrets.token_urlsafe()).upload_file(source)
+    assert result["success"] is False
+    assert result.get("state") == "WRITTEN_UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_dropbox_conflict_is_not_reported_as_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "artifact"
+    source.write_bytes(b"payload")
+    real_client = httpx.AsyncClient
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/upload"):
+            return httpx.Response(409, json={"error": "conflict"})
+        return httpx.Response(200, content=b"payload")
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    result = await UnifiedCloudStorage(dropbox_token=secrets.token_urlsafe()).upload_file(source)
+    assert result["success"] is False
+    assert result.get("state") == "WRITTEN_UNVERIFIED"

@@ -1,0 +1,53 @@
+FFFFFFF                                                                  [100%]
+=================================== FAILURES ===================================
+____________ test_http_200_invalid_upload_metadata_is_not_success[] ____________
+tests/unit/storage/test_unified_cloud_honesty.py:335: in test_http_200_invalid_upload_metadata_is_not_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:44:31 [info     ] cloud_upload_ok                provider=dropbox remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+__ test_http_200_invalid_upload_metadata_is_not_success[{"error":"rejected"}] __
+tests/unit/storage/test_unified_cloud_honesty.py:335: in test_http_200_invalid_upload_metadata_is_not_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:44:31 [info     ] cloud_upload_ok                provider=dropbox remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+___________ test_http_200_invalid_upload_metadata_is_not_success[[]] ___________
+tests/unit/storage/test_unified_cloud_honesty.py:335: in test_http_200_invalid_upload_metadata_is_not_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:44:31 [info     ] cloud_upload_ok                provider=dropbox remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+___________ test_http_200_invalid_upload_metadata_is_not_success[{}] ___________
+tests/unit/storage/test_unified_cloud_honesty.py:335: in test_http_200_invalid_upload_metadata_is_not_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:44:31 [info     ] cloud_upload_ok                provider=dropbox remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+_ test_http_200_invalid_upload_metadata_is_not_success[{"id":"","path_lower":"/nexus/artifact"}] _
+tests/unit/storage/test_unified_cloud_honesty.py:335: in test_http_200_invalid_upload_metadata_is_not_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:44:31 [info     ] cloud_upload_ok                provider=dropbox remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+_ test_http_200_invalid_upload_metadata_is_not_success[{"id":"file","path_lower":"/wrong"}] _
+tests/unit/storage/test_unified_cloud_honesty.py:335: in test_http_200_invalid_upload_metadata_is_not_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:44:31 [info     ] cloud_upload_ok                provider=dropbox remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+_______________ test_dropbox_conflict_is_not_reported_as_success _______________
+tests/unit/storage/test_unified_cloud_honesty.py:357: in test_dropbox_conflict_is_not_reported_as_success
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:44:31 [info     ] cloud_upload_ok                provider=dropbox remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c size=7
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_http_200_invalid_upload_metadata_is_not_success[]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_http_200_invalid_upload_metadata_is_not_success[{"error":"rejected"}]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_http_200_invalid_upload_metadata_is_not_success[[]]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_http_200_invalid_upload_metadata_is_not_success[{}]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_http_200_invalid_upload_metadata_is_not_success[{"id":"","path_lower":"/nexus/artifact"}]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_http_200_invalid_upload_metadata_is_not_success[{"id":"file","path_lower":"/wrong"}]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_dropbox_conflict_is_not_reported_as_success
+7 failed, 16 deselected in 0.48s

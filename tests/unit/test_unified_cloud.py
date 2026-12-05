@@ -61,7 +61,8 @@ class AsyncClientRecorder:
 
     async def post(self, url: str, **kwargs: Any) -> httpx.Response:
         self.requests.append({"url": url, **kwargs})
-        return httpx.Response(200, content=b"{}")
+        path = json.loads(kwargs["headers"]["Dropbox-API-Arg"])["path"]
+        return httpx.Response(200, json={"id": "file-id", "path_lower": path.lower()})
 
 
 def test_provider_usage_percent_uses_bytes_once() -> None:
