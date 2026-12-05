@@ -172,3 +172,57 @@ Secret rotation: generate (`python -c "import secrets;
 print(secrets.token_hex(32))"`), update Koyeb env, redeploy — the service
 re-registers the secret with Telegram on next start — then re-run live
 smoke.
+
+---
+
+## Security notes for the v3.13.0 remediation round
+
+These are operator-facing facts about the deployment, not a description of
+aspirations. Read them before exposing a Studio surface.
+
+### Credentials are not identities
+
+**The shared dashboard token is a service-level credential, not a human
+identity.** It authenticates *a* client, not *a person*. The real-media slice
+therefore binds it to exactly one server-side principal
+(`NEXUS_STUDIO_CALLER_ACTOR_ID`) and records `identity_assurance =
+SHARED_CREDENTIAL_ASSERTED_ACTOR` on every response. If you need per-human
+attribution, provision the gateway role key (`NEXUS_STUDIO_GATEWAY_ROLE_KEY`) and
+issue signed, single-use assertions — that path reports
+`GATEWAY_ASSERTED_ACTOR` instead.
+
+### Do not set the media-slice secrets before this round is merged
+
+`NEXUS_MEDIA_SLICE_DB_PATH`, `NEXUS_MEDIA_SLICE_CAS_DIR`,
+`NEXUS_MEDIA_INPUT_ROOT` and `NEXUS_MEDIA_SLICE_SIGNING_KEY` change meaning in
+this round: the input root becomes mandatory and fail-closed (503
+`MEDIA_INPUT_ROOT_NOT_CONFIGURED`), and the database stops carrying the key. A
+deployment still running the previous code will behave differently from one
+running this code with the same variables. Merge first, then configure.
+
+`NEXUS_MEDIA_INPUT_ROOT` must be one directory containing only media you are
+willing to have decoded. Symlinks anywhere under it are refused, and a path
+outside it is indistinguishable from a missing file.
+
+### SQLite WAL is not shared
+
+A SQLite database in WAL mode cannot be safely reached from two containers.
+Use shared PostgreSQL, or reach the bot API for the Compose dashboard, and never
+mount the database read-only from a second container — reads through a second
+mount do not see the writer's WAL and will silently serve stale rows.
+
+### The Koyeb disk is ephemeral
+
+The media-slice signing key lives only in the keyring file beside the ledger
+(`<db>.keyring`, mode `0600`, parent directory `0700`). **A lost keyring file
+means the ledger cannot be verified** — the orchestrator fails closed rather than
+re-keying, because re-keying would silently invalidate every passport already
+sealed. Copy the keyring off the ephemeral volume, or accept that the chain dies
+with the disk.
+
+### `/healthz` and `/readyz` are different questions
+
+`/healthz` is liveness only: the process is up. `/readyz` answers readiness and
+returns `503` with a fixed plain-text reason when a dependency is unavailable. Do
+not point a liveness probe at `/readyz`: a dependency outage would restart-loop
+the container instead of holding it. Do not merge the two.

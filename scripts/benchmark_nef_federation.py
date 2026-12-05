@@ -139,6 +139,9 @@ def _workload_dag_compile(root: Path) -> dict[str, object]:
         "nodes": len(dag.nodes),
         "levels": len(dag.levels),
         "peak_wavefront_ram_mb": dag.peak_wavefront_ram_mb,
+        # EV-1: this is an analytic model of the declared node budgets, never a
+        # measured RSS.  The sibling field makes that impossible to misread.
+        "peak_wavefront_ram_mb_basis": dag.peak_wavefront_ram_basis,
         "dag_digest": dag.dag_digest,
     }
 

@@ -1,6 +1,20 @@
 # NEXUS AI Agent
 
-**Telegram AI platform** — multi-provider conversations, cloud storage, 15-language support, image generation, speech synthesis, and the Nagar creative studio. Local/free paths are available; optional hosted services may require credentials and incur charges.
+**A deterministic creative-engine platform.** The core is a verified render and
+provenance pipeline — an intent becomes a compiled graph, a graph becomes a
+rendered artifact, and every artifact carries a signed passport and a Merkle
+root. Telegram is **one adapter** over that engine (`bot/`), not the product:
+the same engine is reached over HTTP (`/api/studio/...`), and the Studio
+workbench, the IBPC lane and the real-media slice are all surfaces on it.
+
+Multi-provider conversations, cloud storage, 15-language support, image
+generation and speech synthesis remain available surfaces. Local/free paths are
+available; optional hosted services may require credentials and incur charges.
+
+**What this is not.** L4 (measured, production-grade certification) is **0**.
+The real-media vertical slice is deliberately narrow: 12 frames, 96×64, 24 fps.
+Status is **NOT READY** until an independent Prober and Conductor pass. There is
+no multi-region claim and no production-readiness claim anywhere in this README.
 
 > **Version: v3.13.0** (see `VERSION` and [the changelog](CHANGELOG.md)). Nagar Wave 2.5 and Wave 3 image generation; local upscaling remains deferred.
 
@@ -323,7 +337,7 @@ source of truth. **Real** = wired to a working engine with tests.
 | ⚠️ Simulated | — none. The last ten canned replies (`/vision`, `/leaderboard`, `/mod_config`, `/warn`, `/mute`, `/unmute`, `/reputation`, `/viral_preview`, `/viral_stats`, `/viral_post`) were replaced by real surfaces in the 2026-10-15 full-audit remediation (`bot/surface/moderation.py`, `bot/surface/viral.py`). |
 | ❌ Not registered | `/companion`, `/analyze` — listed in older READMEs, never registered as handlers; the personas are reached through auto-routing of ordinary messages. |
 
-Every registered command resolves to a real engine; the
+Every registered command resolves to a real engine (scope: Telegram commands; creative engine status: see docs known-limitations register); the
 `tests/unit/test_surface_registration.py` guard fails CI if a stub string
 reappears. Moderation and viral commands are owner-only except `/reputation`
 for your own score (see `bot/surface/moderation.py`, `bot/surface/viral.py`).

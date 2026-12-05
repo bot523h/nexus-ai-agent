@@ -217,6 +217,11 @@ class CompiledFederationDAG:
     peak_wavefront_ram_mb: int
     peak_wavefront_vram_mb: int
     base_fencing_epoch: int
+    #: How ``peak_wavefront_ram_mb`` was obtained.  This is an ANALYTIC MODEL --
+    #: the largest sum of the per-node declared budgets inside one wavefront
+    #: batch -- not a measured resident set size.  Recorded as a sibling field so
+    #: no reader can mistake one for the other (G12 / EV-1).
+    peak_wavefront_ram_basis: str = "ANALYTIC_MODEL"
 
     def node(self, node_id: str) -> CompiledDAGNode:
         for node in self.nodes:
@@ -233,6 +238,7 @@ class CompiledFederationDAG:
             "dag_digest": self.dag_digest,
             "levels": [list(level) for level in self.levels],
             "peak_wavefront_ram_mb": self.peak_wavefront_ram_mb,
+            "peak_wavefront_ram_mb_basis": self.peak_wavefront_ram_basis,
             "peak_wavefront_vram_mb": self.peak_wavefront_vram_mb,
             "base_fencing_epoch": self.base_fencing_epoch,
             "nodes": [node.to_jcs_dict() for node in self.nodes],

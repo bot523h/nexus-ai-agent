@@ -1,4 +1,8 @@
-"""HTTP surface: 401 -> 422 -> 403 ordering and the real execution endpoints."""
+"""HTTP surface: 401 -> 503 -> 422 -> 403 ordering and the real execution endpoints.
+
+The actor is a server binding (``NEXUS_STUDIO_CALLER_ACTOR_ID``), so no request
+below carries an identity field; ``actor_id`` in a body is a 422 (G1 / ID-1).
+"""
 
 from __future__ import annotations
 
@@ -46,7 +50,7 @@ def synthetic_audio() -> np.ndarray:
 
 BASE = "/api/v1/studio/real-media-slice"
 TOKEN = "wave9-test-token"
-AUTH = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": "studio_admin"}
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
 @pytest.fixture(autouse=True)
@@ -57,6 +61,14 @@ def _api_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     monkeypatch.delenv("NEXUS_ENV", raising=False)
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_DB_PATH", str(tmp_path / "api.db"))
     monkeypatch.setenv("NEXUS_MEDIA_SLICE_CAS_DIR", str(tmp_path / "cas"))
+    # G1 / ID-1: the actor and role are a SERVER binding, never a body field.
+    # G2 / FS-1: exactly one authorised input root; the media fixture lives in it.
+    media_root = tmp_path / "media-root"
+    media_root.mkdir(exist_ok=True)
+    monkeypatch.setenv("NEXUS_MEDIA_INPUT_ROOT", str(media_root))
+    monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
+    monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"renderer-1": "studio_admin"}')
+    monkeypatch.delenv("NEXUS_STUDIO_GATEWAY_ROLE_KEY", raising=False)
     get_settings.cache_clear()
     reset_cached_orchestrators()
     from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
@@ -79,7 +91,9 @@ def client() -> TestClient:
 
 @pytest.fixture
 def media(tmp_path: Path) -> Path:
-    path = tmp_path / "clip.avi"
+    root = tmp_path / "media-root"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "clip.avi"
     encode_media_container(
         path,
         synthetic_frames(),
@@ -94,13 +108,11 @@ def _body(media: Path, **overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "project_id": "proj-a",
         "idempotency_key": "api-k1",
-        "source_path": str(media),
+        "source_path": "clip.avi",
         "source_in": "0/1",
         "source_out": "6/24",
         "frame_rate": "24/1",
         "operations": ["portrait.retouch_skin", COLOR_OPERATIONS[1]],
-        "actor_id": "renderer-1",
-        "actor_role": "studio_admin",
     }
     payload.update(overrides)
     return payload
@@ -126,7 +138,8 @@ def test_invalid_body_is_422_with_auth(client: TestClient) -> None:
 
 
 def test_validation_precedes_authorization(client: TestClient) -> None:
-    headers = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": "viewer"}
+    """A malformed body is 422 before the project/actor gate can answer 403."""
+    headers = {**AUTH, "X-Studio-Caller-Role": "viewer"}
     response = client.post(f"{BASE}/execute", json={"broken": 1}, headers=headers)
     assert response.status_code == 422
 
@@ -136,23 +149,46 @@ def test_project_allowlist_is_403(client: TestClient, media: Path) -> None:
     assert response.status_code == 403
 
 
-def test_role_escalation_is_403(client: TestClient, media: Path) -> None:
-    # A header that disagrees with the durable role is refused.
-    viewer = {"Authorization": f"Bearer {TOKEN}", "X-Studio-Caller-Role": "viewer"}
-    response = client.post(f"{BASE}/execute", json=_body(media), headers=viewer)
-    assert response.status_code == 403
-    # The header is optional: a correct body with no header is still accepted.
-    unbound = {"Authorization": f"Bearer {TOKEN}"}
-    assert client.post(f"{BASE}/execute", json=_body(media), headers=unbound).status_code == 200
-    mismatch = {
-        "Authorization": f"Bearer {TOKEN}",
-        "X-Studio-Caller-Role": "renderer",
-    }
-    assert client.post(f"{BASE}/execute", json=_body(media), headers=mismatch).status_code == 403
+def test_caller_role_header_is_ignored_not_an_oracle(client: TestClient, media: Path) -> None:
+    """G1: the ``X-Studio-Caller-Role`` header neither elevates nor denies.
+
+    The old test asserted a 403 for a disagreeing header, which still made the
+    header an authority.  Now every variant - higher, lower, unknown - renders
+    with the server-bound role.
+    """
+    for claimed in ("studio_admin", "renderer", "viewer", "root"):
+        response = client.post(
+            f"{BASE}/execute",
+            json=_body(media, idempotency_key=f"hdr-{claimed}"),
+            headers={**AUTH, "X-Studio-Caller-Role": claimed},
+        )
+        assert response.status_code == 200, (claimed, response.text)
+        assert response.json()["passport"]["actor_role"] == "studio_admin"
 
 
-def test_unknown_actor_is_403(client: TestClient, media: Path) -> None:
-    response = client.post(f"{BASE}/execute", json=_body(media, actor_id="ghost"), headers=AUTH)
+def test_body_identity_claim_is_422_not_403(client: TestClient, media: Path) -> None:
+    """G1: a body ``actor_id`` is a structural error (422), not a role refusal."""
+    assert (
+        client.post(
+            f"{BASE}/execute", json=_body(media, actor_id="ghost"), headers=AUTH
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"{BASE}/execute", json=_body(media, actor_role="renderer"), headers=AUTH
+        ).status_code
+        == 422
+    )
+
+
+def test_unregistered_bound_principal_is_403(
+    client: TestClient, media: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G1: a server-bound actor with no durable row is refused with 403."""
+    monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ghost")
+    monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", '{"ghost": "studio_admin"}')
+    response = client.post(f"{BASE}/execute", json=_body(media), headers=AUTH)
     assert response.status_code == 403
 
 
@@ -227,8 +263,6 @@ def test_decision_endpoint_accepts_and_rejects(client: TestClient, media: Path) 
             "project_id": "proj-a",
             "idempotency_key": "api-k1",
             "decision": "ACCEPT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
             "note": "ok",
         },
         headers=AUTH,
@@ -241,8 +275,6 @@ def test_decision_endpoint_accepts_and_rejects(client: TestClient, media: Path) 
             "project_id": "proj-a",
             "idempotency_key": "api-k1",
             "decision": "MAYBE",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )
@@ -253,8 +285,6 @@ def test_decision_endpoint_accepts_and_rejects(client: TestClient, media: Path) 
             "project_id": "proj-a",
             "idempotency_key": "nope",
             "decision": "REJECT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )
@@ -315,8 +345,6 @@ def test_decision_internal_failure_is_500(
             "project_id": "proj-a",
             "idempotency_key": "missing",
             "decision": "ACCEPT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )
@@ -342,9 +370,64 @@ def test_decision_reraises_http_exceptions_untouched(
             "project_id": "proj-a",
             "idempotency_key": "missing",
             "decision": "ACCEPT",
-            "actor_id": "renderer-1",
-            "actor_role": "studio_admin",
         },
         headers=AUTH,
     )
     assert response.status_code == 418
+
+
+# --------------------------------------------------------------------------- #
+# Coverage: every typed staging refusal maps to its own fixed code, and the
+# ActorRoleMismatchError branch of _http_exception is exercised (these branches
+# were uncovered because the happy path never raises them).
+# --------------------------------------------------------------------------- #
+def test_staging_refusal_codes_map_to_their_fixed_http_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    from nexus_ai_agent.api import studio_real_media_slice_api as api_mod
+    from nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging import (
+        MediaSourceRejectCode,
+        MediaSourceRejectedError,
+    )
+
+    cases = [
+        (MediaSourceRejectCode.TOO_LARGE, 400, "SOURCE_TOO_LARGE"),
+        (MediaSourceRejectCode.CHANGED_DURING_READ, 409, "SOURCE_CHANGED_DURING_READ"),
+        (MediaSourceRejectCode.ROOT_UNSET, 503, "MEDIA_INPUT_ROOT_NOT_CONFIGURED"),
+        (MediaSourceRejectCode.REJECTED, 422, "SOURCE_REJECTED"),
+    ]
+
+    def _make_raise(reject_code: MediaSourceRejectCode) -> object:
+        def _raise(_root: str, _path: str, **_kw: object) -> object:
+            raise MediaSourceRejectedError(reject_code, "refused")
+
+        return _raise
+
+    for code, status, fixed in cases:
+        monkeypatch.setattr(
+            "nexus_ai_agent.creative.real_media_vertical_slice.media_source_staging.stage_media_source",
+            _make_raise(code),
+        )
+        try:
+            api_mod._stage_source("/some/root", "clip.mp4")
+        except HTTPException as http_exc:
+            assert http_exc.status_code == status, (code, http_exc.status_code)
+            assert http_exc.detail["code"] == fixed, (code, http_exc.detail)
+        else:  # pragma: no cover - the helper must raise for a refusal
+            raise AssertionError(f"{code} did not raise HTTPException")
+
+
+def test_actor_role_mismatch_maps_to_a_fixed_403() -> None:
+    from nexus_ai_agent.api import studio_real_media_slice_api as api_mod
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        ActorRoleMismatchError,
+    )
+
+    exc = api_mod._http_exception(ActorRoleMismatchError("role changed"))
+    assert exc.status_code == 403
+    assert exc.detail == {
+        "code": "ACTOR_ROLE_MISMATCH",
+        "message": "actor role does not match the durable record",
+    }
