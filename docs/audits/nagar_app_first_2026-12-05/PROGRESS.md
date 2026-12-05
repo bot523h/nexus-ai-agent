@@ -121,3 +121,11 @@ WAITING_ON_PRS: مانیتور محلی فقط وضعیت را چاپ می‌ک�
 ### گیت مجدد
 
 در `57608aa4ae67c524be9fba6de112f10bb367710c`: lint، types، strict، `192 passed, 1 warning`، truth/federation/version و mutation `18/18` پاس؛ SHA source قبل و بعد mutation `c0fc23a7c8711d12cec58bf44c1ccadade08b2f7de38e544258886f7a2efd069` (`evidence/A5-mutations.txt`). commit شاهد، HEAD را مجدداً تغییر می‌دهد و CI جدید لازم است. کمبود index و شرط‌های B همچنان بازند.
+
+## بازبینی انتظار و معماری — 2026-12-05T08:09Z
+
+REST هر دو #386 (`6b6b83b60dd98c53911a12b2b2263471c1b34d78`) و #387 (`a6cb632aabdc97cd020ecbce3d59fab1ae329012`) را open و `merged=false` نشان داد؛ `origin/main` همچنان `3c7c85474a76cd31adf1dd371da4ca05feb7465f` بود. lease با fencing generation 1 تمدید شد. B و merge همچنان ممنوع‌اند.
+
+روی `79bea94f4bacc02cc488fc4c421842ecc213d230`: lint/types/strict، 192 تست هدفمند، truth/federation/version، referee و mutation 18/18 پاس؛ SHA storage پیش/پس `c0fc23a7c8711d12cec58bf44c1ccadade08b2f7de38e544258886f7a2efd069`. docs integrity: `120 passed, 1 failed` (چهار سند indexنشده). `.venv/bin/python -m pytest -q -p no:cacheprovider tests/architecture/ --tb=short`: **514 passed, 4 failed, 24 warnings**؛ سه شکست repo truth ناشی از همان index و شکست `test_committed_artifacts_are_clean_tiered_and_head_bound` به‌علت artifact benchmark با source revision قدیمی `4f9fc719a28b067ad4a6b1f8ad0847581eaa4e30` و diff غیر evidence-only است. اصلاح artifact/guard خارج از محدودهٔ مجاز است و تصمیم/کار مالک آن لازم است؛ ادعای عبور گیت معماری صحیح نیست.
+
+CI روی همین SHA در 08:09Z هنوز pending بود؛ lint و merge-base-guard success، تست اصلی in_progress؛ نتیجه به SHA این heartbeat تعمیم ندارد. index فقط در commit نهایی مجاز است؛ پس تا آن زمان شکست‌ها باز می‌مانند. مانیتورهای محلی تنها می‌خوانند و نه heartbeat و نه ادامهٔ خودکار پس از نشست را تضمین نمی‌کنند. گام بعد: با عامل فعال poll و lease و سپس انجام B پس از تحقق هر دو prerequisite؛ پیش از merge حل benchmark توسط مالک مربوط و تمامی گیت‌های SHA دقیق الزامی است.
