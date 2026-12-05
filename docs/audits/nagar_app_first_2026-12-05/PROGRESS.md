@@ -49,3 +49,7 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ## A4 — handler محدود (GREEN اولیه)
 
 در worktree `origin/main@3c7c8547…`، `tests/unit/test_cloud_download_app_first.py`: `3 failed` با assertion رفتاری، ثبت در `evidence/A4-main-red.txt`. در tree مبتنی بر `e6efbccf…` پس از تغییر فقط در `download_cmd`، سه تست handler به همراه تست‌های storage: `21 passed`; `ruff check` و `ruff format --check` پاس. handler provider/size رکورد را می‌فرستد، محتوای unbound را ارسال نمی‌کند، فایل verified را با handle بسته ارسال و در finally پاک می‌کند. اثبات E2E واقعی یا SHA پایدار در مدل نیست. قبل از push تداخل متنی handler با هر دو PR بررسی می‌شود. گام بعد: coverage/mutation و UI؛ نتایج A4 مشروط به گیت‌های نهایی است.
+
+## A7 — پیام 403
+
+تست `tests/unit/test_studio_app_first_error_messages.py` در worktree `origin/main@3c7c8547…`: `1 failed` با `unauthorized` به‌جای `forbidden` (`evidence/A7-main-red.txt`). پس از اصلاح `studio.js`، همان تست با `tests/unit/test_studio_surface.py`: `23 passed, 2 warnings`؛ `ruff` فایل تست پاس. 401 همچنان پیام ورود و 403 پیام فقدان دسترسی می‌دهد. تست مرورگر واقعی پس از این اصلاح هنوز اجرا نشده؛ سطح شاهد UNIT-ONLY است. گام بعد: coverage و mutation، سپس ماتریس و گزارش.

@@ -1,0 +1,12 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+________________ test_forbidden_is_distinct_from_login_required ________________
+tests/unit/test_studio_app_first_error_messages.py:18: in test_forbidden_is_distinct_from_login_required
+    assert forbidden == "forbidden"
+E   AssertionError: assert 'unauthorized' == 'forbidden'
+E     
+E     - forbidden
+E     + unauthorized
+=========================== short test summary info ============================
+FAILED tests/unit/test_studio_app_first_error_messages.py::test_forbidden_is_distinct_from_login_required
+1 failed in 0.41s
