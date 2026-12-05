@@ -43,6 +43,7 @@ from typing import Any, Final, Literal, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
+from nexus_ai_agent.api.auth_first import authenticate_studio_caller, auth_first_route_class
 from nexus_ai_agent.api.studio_session import require_studio_caller
 
 PRODUCTION_DR_PREFIX: Final = "/api/studio/v2/production-dr"
@@ -67,7 +68,12 @@ _MAX_CHUNK_BYTES = 262_144
 _MAX_EVENTS = 256
 _PASSPORT_KEY_ID = "studio-production-dr-catalog-v1"
 
-router = APIRouter(prefix=PRODUCTION_DR_PREFIX, tags=[SURFACE])
+router = APIRouter(
+    prefix=PRODUCTION_DR_PREFIX,
+    tags=[SURFACE],
+    # AF-1: authenticate before the body is parsed (401 before 422).
+    route_class=auth_first_route_class(authenticate_studio_caller),
+)
 
 # ---------------------------------------------------------------------------
 # request bodies

@@ -41,6 +41,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.responses import Response
 
+from nexus_ai_agent.api.auth_first import AuthFirstRoute, authenticate_studio_caller
 from nexus_ai_agent.api.studio_editorial_trim_api import (
     _float_sequence,
     _non_empty_str,
@@ -53,8 +54,12 @@ from nexus_ai_agent.api.studio_editorial_trim_api import (
 from nexus_ai_agent.api.studio_session import SESSION_COOKIE, require_studio_caller
 
 
-class L4AuthenticatedAPIRoute(APIRoute):
+class L4AuthenticatedAPIRoute(AuthFirstRoute):
     """Authenticate ``POST`` bodies *before* FastAPI decodes them (W5).
+
+    A specialisation of the shared
+    :class:`nexus_ai_agent.api.auth_first.AuthFirstRoute` so the repository has
+    one ordering mechanism rather than three; the behaviour is unchanged.
 
     FastAPI parses the request body during dependency solving, and a body that
     fails to decode raises ``RequestValidationError`` immediately — before any
@@ -73,16 +78,16 @@ class L4AuthenticatedAPIRoute(APIRoute):
     same code path the dependency uses — not a second, weaker copy.
     """
 
+    authenticate = staticmethod(authenticate_studio_caller)
+
     def get_route_handler(
         self,
     ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        original = super().get_route_handler()
+        original = APIRoute.get_route_handler(self)
 
         async def _authenticated_first(request: Request) -> Response:
             if request.method in ("POST", "PUT", "PATCH"):
-                from nexus_ai_agent.api.studio_session import authenticate_studio_caller
-
-                authenticate_studio_caller(request, request.headers.get("authorization"))
+                authenticate_studio_caller(request)
             return await original(request)
 
         return _authenticated_first

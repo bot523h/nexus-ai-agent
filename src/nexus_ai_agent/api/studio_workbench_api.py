@@ -42,6 +42,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
+from nexus_ai_agent.api.auth_first import AuthFirstRoute, authenticate_studio_caller
 from nexus_ai_agent.api.studio_role_gateway import (
     ROLE_ALIASES,
     STUDIO_ROLES,
@@ -72,8 +73,13 @@ _AUTH_FIRST_PATHS: frozenset[str] = frozenset(
 )
 
 
-class _AuthFirstRoute(APIRoute):
+class _AuthFirstRoute(AuthFirstRoute):
     """``APIRoute`` that authenticates *before* the request body is touched.
+
+    A thin, path-scoped specialisation of the shared
+    :class:`nexus_ai_agent.api.auth_first.AuthFirstRoute`: one mechanism for the
+    whole API, with the Workbench keeping its explicit path set so a fourth
+    route cannot silently join it.
 
     ``get_route_handler`` wraps the shipped handler of every path in
     :data:`_AUTH_FIRST_PATHS` so the shared Studio credential is checked ahead
@@ -95,13 +101,15 @@ class _AuthFirstRoute(APIRoute):
     handler: they carry no body, so the ordering hazard cannot occur there.
     """
 
+    authenticate = staticmethod(authenticate_studio_caller)
+
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        original = super().get_route_handler()
+        original = APIRoute.get_route_handler(self)
         if self.path not in _AUTH_FIRST_PATHS:
             return original
 
         async def _auth_first(request: Request) -> Response:
-            require_studio_caller(request, request.headers.get("authorization"))
+            authenticate_studio_caller(request)
             return await original(request)
 
         return _auth_first
