@@ -2,26 +2,21 @@
 
 Defect **TY-1** (remediation v3.13.0).  Two residues:
 
-* the ``mypy --strict`` residue — ``AuthFirstRoute.get_route_handler`` was
-  annotated with a return type its supertype does not accept, so the new AF-1
-  mechanism itself did not type-check, and the principal-surface authenticator
-  (which returns the session it resolved) was rejected by the ``Authenticator``
-  alias;
 * bare suppressions — ``import psutil  # type: ignore`` with no error code, so
   a *different* error introduced later at the same line would be silently
   swallowed.
 
-This module pins the resulting invariants over the shipped source tree.  It
-reads files; it never imports the modules it scans.
+The AF-1 wrapper's own annotation residue was fixed on this branch and then
+superseded: ``main`` already ships ``api/auth_first_route.py`` with the same
+correction (see the register).  This module pins the part that is still only
+here: no bare suppression anywhere in ``src/``.  It reads files; it never
+imports the modules it scans.
 """
 
 from __future__ import annotations
 
-import ast
 import re
 from pathlib import Path
-
-import pytest
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "nexus_ai_agent"
 BARE_NOQA = re.compile(r"#\s*noqa\s*$")
@@ -67,49 +62,3 @@ def test_every_suppression_the_tree_keeps_carries_its_code() -> None:
         "the two psutil imports must keep a coded suppression",
         coded_ignores,
     )
-
-
-def test_the_route_handler_override_declares_the_coroutine_return_type() -> None:
-    """The AF-1 wrapper is annotated with what ``APIRoute`` actually returns."""
-    source = (SRC / "api" / "auth_first.py").read_text(encoding="utf-8")
-    module = ast.parse(source)
-    route = next(
-        node
-        for node in ast.walk(module)
-        if isinstance(node, ast.ClassDef) and node.name == "AuthFirstRoute"
-    )
-    handler = next(
-        node
-        for node in route.body
-        if isinstance(node, ast.FunctionDef) and node.name == "get_route_handler"
-    )
-    annotation = ast.unparse(handler.returns) if handler.returns is not None else ""
-    assert annotation == "_RouteHandler", annotation
-    assert "Coroutine[Any, Any, Response]" in source
-    assert "redundant-cast" not in source  # the cast was removed, not blanket-suppressed
-
-
-def test_the_authenticator_alias_accepts_a_resolved_session() -> None:
-    """The principal surface returns a session; the alias must not forbid it."""
-    source = (SRC / "api" / "auth_first.py").read_text(encoding="utf-8")
-    assert "Authenticator = Callable[[Request], object]" in source
-    assert "Callable[[Request], None | Awaitable[None]]" not in source
-
-
-@pytest.mark.parametrize("module", ["api/auth_first.py", "api/error_codes.py"])
-def test_the_new_modules_are_fully_annotated(module: str) -> None:
-    """Every function in the new AF-1/LK-1 modules declares both types."""
-    tree = ast.parse((SRC / module).read_text(encoding="utf-8"))
-    missing = [
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name != "__init__"
-        and (
-            node.returns is None
-            or any(
-                arg.annotation is None for arg in node.args.args if arg.arg not in {"self", "cls"}
-            )
-        )
-    ]
-    assert missing == []

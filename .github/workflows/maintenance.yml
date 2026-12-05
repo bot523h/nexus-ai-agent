@@ -149,28 +149,6 @@ jobs:
             --tier "${{ runner.temp }}/nexus_maintenance_ci_tier" \
             --workspace-root . \
             --json-out maintenance_ci_selftest.json 2>&1 | tee maintenance_ci_selftest.log
-      # BK-1 (issue #85): this job used to finish green while *no backup ran*.
-      # With no production DSN it now says so once, in the job summary, and —
-      # only when the repository variable NEXUS_REQUIRE_PROD_BACKUP is the
-      # string "true" — fails instead of reporting a green job.  The default
-      # stays a warning: the owner decides when the repository is ready to
-      # treat a missing backup as a red build.  Nothing here claims a backup
-      # exists.
-      - name: State that no production backup was executed
-        if: steps.mode.outputs.mode == 'ci'
-        env:
-          NEXUS_REQUIRE_PROD_BACKUP: ${{ vars.NEXUS_REQUIRE_PROD_BACKUP }}
-        run: |
-          set -uo pipefail
-          message="BACKUP NOT EXECUTED: NEXUS_DATABASE_URL is not configured; only a local SQLite self-test ran."
-          echo "::warning title=backup-db::${message}"
-          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            printf '%s\n' "${message}" >> "${GITHUB_STEP_SUMMARY}"
-          fi
-          if [ "${NEXUS_REQUIRE_PROD_BACKUP:-}" = "true" ]; then
-            echo "::error title=backup-db::NEXUS_REQUIRE_PROD_BACKUP=true and NEXUS_DATABASE_URL is not configured — failing instead of reporting a green job with no backup."
-            exit 1
-          fi
       - name: Nightly DB backup (round-trip + sidecar verified)
         if: steps.mode.outputs.mode == 'production'
         env:

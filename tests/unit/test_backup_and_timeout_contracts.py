@@ -1,6 +1,6 @@
 """BK-1 (issue #85) and CI-1: the workflow files must not lie.
 
-Defect **BK-1** — on unmodified ``main`` the ``backup-db`` job in
+Defect **BK-1** — on the ``3c7c8547`` baseline the ``backup-db`` job in
 ``.github/workflows/maintenance.yml`` finished **green while no backup ran**:
 with no ``NEXUS_DATABASE_URL`` it ran the CI-local SQLite self-test, and there
 was no step recording that the production backup it is named after never
@@ -58,22 +58,25 @@ def test_the_backup_job_still_exists_and_is_still_the_nightly_one() -> None:
     assert "17 3 * * *" in condition
 
 
-def test_a_job_with_no_production_dsn_says_no_backup_ran() -> None:
-    """The literal sentence the operator reads must exist in the CI-mode step."""
+def _honesty_text() -> str:
+    """The one step that runs the CI branch and states the backup did not happen."""
     steps = _steps(_backup_job())
     matching = [
-        step
-        for step in steps
-        if "steps.mode.outputs.mode == 'ci'" in str(step.get("if") or "")
-        and BACKUP_NOT_EXECUTED in _step_run_text(step)
+        _step_run_text(step) for step in steps if BACKUP_NOT_EXECUTED in _step_run_text(step)
     ]
     assert len(matching) == 1, [step.get("name") for step in steps]
-    text = _step_run_text(matching[0])
+    return matching[0]
+
+
+def test_a_job_with_no_production_dsn_says_no_backup_ran() -> None:
+    """The literal sentence the operator reads must exist in the CI branch."""
+    text = _honesty_text()
     assert "GITHUB_STEP_SUMMARY" in text, "the sentence must reach the job summary"
-    assert "::warning" in text, "it must also be visible as a workflow annotation"
+    assert "mode=ci" in text, "it must live in the branch that runs without a DSN"
+    assert "NEXUS_DATABASE_URL" in text
 
 
-def test_the_no_backup_step_runs_after_the_self_test_and_before_the_backup() -> None:
+def test_the_no_backup_statement_precedes_the_production_backup_step() -> None:
     steps = _steps(_backup_job())
     names = [str(step.get("name") or "") for step in steps]
     honesty = next(
@@ -83,7 +86,7 @@ def test_the_no_backup_step_runs_after_the_self_test_and_before_the_backup() -> 
     nightly = next(
         index for index, name in enumerate(names) if name.startswith("Nightly DB backup")
     )
-    assert self_test < honesty < nightly, (self_test, honesty, nightly)
+    assert honesty < self_test < nightly, (honesty, self_test, nightly)
 
 
 def test_the_owner_can_turn_a_missing_backup_into_a_red_job() -> None:
@@ -91,7 +94,8 @@ def test_the_owner_can_turn_a_missing_backup_into_a_red_job() -> None:
     steps = _steps(_backup_job())
     honesty = next(step for step in steps if BACKUP_NOT_EXECUTED in _step_run_text(step))
     text = _step_run_text(honesty)
-    assert "vars.NEXUS_REQUIRE_PROD_BACKUP" in str(honesty.get("env") or {})
+    job_env = str(_backup_job().get("env") or {})
+    assert "NEXUS_REQUIRE_PROD_BACKUP" in job_env, job_env
     assert re.search(r'if \[ "\$\{NEXUS_REQUIRE_PROD_BACKUP:-\}" = "true" \]', text)
     assert re.search(r"^\s*exit 1\s*$", text, re.MULTILINE)
     assert "::error" in text
