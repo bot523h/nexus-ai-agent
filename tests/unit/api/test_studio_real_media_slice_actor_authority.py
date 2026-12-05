@@ -216,6 +216,40 @@ def test_inactive_actor_is_403(client: TestClient, media: Path) -> None:
     assert response.status_code == 403
 
 
+def test_m70_authenticated_unauthorized_is_403_not_401(
+    client: TestClient, media: Path, db_path: Path
+) -> None:
+    """M70: an authenticated-but-unauthorized principal is 403, never 401.
+
+    The caller holds a valid credential (authenticated) but the server-bound
+    actor is suspended, so the durable actor gate refuses the render. The
+    refusal must map to exactly 403 with a typed refusal body — not 401,
+    which would conflate "not authenticated" with "not authorized". This
+    kills the M70 mutant, which shifts the 403 mapping in ``_http_exception``
+    to 401.
+    """
+    import os
+
+    os.environ["NEXUS_STUDIO_CALLER_ACTOR_ID"] = "sleeper-1"
+    # ``studio_admin`` is a valid Studio role, so identity resolution succeeds and
+    # the request reaches the orchestrator.  The durable row for ``sleeper-1``
+    # is SUSPENDED (seeded by the ``db_path`` fixture), so ``_require_actor``
+    # raises ``ActorNotAuthorizedError`` — the forbidden path whose 403 the M70
+    # mutant would shift to 401.
+    os.environ["NEXUS_STUDIO_ACTOR_ROLES_JSON"] = '{"sleeper-1": "studio_admin"}'
+    try:
+        response = client.post(f"{BASE}/execute", json=_body(media), headers=_headers())
+    finally:
+        os.environ["NEXUS_STUDIO_CALLER_ACTOR_ID"] = "renderer-1"
+        os.environ["NEXUS_STUDIO_ACTOR_ROLES_JSON"] = '{"renderer-1": "studio_admin"}'
+    assert response.status_code == 403, response.text
+    detail = response.json()["detail"]
+    # A 401 body would be a bare "authentication required" string; the 403
+    # refusal carries the typed actor-authorization reason.
+    assert response.status_code != 401
+    assert detail and detail != "authentication required", detail
+
+
 def test_pe_decision_role_spoof_is_403_and_writes_no_decision(
     client: TestClient, media: Path, db_path: Path
 ) -> None:

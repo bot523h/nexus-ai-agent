@@ -925,7 +925,8 @@ MUTATIONS: Final[tuple[Mutation, ...]] = (
         "int_delta",
         match=403,
         arg=-2,
-        description="map forbidden to 401",
+        index=1,
+        description="map forbidden (ActorNotAuthorized) to 401",
     ),
     # --- Wave 9 actor-identity hardening (round 381C): X1..X7 ---------------
     Mutation(
