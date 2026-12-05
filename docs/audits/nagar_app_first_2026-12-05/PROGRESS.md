@@ -53,3 +53,9 @@ Conductor باید دربارهٔ واگذاری محدود handler و قرار�
 ## A7 — پیام 403
 
 تست `tests/unit/test_studio_app_first_error_messages.py` در worktree `origin/main@3c7c8547…`: `1 failed` با `unauthorized` به‌جای `forbidden` (`evidence/A7-main-red.txt`). پس از اصلاح `studio.js`، همان تست با `tests/unit/test_studio_surface.py`: `23 passed, 2 warnings`؛ `ruff` فایل تست پاس. 401 همچنان پیام ورود و 403 پیام فقدان دسترسی می‌دهد. تست مرورگر واقعی پس از این اصلاح هنوز اجرا نشده؛ سطح شاهد UNIT-ONLY است. گام بعد: coverage و mutation، سپس ماتریس و گزارش.
+
+## A5 — گیت‌های هدفمند، هنوز نه گیت نهایی
+
+در tree مبتنی بر `7a357a34…` با تست‌های اضافه‌شده، تست‌های storage و handler: `27 passed`. `mypy --strict` و `ruff check` و `ruff format --check` برای فایل‌های Python تغییر یافته پاس؛ ابزار ruff محلی `0.17.6` است نه pin CI. کمپین مستقل `scripts/run_unified_cloud_honesty_mutations.py`: `16/16 killed`، `evidence/A5-mutations.txt`؛ ابتدا UC11 زنده بود چون payload اشتباه اندازهٔ متفاوت داشت؛ تست با محتوای متفاوت و **هم‌اندازه** تقویت و دوباره RED روی main و GREEN روی شاخه شد. SHA فایل storage قبل و بعد برابر `2b52fc962765da71ced33bf967d12892cd6941b2c71ecbe8ae9053ca60d9740f` و `git diff --exit-code -- src/nexus_ai_agent/storage/unified_cloud.py` صفر بود.
+
+جزئیات coverage در `evidence/A5-coverage.txt`: فقط خطوط افزودهٔ اجرایی و branchهایی که مبدأشان خط تغییرکرده است با diff صفر-کانتکست شمرده می‌شوند، نه همهٔ مسیرهای توابع تغییرکرده. کل ماژول storage هم به‌صورت شمارشی گزارش شده است. CI و گیت‌های کامل روی SHA نهایی هنوز UNVERIFIED هستند. حفرهٔ مهم: برای سازگاری API قدیمی، unbound probe بدون اندازه/SHA می‌تواند خروجی را به local_path برساند اما `verified=False` می‌گوید؛ این با الزام بازبینی «هیچ محتوای تأییدنشده در local_path» جمع نمی‌شود. handler جدید آن را برای کاربر ارسال نمی‌کند، ولی سایر callerها ممکن است از فایل استفاده کنند. پیش از merge باید این تعارض قرارداد حل شود؛ PASS بازبینی ادعا نمی‌شود.

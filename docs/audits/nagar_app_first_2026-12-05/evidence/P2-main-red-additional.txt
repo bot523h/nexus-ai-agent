@@ -1,0 +1,34 @@
+FFFF                                                                     [100%]
+=================================== FAILURES ===================================
+__________________ test_failures_have_machine_readable_state ___________________
+tests/unit/storage/test_unified_cloud_honesty.py:236: in test_failures_have_machine_readable_state
+    assert absent.get("error_code") == "not_configured"
+E   AssertionError: assert None == 'not_configured'
+E    +  where None = <built-in method get of dict object at 0x7f562596e2c0>('error_code')
+E    +    where <built-in method get of dict object at 0x7f562596e2c0> = {'success': False, 'provider': None, 'remote_key': None, 'size': 0, ...}.get
+____________ test_bound_download_checks_sha_and_reports_provenance _____________
+tests/unit/storage/test_unified_cloud_honesty.py:261: in test_bound_download_checks_sha_and_reports_provenance
+    assert result.get("verified") is True
+E   AssertionError: assert None is True
+E    +  where None = <built-in method get of dict object at 0x7f5624c50380>('verified')
+E    +    where <built-in method get of dict object at 0x7f5624c50380> = {'success': True, 'provider': 'mega', 'error': None}.get
+______________ test_source_modified_while_uploading_is_unverified ______________
+tests/unit/storage/test_unified_cloud_honesty.py:282: in test_source_modified_while_uploading_is_unverified
+    assert result["success"] is False
+E   assert True is False
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:30:26 [info     ] cloud_upload_ok                provider=mega remote_key_sha256=41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d size=7
+__________ test_unsupported_provider_is_skipped_before_safe_fallback ___________
+tests/unit/storage/test_unified_cloud_honesty.py:299: in test_unsupported_provider_is_skipped_before_safe_fallback
+    assert result.get("verified") is True
+E   AssertionError: assert None is True
+E    +  where None = <built-in method get of dict object at 0x7f5624ae8280>('verified')
+E    +    where <built-in method get of dict object at 0x7f5624ae8280> = {'success': True, 'provider': 'internxt', 'remote_key': 'source', 'remote_key_sha256': '41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d', ...}.get
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 07:30:26 [info     ] cloud_upload_ok                provider=internxt remote_key_sha256=41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d size=7
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_failures_have_machine_readable_state
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_bound_download_checks_sha_and_reports_provenance
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_source_modified_while_uploading_is_unverified
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_unsupported_provider_is_skipped_before_safe_fallback
+4 failed, 12 deselected in 0.44s

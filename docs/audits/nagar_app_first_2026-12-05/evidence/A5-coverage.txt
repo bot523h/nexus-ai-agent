@@ -1,0 +1,6 @@
+tested tree: 7a357a34 + uncommitted tests; baseline: 3c7c8547
+method: executable added lines and branch arcs whose source line is changed, via git diff -U0 + coverage JSON; not all paths in changed functions
+src/nexus_ai_agent/storage/unified_cloud.py changed statements 59 / 59 missing [] changed branch arcs 16 / 16 missing []
+whole module {'covered_lines': 219, 'num_statements': 365, 'percent_covered': 56.50319829424307, 'percent_covered_display': '57', 'missing_lines': 146, 'excluded_lines': 0, 'percent_statements_covered': 60.0, 'percent_statements_covered_display': '60', 'num_branches': 104, 'num_partial_branches': 12, 'covered_branches': 46, 'missing_branches': 58, 'percent_branches_covered': 44.23076923076923, 'percent_branches_covered_display': '44'}
+src/nexus_ai_agent/bot/handlers.py changed statements 13 / 13 missing [] changed branch arcs 8 / 8 missing []
+whole module {'covered_lines': 191, 'num_statements': 844, 'percent_covered': 18.303571428571427, 'percent_covered_display': '18', 'missing_lines': 653, 'excluded_lines': 0, 'percent_statements_covered': 22.630331753554504, 'percent_statements_covered_display': '23', 'num_branches': 276, 'num_partial_branches': 6, 'covered_branches': 14, 'missing_branches': 262, 'percent_branches_covered': 5.072463768115942, 'percent_branches_covered_display': '5'}

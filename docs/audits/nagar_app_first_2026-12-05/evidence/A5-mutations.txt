@@ -1,0 +1,17 @@
+UC01 KILLED exit=1 2 failed, 20 passed in 0.48s
+UC02 KILLED exit=1 8 failed, 14 passed in 0.38s
+UC03 KILLED exit=1 2 failed, 20 passed in 0.44s
+UC04 KILLED exit=1 3 failed, 19 passed in 0.36s
+UC05 KILLED exit=1 1 failed, 21 passed in 0.49s
+UC06 KILLED exit=1 4 failed, 18 passed in 0.41s
+UC07 KILLED exit=1 1 failed, 21 passed in 0.46s
+UC08 KILLED exit=1 3 failed, 19 passed in 0.49s
+UC09 KILLED exit=1 2 failed, 20 passed in 0.47s
+UC10 KILLED exit=1 6 failed, 16 passed in 0.47s
+UC11 KILLED exit=1 1 failed, 21 passed in 0.45s
+UC12 KILLED exit=1 1 failed, 21 passed in 0.37s
+UC13 KILLED exit=1 1 failed, 21 passed in 0.39s
+UC14 KILLED exit=1 2 failed, 20 passed in 0.41s
+UC15 KILLED exit=1 1 failed, 21 passed in 0.46s
+UC16 KILLED exit=1 1 failed, 21 passed in 0.45s
+killed=16/16 source_sha256_before=2b52fc962765da71ced33bf967d12892cd6941b2c71ecbe8ae9053ca60d9740f source_sha256_after=2b52fc962765da71ced33bf967d12892cd6941b2c71ecbe8ae9053ca60d9740f

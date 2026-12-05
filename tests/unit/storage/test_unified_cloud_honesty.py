@@ -88,7 +88,7 @@ async def test_corrupted_readback_is_not_reported_as_success(tmp_path: Path) -> 
 @pytest.mark.asyncio
 async def test_bound_legacy_record_must_not_fallback_after_restart(tmp_path: Path) -> None:
     provider = MemoryProvider()
-    provider.objects["artifact"] = b"other object"
+    provider.objects["artifact"] = b"other!!"
     storage = UnifiedCloudStorage(mega_provider=provider, internxt_token=secrets.token_urlsafe())
     target = tmp_path / "download"
     # Exercise the actual legacy behavior on main until the scoped API exists.
@@ -228,3 +228,76 @@ async def test_same_key_uploads_are_serialized_within_instance(tmp_path: Path) -
     )
     assert all(result.get("verified") is True for result in results)
     assert all(result.get("state") == "VERIFIED" for result in results)
+
+
+@pytest.mark.asyncio
+async def test_failures_have_machine_readable_state(tmp_path: Path) -> None:
+    absent = await UnifiedCloudStorage().upload_file(tmp_path / "missing")
+    assert absent.get("error_code") == "not_configured"
+    storage = UnifiedCloudStorage(mega_provider=MemoryProvider())
+    missing = await storage.upload_file(tmp_path / "missing")
+    assert missing.get("error_code") == "file_not_found"
+    source = tmp_path / "source"
+    source.write_bytes(b"payload")
+    for key in ("", "../escape", "bad\nkey"):
+        result = await storage.upload_file(source, remote_key=key)
+        assert result["success"] is False
+        assert result.get("error_code") == "invalid_key"
+        download = await storage.download_file(key, tmp_path / "output")
+        assert download.get("error_code") == "invalid_key"
+
+
+@pytest.mark.asyncio
+async def test_bound_download_checks_sha_and_reports_provenance(tmp_path: Path) -> None:
+    provider = MemoryProvider()
+    provider.objects["artifact"] = b"payload"
+    storage = UnifiedCloudStorage(mega_provider=provider)
+    target = tmp_path / "target"
+    digest = hashlib.sha256(b"payload").hexdigest()
+    if "provider" not in inspect.signature(storage.download_file).parameters:
+        result = await storage.download_file("artifact", target)
+    else:
+        result = await storage.download_file(
+            "artifact", target, provider="mega", expected_size=7, expected_sha256=digest
+        )
+    assert result.get("verified") is True
+    assert result.get("provenance") == "bound"
+    assert result.get("sha256") == digest
+    assert target.read_bytes() == b"payload"
+    wrong = await storage.download_file(
+        "artifact", target, provider="mega", expected_sha256=hashlib.sha256(b"another").hexdigest()
+    )
+    assert wrong["success"] is False
+    assert target.read_bytes() == b"payload"
+
+
+@pytest.mark.asyncio
+async def test_source_modified_while_uploading_is_unverified(tmp_path: Path) -> None:
+    class MutatingProvider(MemoryProvider):
+        async def upload(self, *, local_path: Path, remote_key: str) -> None:
+            await super().upload(local_path=local_path, remote_key=remote_key)
+            local_path.write_bytes(b"changed")
+
+    source = tmp_path / "source"
+    source.write_bytes(b"payload")
+    result = await UnifiedCloudStorage(mega_provider=MutatingProvider()).upload_file(source)
+    assert result["success"] is False
+    assert result.get("state") == "WRITTEN_UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_unsupported_provider_is_skipped_before_safe_fallback(
+    tmp_path: Path, fake_http: list[int]
+) -> None:
+    class GithubProvider(MemoryProvider):
+        name = "github_releases"
+
+    provider = GithubProvider()
+    source = tmp_path / "source"
+    source.write_bytes(b"payload")
+    storage = UnifiedCloudStorage(internxt_token=secrets.token_urlsafe(), github_provider=provider)
+    result = await storage.upload_file(source)
+    assert result["success"] is True
+    assert result.get("verified") is True
+    assert result["provider"] == "github_releases"
+    assert not fake_http

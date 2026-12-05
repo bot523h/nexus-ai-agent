@@ -1,0 +1,18 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+___________ test_verified_result_without_file_reports_precise_error ____________
+/tmp/tmp.cZRiJNHbGo/tests/unit/test_cloud_download_app_first.py:100: in test_verified_result_without_file_reports_precise_error
+    assert "verified file is missing" in update.message.reply_text.await_args.args[0]
+E   AssertionError: assert 'verified file is missing' in '❌ Download failed.'
+_____________ test_verified_file_is_cleaned_if_message_disappears ______________
+/tmp/tmp.cZRiJNHbGo/tests/unit/test_cloud_download_app_first.py:115: in test_verified_file_is_cleaned_if_message_disappears
+    assert storage.download_file.await_args.kwargs == {"provider": "mega", "expected_size": 7}
+E   AssertionError: assert {} == {'provider': ...cted_size': 7}
+E     
+E     Right contains 2 more items:
+E     {'expected_size': 7, 'provider': 'mega'}
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/unit/test_cloud_download_app_first.py::test_verified_result_without_file_reports_precise_error
+FAILED tests/unit/test_cloud_download_app_first.py::test_verified_file_is_cleaned_if_message_disappears
+2 failed, 3 deselected in 0.71s
