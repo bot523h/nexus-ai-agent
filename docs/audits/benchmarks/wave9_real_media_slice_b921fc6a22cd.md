@@ -1,5 +1,6 @@
 # Wave 9 real-media vertical slice — benchmarks
 
+- Superseded by: `8d24b4c0772d1889b35601258dc7ac4ebe4a1943` (the head-binding test changed after this revision)
 - source_revision: `b921fc6a22cdcce67c98f3ba46bfa96072200f1f` (arena/cd6f2811-nexus-ai-agent, dirty=False)
 - Truth level: single-host local real-media execution; not a production measurement; not L4 evidence
 - Python: 3.11.2 · platform: Linux-6.1.158+-x86_64-with-glibc2.36

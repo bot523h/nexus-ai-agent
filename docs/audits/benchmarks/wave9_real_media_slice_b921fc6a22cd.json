@@ -72,6 +72,8 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "b921fc6a22cdcce67c98f3ba46bfa96072200f1f",
+  "superseded_by": "8d24b4c0772d1889b35601258dc7ac4ebe4a1943",
+  "superseded_reason": "the head-binding test itself changed after this revision; the same harness was re-measured at 8d24b4c0772d",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
