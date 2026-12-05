@@ -117,3 +117,7 @@ WAITING_ON_PRS: مانیتور محلی فقط وضعیت را چاپ می‌ک�
 ### بازآزمایی پس از رویداد WRITTEN
 
 روی `ccd1f114b3f1f3031b820691d79619eccf674678`: تست‌های هدفمند و board `192 passed, 1 warning`، lint/types/strict و دو gate NAGAR و version lockstep پاس؛ mutation `18/18` و SHA فایل storage پیش و پس برابر `c0fc23a7c8711d12cec58bf44c1ccadade08b2f7de38e544258886f7a2efd069`. coverage با ۳۵ تست در `evidence/A5-coverage.txt` آمده است. گیت‌ها پس از commit مستندات برای HEAD تازه باید تکرار شوند. وضعیت PRهای وابسته هنوز منتظر poll بعدی است.
+
+### گیت مجدد
+
+در `57608aa4ae67c524be9fba6de112f10bb367710c`: lint، types، strict، `192 passed, 1 warning`، truth/federation/version و mutation `18/18` پاس؛ SHA source قبل و بعد mutation `c0fc23a7c8711d12cec58bf44c1ccadade08b2f7de38e544258886f7a2efd069` (`evidence/A5-mutations.txt`). commit شاهد، HEAD را مجدداً تغییر می‌دهد و CI جدید لازم است. کمبود index و شرط‌های B همچنان بازند.

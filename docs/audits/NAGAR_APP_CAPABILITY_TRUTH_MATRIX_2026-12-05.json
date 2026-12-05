@@ -2820,8 +2820,8 @@
       "truth_level": "MOCK",
       "evidence": {
         "command": ".venv/bin/python -m pytest -q tests/unit/storage/test_unified_cloud_honesty.py tests/unit/test_unified_cloud.py",
-        "result": "29 passed with fake providers / MockTransport",
-        "tested_sha": "5cb135699f81cc2d5463a16c36ae5fe8865072d1"
+        "result": "30 passed with fake providers / MockTransport",
+        "tested_sha": "57608aa4ae67c524be9fba6de112f10bb367710c"
       },
       "tests": [
         "tests/unit/storage/test_unified_cloud_honesty.py",
@@ -2845,7 +2845,7 @@
       "evidence": {
         "command": ".venv/bin/python -m pytest -q tests/unit/test_cloud_download_app_first.py tests/unit/storage/test_unified_cloud_honesty.py",
         "result": "Handler and storage tests passed with fakes",
-        "tested_sha": "5cb135699f81cc2d5463a16c36ae5fe8865072d1"
+        "tested_sha": "57608aa4ae67c524be9fba6de112f10bb367710c"
       },
       "tests": [
         "tests/unit/test_cloud_download_app_first.py",
