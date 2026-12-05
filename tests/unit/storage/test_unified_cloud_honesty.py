@@ -109,9 +109,11 @@ async def test_unbound_probe_does_not_claim_verification(tmp_path: Path) -> None
     provider.objects["artifact"] = b"payload"
     storage = UnifiedCloudStorage(mega_provider=provider)
     result = await storage.download_file("artifact", tmp_path / "download")
-    assert result["success"] is True
+    assert result["success"] is False
     assert result.get("verified") is False
     assert result.get("provenance") == "unbound_probe"
+    assert result.get("error_code") == "verification_required"
+    assert not (tmp_path / "download").exists()
 
 
 @pytest.mark.asyncio
@@ -379,3 +381,83 @@ async def test_written_transition_is_visible_before_verification(
     result = await UnifiedCloudStorage(mega_provider=MemoryProvider()).upload_file(source)
     assert result["success"] is True
     assert recorder.events == ["cloud_upload_written", "cloud_upload_ok"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination_exists", [False, True])
+async def test_unbound_download_never_publishes_unverified_content(
+    tmp_path: Path, destination_exists: bool
+) -> None:
+    provider = MemoryProvider()
+    provider.objects["artifact"] = b"unverified"
+    target = tmp_path / "destination"
+    if destination_exists:
+        target.write_bytes(b"original")
+    result = await UnifiedCloudStorage(mega_provider=provider).download_file("artifact", target)
+    if destination_exists:
+        assert target.read_bytes() == b"original"
+    else:
+        assert not target.exists()
+    assert result["success"] is False
+    assert result.get("verified") is False
+    assert result.get("error_code") == "verification_required"
+    assert not list(tmp_path.glob(".nagar-download-*"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("binding", ["missing_provider", "missing_integrity"])
+async def test_download_requires_both_provider_and_integrity_metadata(
+    tmp_path: Path, binding: str
+) -> None:
+    provider = MemoryProvider()
+    provider.objects["artifact"] = b"payload"
+    target = tmp_path / "destination"
+    target.write_bytes(b"original")
+    storage = UnifiedCloudStorage(mega_provider=provider)
+    if "provider" not in inspect.signature(storage.download_file).parameters:
+        result = await storage.download_file("artifact", target)
+    elif binding == "missing_provider":
+        result = await storage.download_file("artifact", target, expected_size=7)
+    else:
+        result = await storage.download_file("artifact", target, provider="mega")
+    assert target.read_bytes() == b"original"
+    assert result["success"] is False
+    assert result.get("verified") is False
+    assert result.get("error_code") == "verification_required"
+
+
+@pytest.mark.asyncio
+async def test_bound_verified_download_still_atomically_publishes(tmp_path: Path) -> None:
+    provider = MemoryProvider()
+    provider.objects["artifact"] = b"payload"
+    target = tmp_path / "destination"
+    target.write_bytes(b"original")
+    storage = UnifiedCloudStorage(mega_provider=provider)
+    if "provider" not in inspect.signature(storage.download_file).parameters:
+        result = await storage.download_file("artifact", target)
+    else:
+        result = await storage.download_file("artifact", target, provider="mega", expected_size=7)
+    assert target.read_bytes() == b"payload"
+    assert result["success"] is True
+    assert result.get("verified") is True
+    assert result.get("provenance") == "bound"
+    assert not list(tmp_path.glob(".nagar-download-*"))
+
+
+@pytest.mark.asyncio
+async def test_bound_provider_partial_failure_preserves_destination(tmp_path: Path) -> None:
+    class BrokenProvider(MemoryProvider):
+        async def download(self, *, remote_key: str, local_path: Path) -> None:
+            local_path.write_bytes(b"partial")
+            raise ProviderUnavailable("failed")
+
+    target = tmp_path / "destination"
+    target.write_bytes(b"original")
+    storage = UnifiedCloudStorage(mega_provider=BrokenProvider())
+    if "provider" not in inspect.signature(storage.download_file).parameters:
+        result = await storage.download_file("artifact", target)
+    else:
+        result = await storage.download_file("artifact", target, provider="mega", expected_size=7)
+    assert result["success"] is False
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob(".nagar-download-*"))

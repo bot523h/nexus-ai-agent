@@ -73,8 +73,8 @@ MUTANTS = [
     ("UC15", "async with lock:", "if lock:"),
     (
         "UC16",
-        "provider and (expected_size is not None or expected_sha256 is not None)",
-        "not provider or (expected_size is not None or expected_sha256 is not None)",
+        "if not provider or (expected_size is None and expected_sha256 is None):",
+        "if False:",
     ),
     (
         "UC17",

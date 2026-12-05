@@ -646,7 +646,7 @@ class UnifiedCloudStorage:
         expected_size: int | None = None,
         expected_sha256: str | None = None,
     ) -> dict[str, Any]:
-        """Download through the bound provider, or explicitly unverified legacy probe."""
+        """Publish only when a provider and integrity metadata bind the download."""
         provenance = "bound" if provider else "unbound_probe"
         try:
             remote_key = _validate_remote_key(remote_key)
@@ -659,14 +659,20 @@ class UnifiedCloudStorage:
                 "error_code": "invalid_key",
                 "error": f"❌ invalid remote_key: {exc}",
             }
-        if provider:
-            candidates = [p for p in self._providers if p.name == provider and p.is_configured()]
-        else:
-            candidates = [p for p in self._providers if p.is_configured()]
+        if not provider or (expected_size is None and expected_sha256 is None):
             log.warning(
-                "cloud_download_unbound_probe",
+                "cloud_download_verification_required",
                 remote_key_sha256=_remote_key_fingerprint(remote_key),
             )
+            return {
+                "success": False,
+                "provider": provider or None,
+                "verified": False,
+                "provenance": provenance,
+                "error_code": "verification_required",
+                "error": "Download requires a provider and expected size or SHA-256.",
+            }
+        candidates = [p for p in self._providers if p.name == provider and p.is_configured()]
         for candidate in candidates:
             try:
                 local_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,23 @@
+tested_sha=8f6ff415d7fd0b36b603589e75be1489168428a1
+FF..                                                                     [100%]
+=================================== FAILURES ===================================
+_ test_download_requires_both_provider_and_integrity_metadata[missing_provider] _
+tests/unit/storage/test_unified_cloud_honesty.py:421: in test_download_requires_both_provider_and_integrity_metadata
+    assert target.read_bytes() == b"original"
+E   AssertionError: assert b'payload' == b'original'
+E     
+E     At index 0 diff: b'p' != b'o'
+E     Use -v to get more diff
+----------------------------- Captured stdout call -----------------------------
+2026-12-05 14:09:15 [warning  ] cloud_download_unbound_probe   remote_key_sha256=c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c
+_ test_download_requires_both_provider_and_integrity_metadata[missing_integrity] _
+tests/unit/storage/test_unified_cloud_honesty.py:421: in test_download_requires_both_provider_and_integrity_metadata
+    assert target.read_bytes() == b"original"
+E   AssertionError: assert b'payload' == b'original'
+E     
+E     At index 0 diff: b'p' != b'o'
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_download_requires_both_provider_and_integrity_metadata[missing_provider]
+FAILED tests/unit/storage/test_unified_cloud_honesty.py::test_download_requires_both_provider_and_integrity_metadata[missing_integrity]
+2 failed, 2 passed in 0.44s
