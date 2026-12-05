@@ -14,6 +14,8 @@
   "python": "3.11.2",
   "schema": "nexus.wave8.l4_and_allen_benchmark.v1",
   "source_revision": "096611fd06a6def05559fa855e8a21ed1b7c9a11",
+  "superseded_by": "5d75ce83fc1ad0ab8573cc2fce31c261d4dab7b6",
+  "superseded_reason": "appendix-only code change (dependency allow-list) after this revision",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host deterministic canary replay; no production or multi-region claim",
