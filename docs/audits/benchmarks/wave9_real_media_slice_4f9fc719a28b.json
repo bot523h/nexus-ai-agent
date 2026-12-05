@@ -72,6 +72,8 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "4f9fc719a28b067ad4a6b1f8ad0847581eaa4e30",
+  "superseded_by": "b921fc6a22cdcce67c98f3ba46bfa96072200f1f",
+  "superseded_reason": "code changed after this revision in the v3.13.0 remediation, so this artifact is a historical record; the same harness was re-measured at b921fc6a22cd",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",

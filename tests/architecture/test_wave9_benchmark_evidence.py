@@ -194,6 +194,18 @@ def test_ci_runs_the_wave9_campaign_in_its_own_isolated_worktree() -> None:
     ), "the Wave 9 campaign must not spend the pinned execution-core budget"
 
 
+def _code_changed_since(revision: str, head: str) -> list[str]:
+    """Paths that are not evidence and changed between *revision* and *head*."""
+    changed = [
+        line for line in _git("diff", "--name-only", f"{revision}..{head}").splitlines() if line
+    ]
+    return [
+        path
+        for path in changed
+        if not any(path == allowed or path.startswith(allowed) for allowed in EVIDENCE_ONLY_PATHS)
+    ]
+
+
 def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
     artifacts = sorted(ARTIFACTS.glob("wave9_real_media_slice_*.json"))
     assert artifacts, f"no Wave 9 benchmark artifact under {ARTIFACTS}"
@@ -216,18 +228,40 @@ def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
         assert ancestor.returncode == 0, f"{artifact.name}: {revision} is not an ancestor of HEAD"
         if revision == head:
             continue
-        changed = [
-            line for line in _git("diff", "--name-only", f"{revision}..{head}").splitlines() if line
-        ]
-        unexpected = [
-            path
-            for path in changed
-            if not any(
-                path == allowed or path.startswith(allowed) for allowed in EVIDENCE_ONLY_PATHS
-            )
-        ]
-        assert not unexpected, (
+        unexpected = _code_changed_since(revision, head)
+        if not unexpected:
+            continue
+        # A code change after an artifact's revision is allowed only when the
+        # artifact declares the run that replaced it, that run exists, names a
+        # descendant revision, and is itself head-bound with no code change after
+        # it.  A historical artifact therefore has to point at live evidence;
+        # the last word on the current tree can never be an old number.
+        superseded_by = str(report.get("superseded_by") or "")
+        assert superseded_by, (
             f"{artifact.name} names {revision}, but code changed afterwards: {unexpected}"
+        )
+        newer = [
+            candidate
+            for candidate in artifacts
+            if json.loads(candidate.read_text(encoding="utf-8")).get("source_revision")
+            == superseded_by
+        ]
+        assert newer, f"{artifact.name}: superseded_by {superseded_by!r} names no artifact"
+        assert _ensure_history(superseded_by), superseded_by
+        assert (
+            subprocess.run(
+                ["git", "merge-base", "--is-ancestor", revision, superseded_by],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).returncode
+            == 0
+        ), f"{artifact.name}: {superseded_by} is not a descendant"
+        successor = json.loads(newer[0].read_text(encoding="utf-8"))
+        assert BENCHMARK.validate_artifact(successor) == [], newer[0].name
+        assert not (superseded_by != head and _code_changed_since(superseded_by, head)), (
+            f"{artifact.name}: {newer[0].name} is itself no longer head-bound"
         )
 
 
