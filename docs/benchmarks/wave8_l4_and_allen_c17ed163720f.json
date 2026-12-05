@@ -1,15 +1,28 @@
 {
   "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
+  "git": {
+    "dirty": false,
+    "head_sha": "c17ed163720f51d7af5e23260e57773559c8d04a",
+    "short": "c17ed163720f"
+  },
   "head_sha": "c17ed163720f51d7af5e23260e57773559c8d04a",
   "iterations_per_trial": 1,
   "live_multi_region_cluster_verified": false,
   "measured_at_utc": "2026-12-02T08:50:10+00:00",
   "ok": true,
+  "provenance_rebound": "provenance fields added by the v3.13.0 remediation (EV-1) from the head_sha this run recorded; the numbers were not re-measured",
   "python": "3.11.2",
   "schema": "nexus.wave8.l4_and_allen_benchmark.v1",
+  "source_revision": "c17ed163720f51d7af5e23260e57773559c8d04a",
   "trials": 3,
+  "truth": {
+    "execution_scope": "single-host deterministic canary replay; no production or multi-region claim",
+    "l4": false,
+    "production": false
+  },
   "workloads": {
     "allen_interval_algebra_16node_closure": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
       "max_ms": 7.603643,
       "median_ms": 7.522018,
       "min_ms": 7.44057,
@@ -47,6 +60,7 @@
       ]
     },
     "deterministic_replay_oracle_k5": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
       "max_ms": 20.416953,
       "median_ms": 18.611241,
       "min_ms": 17.779262,
@@ -84,6 +98,7 @@
       ]
     },
     "l4_certification_orchestrator_wal_e2e": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
       "max_ms": 143.487445,
       "median_ms": 119.860665,
       "min_ms": 119.643602,
@@ -121,6 +136,7 @@
       ]
     },
     "nonlinear_trim_calculus_6ops_exact_q": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
       "max_ms": 2.144105,
       "median_ms": 2.13923,
       "min_ms": 2.138611,
@@ -158,6 +174,7 @@
       ]
     },
     "universal_surface_contracts_94_ops": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
       "max_ms": 1.448827,
       "median_ms": 1.413671,
       "min_ms": 1.28842,
@@ -195,6 +212,7 @@
       ]
     },
     "wald_sprt_w1_ks_slo_canary_gate": {
+      "execution_tier": "DETERMINISTIC_CANARY_REPLAY",
       "max_ms": 0.631619,
       "median_ms": 0.545417,
       "min_ms": 0.471545,

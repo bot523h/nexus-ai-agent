@@ -38,6 +38,9 @@ ARTIFACTS: Final[Path] = ROOT / "docs" / "audits" / "benchmarks"
 #: are themselves evidence, so rebinding them must not look like a code change.
 EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
     "docs/audits/benchmarks/",
+    # The Wave 8 runner writes its JSON/Markdown pair here (EV-1); those files
+    # are evidence, so rebinding them is not a code change.
+    "docs/benchmarks/",
     "docs/README.md",
     "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
     "OPERATION_TRUTH.json",
